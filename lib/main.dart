@@ -46,7 +46,7 @@ class Sale {
   final Alignment pinAlignment;
 }
 
-const sales = [
+const initialSales = [
   Sale(
     title: 'Moving Sale',
     address: '182 N 2nd E, Rexburg',
@@ -102,13 +102,21 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
+  final List<Sale> sales = [...initialSales];
 
   @override
   Widget build(BuildContext context) {
     final pages = [
-      const SalesListScreen(),
-      const MapScreen(),
-      const PostSalePlaceholder(),
+      SalesListScreen(sales: sales),
+      MapScreen(sales: sales),
+      PostSalePlaceholder(
+        onSalePosted: (sale) {
+          setState(() {
+            sales.insert(0, sale);
+            selectedIndex = 0;
+          });
+        },
+      ),
     ];
 
     return Scaffold(
@@ -139,7 +147,9 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class MapScreen extends StatelessWidget {
-  const MapScreen({super.key});
+  const MapScreen({super.key, required this.sales});
+
+  final List<Sale> sales;
 
   @override
   Widget build(BuildContext context) {
@@ -398,7 +408,9 @@ class _MapPainter extends CustomPainter {
 }
 
 class SalesListScreen extends StatelessWidget {
-  const SalesListScreen({super.key});
+  const SalesListScreen({super.key, required this.sales});
+
+  final List<Sale> sales;
 
   @override
   Widget build(BuildContext context) {
@@ -605,7 +617,12 @@ class DetailRow extends StatelessWidget {
 }
 
 class PostSalePlaceholder extends StatefulWidget {
-  const PostSalePlaceholder({super.key});
+  const PostSalePlaceholder({
+    super.key,
+    required this.onSalePosted,
+  });
+
+  final ValueChanged<Sale> onSalePosted;
 
   @override
   State<PostSalePlaceholder> createState() => _PostSalePlaceholderState();
@@ -872,12 +889,44 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 const SizedBox(height: 24),
                 FilledButton(
                   onPressed: () {
+                    final title = titleController.text.trim();
+                    final titleLength = title.length;
+                    final newSale = Sale(
+                      title: title,
+                      address: addressController.text.trim(),
+                      time:
+                          '${formatDate(startDate)} · ${formatTime(startTime)}–${formatTime(endTime)}',
+                      distance: 'New',
+                      description: descriptionController.text.trim(),
+                      categories: [
+                        ...selectedCategories,
+                        ...customCategories,
+                      ],
+                      color: const Color(0xFF6C4CF1),
+                      pinAlignment: Alignment(
+                        ((titleLength % 7) - 3) / 4,
+                        ((titleLength % 5) - 2) / 3,
+                      ),
+                    );
+
                     Navigator.pop(context);
+                    widget.onSalePosted(newSale);
+                    setState(() {
+                      titleController.clear();
+                      addressController.clear();
+                      descriptionController.clear();
+                      customCategoryController.clear();
+                      saleType = 'Garage sale';
+                      selectedCategories.clear();
+                      customCategories.clear();
+                      startDate = null;
+                      startTime = null;
+                      endDate = null;
+                      endTime = null;
+                    });
                     ScaffoldMessenger.of(this.context).showSnackBar(
                       const SnackBar(
-                        content: Text(
-                          'Looks good. Saving listings comes with Firebase next.',
-                        ),
+                        content: Text('Sale posted to this prototype.'),
                       ),
                     );
                   },
