@@ -106,8 +106,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      const MapScreen(),
       const SalesListScreen(),
+      const MapScreen(),
       const PostSalePlaceholder(),
     ];
 
@@ -118,14 +118,14 @@ class _HomeScreenState extends State<HomeScreen> {
         onDestinationSelected: (index) => setState(() => selectedIndex = index),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map),
-            label: 'Map',
-          ),
-          NavigationDestination(
             icon: Icon(Icons.view_list_outlined),
             selectedIcon: Icon(Icons.view_list),
             label: 'Sales',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.map_outlined),
+            selectedIcon: Icon(Icons.map),
+            label: 'Map',
           ),
           NavigationDestination(
             icon: Icon(Icons.add_circle_outline),
