@@ -604,8 +604,217 @@ class DetailRow extends StatelessWidget {
   }
 }
 
-class PostSalePlaceholder extends StatelessWidget {
+class PostSalePlaceholder extends StatefulWidget {
   const PostSalePlaceholder({super.key});
+
+  @override
+  State<PostSalePlaceholder> createState() => _PostSalePlaceholderState();
+}
+
+class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
+  final formKey = GlobalKey<FormState>();
+  final titleController = TextEditingController();
+  final addressController = TextEditingController();
+  final descriptionController = TextEditingController();
+
+  String saleType = 'Garage sale';
+  final selectedCategories = <String>{};
+  DateTime? startDate;
+  TimeOfDay? startTime;
+  DateTime? endDate;
+  TimeOfDay? endTime;
+
+  static const saleTypes = [
+    'Garage sale',
+    'Yard sale',
+    'Estate sale',
+    'Community sale',
+    'Moving sale',
+    'Church sale',
+    'Other',
+  ];
+
+  static const categories = [
+    'Tools',
+    'Electronics',
+    'Furniture',
+    'Antiques',
+    'Collectibles',
+    'Clothing',
+    'Baby/kids',
+    'Automotive',
+    'Sporting goods',
+    'Household',
+  ];
+
+  @override
+  void dispose() {
+    titleController.dispose();
+    addressController.dispose();
+    descriptionController.dispose();
+    super.dispose();
+  }
+
+  Future<void> pickDate({required bool isStart}) async {
+    final initialDate = isStart
+        ? (startDate ?? DateTime.now())
+        : (endDate ?? startDate ?? DateTime.now());
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (picked == null) return;
+
+    setState(() {
+      if (isStart) {
+        startDate = picked;
+        if (endDate != null && endDate!.isBefore(picked)) endDate = picked;
+      } else {
+        endDate = picked;
+      }
+    });
+  }
+
+  Future<void> pickTime({required bool isStart}) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: isStart
+          ? (startTime ?? const TimeOfDay(hour: 8, minute: 0))
+          : (endTime ?? const TimeOfDay(hour: 14, minute: 0)),
+    );
+    if (picked == null) return;
+
+    setState(() {
+      if (isStart) {
+        startTime = picked;
+      } else {
+        endTime = picked;
+      }
+    });
+  }
+
+  String formatDate(DateTime? date) {
+    if (date == null) return 'Choose date';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return '${months[date.month - 1]} ${date.day}, ${date.year}';
+  }
+
+  String formatTime(TimeOfDay? time) {
+    if (time == null) return 'Choose time';
+    return time.format(context);
+  }
+
+  void previewSale() {
+    final formIsValid = formKey.currentState?.validate() ?? false;
+    if (!formIsValid || startDate == null || startTime == null ||
+        endDate == null || endTime == null || selectedCategories.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Finish the required fields before previewing.'),
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 4, 22, 22),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Sale preview',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  height: 150,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEAE5FF),
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: const Center(
+                    child: Icon(
+                      Icons.photo_camera_outlined,
+                      size: 52,
+                      color: Color(0xFF6C4CF1),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  titleController.text.trim(),
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  saleType,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                DetailRow(
+                  icon: Icons.schedule,
+                  text:
+                      '${formatDate(startDate)} · ${formatTime(startTime)}–${formatTime(endTime)}',
+                ),
+                const SizedBox(height: 12),
+                DetailRow(
+                  icon: Icons.location_on_outlined,
+                  text: addressController.text.trim(),
+                ),
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: selectedCategories
+                      .map((category) => Chip(label: Text(category)))
+                      .toList(),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  descriptionController.text.trim(),
+                  style: const TextStyle(fontSize: 16, height: 1.5),
+                ),
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(this.context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Looks good. Saving listings comes with Firebase next.',
+                        ),
+                      ),
+                    );
+                  },
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                  child: const Text('Post sale'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -616,32 +825,266 @@ class PostSalePlaceholder extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.add_location_alt_outlined,
-                size: 72,
-                color: Theme.of(context).colorScheme.primary,
+      body: Form(
+        key: formKey,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 32),
+          children: [
+            const FormSectionTitle(
+              title: 'Photos',
+              subtitle: 'Show shoppers what they can expect.',
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Photo uploads will be enabled with Firebase.'),
+                ),
               ),
-              const SizedBox(height: 18),
-              const Text(
-                'Create a sale',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+              child: Container(
+                height: 132,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFDCD8E5)),
+                ),
+                child: const Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.add_photo_alternate_outlined,
+                      size: 38,
+                      color: Color(0xFF6C4CF1),
+                    ),
+                    SizedBox(height: 8),
+                    Text(
+                      'Add photos',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    Text(
+                      'Coming with photo storage',
+                      style: TextStyle(color: Color(0xFF716D79)),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
-              const Text(
-                'The posting form is the next milestone after the map and sale details are solid.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 16, height: 1.4),
+            ),
+            const FormSectionTitle(
+              title: 'Sale details',
+              subtitle: 'Give your sale a clear, simple title.',
+            ),
+            TextFormField(
+              controller: titleController,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Sale title',
+                hintText: 'Example: Huge moving sale',
+                prefixIcon: Icon(Icons.sell_outlined),
+                border: OutlineInputBorder(),
               ),
-            ],
-          ),
+              validator: (value) {
+                if (value == null || value.trim().length < 3) {
+                  return 'Enter a sale title';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<String>(
+              initialValue: saleType,
+              decoration: const InputDecoration(
+                labelText: 'Sale type',
+                prefixIcon: Icon(Icons.storefront_outlined),
+                border: OutlineInputBorder(),
+              ),
+              items: saleTypes
+                  .map(
+                    (type) => DropdownMenuItem(value: type, child: Text(type)),
+                  )
+                  .toList(),
+              onChanged: (value) => setState(() => saleType = value!),
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: addressController,
+              textCapitalization: TextCapitalization.words,
+              keyboardType: TextInputType.streetAddress,
+              decoration: const InputDecoration(
+                labelText: 'Address',
+                hintText: 'Street address, city, state',
+                prefixIcon: Icon(Icons.location_on_outlined),
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) {
+                if (value == null || value.trim().length < 6) {
+                  return 'Enter the sale address';
+                }
+                return null;
+              },
+            ),
+            const FormSectionTitle(
+              title: 'Date and time',
+              subtitle: 'Listings will expire automatically after the end time.',
+            ),
+            DateTimePickerRow(
+              label: 'Starts',
+              dateText: formatDate(startDate),
+              timeText: formatTime(startTime),
+              onDateTap: () => pickDate(isStart: true),
+              onTimeTap: () => pickTime(isStart: true),
+            ),
+            const SizedBox(height: 12),
+            DateTimePickerRow(
+              label: 'Ends',
+              dateText: formatDate(endDate),
+              timeText: formatTime(endTime),
+              onDateTap: () => pickDate(isStart: false),
+              onTimeTap: () => pickTime(isStart: false),
+            ),
+            const FormSectionTitle(
+              title: 'Categories',
+              subtitle: 'Choose at least one so shoppers can find it.',
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: categories.map((category) {
+                final selected = selectedCategories.contains(category);
+                return FilterChip(
+                  label: Text(category),
+                  selected: selected,
+                  onSelected: (value) {
+                    setState(() {
+                      if (value) {
+                        selectedCategories.add(category);
+                      } else {
+                        selectedCategories.remove(category);
+                      }
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+            const FormSectionTitle(
+              title: 'Description',
+              subtitle: 'Mention the best items and any useful details.',
+            ),
+            TextFormField(
+              controller: descriptionController,
+              textCapitalization: TextCapitalization.sentences,
+              minLines: 4,
+              maxLines: 7,
+              maxLength: 500,
+              decoration: const InputDecoration(
+                hintText: 'Tools, furniture, electronics, collectibles...',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) {
+                if (value == null || value.trim().length < 10) {
+                  return 'Add a short description';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: previewSale,
+              icon: const Icon(Icons.visibility_outlined),
+              label: const Text('Preview sale'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(54),
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+class FormSectionTitle extends StatelessWidget {
+  const FormSectionTitle({
+    super.key,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 26, bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            style: const TextStyle(color: Color(0xFF716D79), height: 1.3),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DateTimePickerRow extends StatelessWidget {
+  const DateTimePickerRow({
+    super.key,
+    required this.label,
+    required this.dateText,
+    required this.timeText,
+    required this.onDateTap,
+    required this.onTimeTap,
+  });
+
+  final String label;
+  final String dateText;
+  final String timeText;
+  final VoidCallback onDateTap;
+  final VoidCallback onTimeTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 54,
+          child: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+        ),
+        Expanded(
+          flex: 3,
+          child: OutlinedButton.icon(
+            onPressed: onDateTap,
+            icon: const Icon(Icons.calendar_today_outlined, size: 18),
+            label: Text(dateText, overflow: TextOverflow.ellipsis),
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              minimumSize: const Size.fromHeight(50),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 2,
+          child: OutlinedButton.icon(
+            onPressed: onTimeTap,
+            icon: const Icon(Icons.schedule, size: 18),
+            label: Text(timeText, overflow: TextOverflow.ellipsis),
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              minimumSize: const Size.fromHeight(50),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
