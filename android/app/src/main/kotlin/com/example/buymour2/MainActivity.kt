@@ -1,4 +1,4 @@
-package com.example.buymour2
+package com.buymour.app
 
 import io.flutter.embedding.android.FlutterActivity
 
