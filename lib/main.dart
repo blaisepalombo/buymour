@@ -712,15 +712,15 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     return time.format(context);
   }
 
-  void addCustomCategory() {
+  bool addCustomCategory() {
     final value = customCategoryController.text.trim();
-    if (value.isEmpty) return;
+    if (value.isEmpty) return false;
 
     if (customCategories.length >= 3) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('You can add up to 3 custom item tags.')),
       );
-      return;
+      return false;
     }
 
     final alreadyExists = categories.any(
@@ -734,13 +734,56 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('That category or tag is already added.')),
       );
-      return;
+      return false;
     }
 
     setState(() {
       customCategories.add(value);
       customCategoryController.clear();
     });
+    return true;
+  }
+
+  Future<void> showCustomCategoryDialog() async {
+    if (customCategories.length >= 3) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You can add up to 3 custom item tags.')),
+      );
+      return;
+    }
+
+    customCategoryController.clear();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Add custom tag'),
+        content: TextField(
+          controller: customCategoryController,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          maxLength: 24,
+          decoration: const InputDecoration(
+            hintText: 'Example: Snowmobiles',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (_) {
+            if (addCustomCategory()) Navigator.pop(dialogContext);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (addCustomCategory()) Navigator.pop(dialogContext);
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
   }
 
   void previewSale() {
@@ -983,69 +1026,39 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: categories.map((category) {
-                final selected = selectedCategories.contains(category);
-                return FilterChip(
-                  label: Text(category),
-                  selected: selected,
-                  onSelected: (value) {
-                    setState(() {
-                      if (value) {
-                        selectedCategories.add(category);
-                      } else {
-                        selectedCategories.remove(category);
-                      }
-                    });
-                  },
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: customCategoryController,
-                    textCapitalization: TextCapitalization.words,
-                    maxLength: 24,
-                    decoration: const InputDecoration(
-                      labelText: 'Add a custom item tag',
-                      hintText: 'Example: Snowmobiles',
-                      counterText: '',
-                      prefixIcon: Icon(Icons.add),
-                      border: OutlineInputBorder(),
+                ...categories.map((category) {
+                  final selected = selectedCategories.contains(category);
+                  return FilterChip(
+                    label: Text(category),
+                    selected: selected,
+                    onSelected: (value) {
+                      setState(() {
+                        if (value) {
+                          selectedCategories.add(category);
+                        } else {
+                          selectedCategories.remove(category);
+                        }
+                      });
+                    },
+                  );
+                }),
+                ...customCategories.map(
+                  (category) => InputChip(
+                    label: Text(category),
+                    selected: true,
+                    onDeleted: () => setState(
+                      () => customCategories.remove(category),
                     ),
-                    onSubmitted: (_) => addCustomCategory(),
                   ),
                 ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: addCustomCategory,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(64, 56),
-                  ),
-                  child: const Text('Add'),
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 18),
+                  label: const Text('Add tag'),
+                  onPressed: showCustomCategoryDialog,
                 ),
               ],
             ),
-            if (customCategories.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: customCategories
-                    .map(
-                      (category) => InputChip(
-                        label: Text(category),
-                        onDeleted: () => setState(
-                          () => customCategories.remove(category),
-                        ),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ],
             const FormSectionTitle(
               title: 'Description',
               subtitle: 'Mention the best items and any useful details.',
