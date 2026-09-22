@@ -1,6 +1,18 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
-void main() {
+import 'firebase_options.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+  if (FirebaseAuth.instance.currentUser == null) {
+    await FirebaseAuth.instance.signInAnonymously();
+  }
   runApp(const BuymourApp());
 }
 
@@ -34,6 +46,10 @@ class Sale {
     required this.categories,
     required this.color,
     required this.pinAlignment,
+    this.type = 'Garage sale',
+    this.startsAt,
+    this.endsAt,
+    this.ownerId,
   });
 
   final String title;
@@ -44,6 +60,50 @@ class Sale {
   final List<String> categories;
   final Color color;
   final Alignment pinAlignment;
+  final String type;
+  final DateTime? startsAt;
+  final DateTime? endsAt;
+  final String? ownerId;
+
+  factory Sale.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> document,
+  ) {
+    final data = document.data()!;
+    return Sale(
+      title: data['title'] as String,
+      address: data['address'] as String,
+      time: data['timeLabel'] as String,
+      distance: 'New',
+      description: data['description'] as String,
+      categories: List<String>.from(data['categories'] as List),
+      color: const Color(0xFF6C4CF1),
+      pinAlignment: Alignment(
+        (data['pinX'] as num).toDouble(),
+        (data['pinY'] as num).toDouble(),
+      ),
+      type: data['type'] as String? ?? 'Garage sale',
+      startsAt: (data['startsAt'] as Timestamp).toDate(),
+      endsAt: (data['endsAt'] as Timestamp).toDate(),
+      ownerId: data['ownerId'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toFirestore(String uid) {
+    return {
+      'title': title,
+      'address': address,
+      'timeLabel': time,
+      'description': description,
+      'categories': categories,
+      'type': type,
+      'startsAt': Timestamp.fromDate(startsAt!),
+      'endsAt': Timestamp.fromDate(endsAt!),
+      'ownerId': uid,
+      'pinX': pinAlignment.x,
+      'pinY': pinAlignment.y,
+      'createdAt': FieldValue.serverTimestamp(),
+    };
+  }
 }
 
 const initialSales = [
@@ -102,46 +162,69 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
-  final List<Sale> sales = [...initialSales];
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> get activeSalesStream {
+    return FirebaseFirestore.instance
+        .collection('sales')
+        .where('endsAt', isGreaterThan: Timestamp.now())
+        .orderBy('endsAt')
+        .snapshots();
+  }
+
+  Future<void> saveSale(Sale sale) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('No signed-in Firebase user.');
+
+    await FirebaseFirestore.instance
+        .collection('sales')
+        .add(sale.toFirestore(user.uid));
+
+    if (mounted) setState(() => selectedIndex = 0);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      SalesListScreen(sales: sales),
-      MapScreen(sales: sales),
-      PostSalePlaceholder(
-        onSalePosted: (sale) {
-          setState(() {
-            sales.insert(0, sale);
-            selectedIndex = 0;
-          });
-        },
-      ),
-    ];
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: activeSalesStream,
+      builder: (context, snapshot) {
+        final cloudSales = snapshot.data?.docs
+                .map(Sale.fromFirestore)
+                .toList() ??
+            <Sale>[];
+        final visibleSales = [...cloudSales, ...initialSales];
 
-    return Scaffold(
-      body: IndexedStack(index: selectedIndex, children: pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedIndex,
-        onDestinationSelected: (index) => setState(() => selectedIndex = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.view_list_outlined),
-            selectedIcon: Icon(Icons.view_list),
-            label: 'Sales',
+        final pages = [
+          SalesListScreen(sales: visibleSales),
+          MapScreen(sales: visibleSales),
+          PostSalePlaceholder(onSalePosted: saveSale),
+        ];
+
+        return Scaffold(
+          body: IndexedStack(index: selectedIndex, children: pages),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: selectedIndex,
+            onDestinationSelected: (index) =>
+                setState(() => selectedIndex = index),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.view_list_outlined),
+                selectedIcon: Icon(Icons.view_list),
+                label: 'Sales',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.map_outlined),
+                selectedIcon: Icon(Icons.map),
+                label: 'Map',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.add_circle_outline),
+                selectedIcon: Icon(Icons.add_circle),
+                label: 'Post',
+              ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map),
-            label: 'Map',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.add_circle_outline),
-            selectedIcon: Icon(Icons.add_circle),
-            label: 'Post',
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -622,7 +705,7 @@ class PostSalePlaceholder extends StatefulWidget {
     required this.onSalePosted,
   });
 
-  final ValueChanged<Sale> onSalePosted;
+  final Future<void> Function(Sale) onSalePosted;
 
   @override
   State<PostSalePlaceholder> createState() => _PostSalePlaceholderState();
@@ -888,9 +971,23 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 ),
                 const SizedBox(height: 24),
                 FilledButton(
-                  onPressed: () {
+                  onPressed: () async {
                     final title = titleController.text.trim();
                     final titleLength = title.length;
+                    final startsAt = DateTime(
+                      startDate!.year,
+                      startDate!.month,
+                      startDate!.day,
+                      startTime!.hour,
+                      startTime!.minute,
+                    );
+                    final endsAt = DateTime(
+                      endDate!.year,
+                      endDate!.month,
+                      endDate!.day,
+                      endTime!.hour,
+                      endTime!.minute,
+                    );
                     final newSale = Sale(
                       title: title,
                       address: addressController.text.trim(),
@@ -907,28 +1004,43 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                         ((titleLength % 7) - 3) / 4,
                         ((titleLength % 5) - 2) / 3,
                       ),
+                      type: saleType,
+                      startsAt: startsAt,
+                      endsAt: endsAt,
                     );
 
-                    Navigator.pop(context);
-                    widget.onSalePosted(newSale);
-                    setState(() {
-                      titleController.clear();
-                      addressController.clear();
-                      descriptionController.clear();
-                      customCategoryController.clear();
-                      saleType = 'Garage sale';
-                      selectedCategories.clear();
-                      customCategories.clear();
-                      startDate = null;
-                      startTime = null;
-                      endDate = null;
-                      endTime = null;
-                    });
-                    ScaffoldMessenger.of(this.context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Sale posted to this prototype.'),
-                      ),
-                    );
+                    try {
+                      await widget.onSalePosted(newSale);
+                      if (!mounted) return;
+                      Navigator.pop(context);
+                      setState(() {
+                        titleController.clear();
+                        addressController.clear();
+                        descriptionController.clear();
+                        customCategoryController.clear();
+                        saleType = 'Garage sale';
+                        selectedCategories.clear();
+                        customCategories.clear();
+                        startDate = null;
+                        startTime = null;
+                        endDate = null;
+                        endTime = null;
+                      });
+                      ScaffoldMessenger.of(this.context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Sale posted successfully.'),
+                        ),
+                      );
+                    } catch (_) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(this.context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Could not post the sale. Please try again.',
+                          ),
+                        ),
+                      );
+                    }
                   },
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
