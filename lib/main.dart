@@ -9,13 +9,89 @@ class BuymourApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const seed = Color(0xFF6C4CF1);
+
     return MaterialApp(
       title: 'Buymour',
       debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: seed),
+        scaffoldBackgroundColor: const Color(0xFFF7F6FB),
+        useMaterial3: true,
+      ),
       home: const HomeScreen(),
     );
   }
 }
+
+class Sale {
+  const Sale({
+    required this.title,
+    required this.address,
+    required this.time,
+    required this.distance,
+    required this.description,
+    required this.categories,
+    required this.color,
+    required this.pinAlignment,
+  });
+
+  final String title;
+  final String address;
+  final String time;
+  final String distance;
+  final String description;
+  final List<String> categories;
+  final Color color;
+  final Alignment pinAlignment;
+}
+
+const sales = [
+  Sale(
+    title: 'Moving Sale',
+    address: '182 N 2nd E, Rexburg',
+    time: 'Today · 8:00 AM–2:00 PM',
+    distance: '0.8 mi',
+    description:
+        'Furniture, kitchen supplies, tools, camping gear, and a few electronics. Everything needs to go.',
+    categories: ['Furniture', 'Tools', 'Electronics'],
+    color: Color(0xFFEF6C57),
+    pinAlignment: Alignment(-0.48, -0.25),
+  ),
+  Sale(
+    title: 'Huge Garage Sale',
+    address: '625 S 5th W, Rexburg',
+    time: 'Today · 7:00 AM–1:00 PM',
+    distance: '1.6 mi',
+    description:
+        'A little bit of everything including power tools, fishing gear, home decor, clothes, and kids items.',
+    categories: ['Tools', 'Sporting goods', 'Household'],
+    color: Color(0xFF3E9B74),
+    pinAlignment: Alignment(0.35, 0.35),
+  ),
+  Sale(
+    title: 'Vintage & Collectibles',
+    address: '74 E Main St, Rexburg',
+    time: 'Today · 9:00 AM–4:00 PM',
+    distance: '0.4 mi',
+    description:
+        'Vintage signs, records, cameras, collectibles, and antique furniture from a multi-family sale.',
+    categories: ['Antiques', 'Collectibles', 'Furniture'],
+    color: Color(0xFFCB8B2B),
+    pinAlignment: Alignment(0.20, -0.52),
+  ),
+  Sale(
+    title: 'Community Yard Sale',
+    address: 'Park St, Sugar City',
+    time: 'Tomorrow · 8:00 AM–3:00 PM',
+    distance: '4.9 mi',
+    description:
+        'Several homes participating. Expect clothing, baby items, small appliances, and outdoor equipment.',
+    categories: ['Community sale', 'Baby/kids', 'Household'],
+    color: Color(0xFF4F79C6),
+    pinAlignment: Alignment(0.65, -0.05),
+  ),
+];
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -27,30 +103,551 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
 
-  final screens = const [
-    Center(child: Text('Map Screen')),
-    Center(child: Text('Sales List')),
-    Center(child: Text('Post a Sale')),
-  ];
-
   @override
   Widget build(BuildContext context) {
+    final pages = [
+      const MapScreen(),
+      const SalesListScreen(),
+      const PostSalePlaceholder(),
+    ];
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Buymour')),
-      body: screens[selectedIndex],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: selectedIndex,
-        onTap: (index) {
-          setState(() {
-            selectedIndex = index;
-          });
-        },
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.map), label: 'Map'),
-          BottomNavigationBarItem(icon: Icon(Icons.list), label: 'Sales'),
-          BottomNavigationBarItem(icon: Icon(Icons.add_circle), label: 'Post'),
+      body: IndexedStack(index: selectedIndex, children: pages),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: selectedIndex,
+        onDestinationSelected: (index) => setState(() => selectedIndex = index),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.map_outlined),
+            selectedIcon: Icon(Icons.map),
+            label: 'Map',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.view_list_outlined),
+            selectedIcon: Icon(Icons.view_list),
+            label: 'Sales',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.add_circle_outline),
+            selectedIcon: Icon(Icons.add_circle),
+            label: 'Post',
+          ),
         ],
       ),
     );
   }
+}
+
+class MapScreen extends StatelessWidget {
+  const MapScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      bottom: false,
+      child: Stack(
+        children: [
+          const Positioned.fill(child: MapBackground()),
+          ...sales.map(
+            (sale) => Align(
+              alignment: sale.pinAlignment,
+              child: SalePin(
+                sale: sale,
+                onTap: () => openSale(context, sale),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            top: 14,
+            child: Row(
+              children: [
+                const Expanded(child: SearchBox()),
+                const SizedBox(width: 10),
+                _MapButton(
+                  icon: Icons.tune,
+                  onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Filters are coming next.')),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            right: 16,
+            bottom: 20,
+            child: _MapButton(
+              icon: Icons.my_location,
+              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Location will be added with the real map.')),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            bottom: 20,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x22000000),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Text(
+                '${sales.length} sales nearby',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SearchBox extends StatelessWidget {
+  const SearchBox({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 52,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x22000000),
+            blurRadius: 18,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: const Row(
+        children: [
+          SizedBox(width: 16),
+          Icon(Icons.search, color: Color(0xFF686572)),
+          SizedBox(width: 10),
+          Text(
+            'Search sales near Rexburg',
+            style: TextStyle(color: Color(0xFF686572)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MapButton extends StatelessWidget {
+  const _MapButton({required this.icon, required this.onPressed});
+
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      elevation: 4,
+      shadowColor: const Color(0x33000000),
+      borderRadius: BorderRadius.circular(16),
+      child: IconButton(
+        onPressed: onPressed,
+        icon: Icon(icon),
+        style: IconButton.styleFrom(
+          fixedSize: const Size(52, 52),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        ),
+      ),
+    );
+  }
+}
+
+class SalePin extends StatelessWidget {
+  const SalePin({super.key, required this.sale, required this.onTap});
+
+  final Sale sale;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: sale.title,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 54,
+          height: 54,
+          decoration: BoxDecoration(
+            color: sale.color,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 4),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x44000000),
+                blurRadius: 10,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: const Icon(Icons.sell, color: Colors.white, size: 25),
+        ),
+      ),
+    );
+  }
+}
+
+class MapBackground extends StatelessWidget {
+  const MapBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _MapPainter(),
+      child: const Center(
+        child: Padding(
+          padding: EdgeInsets.only(top: 170),
+          child: Text(
+            'REXBURG',
+            style: TextStyle(
+              color: Color(0xFF9EA79E),
+              fontWeight: FontWeight.w800,
+              letterSpacing: 4,
+              fontSize: 18,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MapPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawColor(const Color(0xFFE9EFE7));
+
+    final parkPaint = Paint()..color = const Color(0xFFD2E5CC);
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(size.width * .2, size.height * .62),
+        width: size.width * .45,
+        height: size.height * .28,
+      ),
+      parkPaint,
+    );
+
+    final blockPaint = Paint()..color = const Color(0xFFF4F1E9);
+    const blocks = [
+      Rect.fromLTWH(30, 130, 170, 105),
+      Rect.fromLTWH(240, 115, 210, 125),
+      Rect.fromLTWH(490, 140, 180, 100),
+      Rect.fromLTWH(90, 300, 230, 110),
+      Rect.fromLTWH(370, 300, 200, 120),
+      Rect.fromLTWH(610, 305, 190, 100),
+      Rect.fromLTWH(230, 485, 250, 115),
+      Rect.fromLTWH(540, 500, 230, 120),
+    ];
+    for (final block in blocks) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(block, const Radius.circular(18)),
+        blockPaint,
+      );
+    }
+
+    final roadPaint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 16
+      ..style = PaintingStyle.stroke;
+    final roadEdge = Paint()
+      ..color = const Color(0xFFD2D5D1)
+      ..strokeWidth = 18
+      ..style = PaintingStyle.stroke;
+
+    final roads = [
+      [Offset(0, size.height * .25), Offset(size.width, size.height * .31)],
+      [Offset(0, size.height * .53), Offset(size.width, size.height * .48)],
+      [Offset(size.width * .28, 0), Offset(size.width * .34, size.height)],
+      [Offset(size.width * .68, 0), Offset(size.width * .62, size.height)],
+    ];
+
+    for (final road in roads) {
+      canvas.drawLine(road[0], road[1], roadEdge);
+      canvas.drawLine(road[0], road[1], roadPaint);
+    }
+
+    final smallRoad = Paint()
+      ..color = const Color(0xFFFDFDFC)
+      ..strokeWidth = 7;
+    for (var i = 1; i < 7; i++) {
+      final y = size.height * i / 7;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y + 18), smallRoad);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class SalesListScreen extends StatelessWidget {
+  const SalesListScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Nearby sales',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        actions: [
+          IconButton(
+            onPressed: () {},
+            icon: const Icon(Icons.tune),
+            tooltip: 'Filters',
+          ),
+        ],
+      ),
+      body: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        itemCount: sales.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        itemBuilder: (context, index) {
+          final sale = sales[index];
+          return SaleCard(sale: sale, onTap: () => openSale(context, sale));
+        },
+      ),
+    );
+  }
+}
+
+class SaleCard extends StatelessWidget {
+  const SaleCard({super.key, required this.sale, required this.onTap});
+
+  final Sale sale;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      elevation: 0,
+      color: Colors.white,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Container(
+                width: 84,
+                height: 84,
+                decoration: BoxDecoration(
+                  color: sale.color.withValues(alpha: .15),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(Icons.sell, color: sale.color, size: 34),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      sale.title,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      sale.time,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '${sale.distance} · ${sale.address}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Color(0xFF686572)),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SaleDetailScreen extends StatelessWidget {
+  const SaleDetailScreen({super.key, required this.sale});
+
+  final Sale sale;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar.large(
+            expandedHeight: 250,
+            pinned: true,
+            title: Text(sale.title),
+            flexibleSpace: FlexibleSpaceBar(
+              background: Container(
+                color: sale.color.withValues(alpha: .18),
+                child: Icon(Icons.sell, size: 90, color: sale.color),
+              ),
+            ),
+            actions: [
+              IconButton(
+                onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Saved sales are coming soon.')),
+                ),
+                icon: const Icon(Icons.bookmark_border),
+              ),
+            ],
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.all(20),
+            sliver: SliverList.list(
+              children: [
+                Text(
+                  sale.title,
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                DetailRow(icon: Icons.schedule, text: sale.time),
+                const SizedBox(height: 12),
+                DetailRow(
+                  icon: Icons.location_on_outlined,
+                  text: '${sale.address} · ${sale.distance}',
+                ),
+                const SizedBox(height: 24),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: sale.categories
+                      .map((category) => Chip(label: Text(category)))
+                      .toList(),
+                ),
+                const SizedBox(height: 24),
+                const Text(
+                  'About this sale',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  sale.description,
+                  style: const TextStyle(fontSize: 16, height: 1.5),
+                ),
+                const SizedBox(height: 32),
+                FilledButton.icon(
+                  onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Directions will use the real map later.')),
+                  ),
+                  icon: const Icon(Icons.directions),
+                  label: const Text('Get directions'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DetailRow extends StatelessWidget {
+  const DetailRow({super.key, required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: Theme.of(context).colorScheme.primary),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class PostSalePlaceholder extends StatelessWidget {
+  const PostSalePlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Post a sale',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.add_location_alt_outlined,
+                size: 72,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Create a sale',
+                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'The posting form is the next milestone after the map and sale details are solid.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 16, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+void openSale(BuildContext context, Sale sale) {
+  Navigator.of(context).push(
+    MaterialPageRoute(builder: (_) => SaleDetailScreen(sale: sale)),
+  );
 }
