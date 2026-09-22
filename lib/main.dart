@@ -333,7 +333,7 @@ class MapBackground extends StatelessWidget {
 class _MapPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawColor(const Color(0xFFE9EFE7));
+    canvas.drawColor(const Color(0xFFE9EFE7), BlendMode.src);
 
     final parkPaint = Paint()..color = const Color(0xFFD2E5CC);
     canvas.drawOval(
