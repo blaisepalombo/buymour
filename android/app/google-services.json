@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "888228261697",
+    "project_id": "buymour",
+    "storage_bucket": "buymour.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:888228261697:android:c313500010383748223bc0",
+        "android_client_info": {
+          "package_name": "com.buymour.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD_w1CA9of44fT1v6q6nkJ5biiKISV17Hw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
