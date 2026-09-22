@@ -616,9 +616,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   final titleController = TextEditingController();
   final addressController = TextEditingController();
   final descriptionController = TextEditingController();
+  final customCategoryController = TextEditingController();
 
   String saleType = 'Garage sale';
   final selectedCategories = <String>{};
+  final customCategories = <String>{};
   DateTime? startDate;
   TimeOfDay? startTime;
   DateTime? endDate;
@@ -652,6 +654,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     titleController.dispose();
     addressController.dispose();
     descriptionController.dispose();
+    customCategoryController.dispose();
     super.dispose();
   }
 
@@ -709,10 +712,42 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     return time.format(context);
   }
 
+  void addCustomCategory() {
+    final value = customCategoryController.text.trim();
+    if (value.isEmpty) return;
+
+    if (customCategories.length >= 3) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You can add up to 3 custom item tags.')),
+      );
+      return;
+    }
+
+    final alreadyExists = categories.any(
+          (category) => category.toLowerCase() == value.toLowerCase(),
+        ) ||
+        customCategories.any(
+          (category) => category.toLowerCase() == value.toLowerCase(),
+        );
+
+    if (alreadyExists) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('That category or tag is already added.')),
+      );
+      return;
+    }
+
+    setState(() {
+      customCategories.add(value);
+      customCategoryController.clear();
+    });
+  }
+
   void previewSale() {
     final formIsValid = formKey.currentState?.validate() ?? false;
     if (!formIsValid || startDate == null || startTime == null ||
-        endDate == null || endTime == null || selectedCategories.isEmpty) {
+        endDate == null || endTime == null ||
+        (selectedCategories.isEmpty && customCategories.isEmpty)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Finish the required fields before previewing.'),
@@ -782,7 +817,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: selectedCategories
+                  children: {...selectedCategories, ...customCategories}
                       .map((category) => Chip(label: Text(category)))
                       .toList(),
                 ),
@@ -965,6 +1000,52 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 );
               }).toList(),
             ),
+            const SizedBox(height: 14),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: customCategoryController,
+                    textCapitalization: TextCapitalization.words,
+                    maxLength: 24,
+                    decoration: const InputDecoration(
+                      labelText: 'Add a custom item tag',
+                      hintText: 'Example: Snowmobiles',
+                      counterText: '',
+                      prefixIcon: Icon(Icons.add),
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => addCustomCategory(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: addCustomCategory,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(64, 56),
+                  ),
+                  child: const Text('Add'),
+                ),
+              ],
+            ),
+            if (customCategories.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: customCategories
+                    .map(
+                      (category) => InputChip(
+                        label: Text(category),
+                        onDeleted: () => setState(
+                          () => customCategories.remove(category),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
             const FormSectionTitle(
               title: 'Description',
               subtitle: 'Mention the best items and any useful details.',
