@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import 'firebase_options.dart';
 
@@ -50,6 +51,8 @@ class Sale {
     this.startsAt,
     this.endsAt,
     this.ownerId,
+    this.latitude,
+    this.longitude,
   });
 
   final String title;
@@ -64,11 +67,25 @@ class Sale {
   final DateTime? startsAt;
   final DateTime? endsAt;
   final String? ownerId;
+  final double? latitude;
+  final double? longitude;
+
+  LatLng get location {
+    if (latitude != null && longitude != null) {
+      return LatLng(latitude!, longitude!);
+    }
+    return LatLng(
+      43.8260 + (pinAlignment.y * .025),
+      -111.7897 + (pinAlignment.x * .035),
+    );
+  }
 
   factory Sale.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> document,
   ) {
     final data = document.data()!;
+    final pinX = (data['pinX'] as num?)?.toDouble() ?? 0;
+    final pinY = (data['pinY'] as num?)?.toDouble() ?? 0;
     return Sale(
       title: data['title'] as String,
       address: data['address'] as String,
@@ -77,14 +94,13 @@ class Sale {
       description: data['description'] as String,
       categories: List<String>.from(data['categories'] as List),
       color: const Color(0xFF6C4CF1),
-      pinAlignment: Alignment(
-        (data['pinX'] as num).toDouble(),
-        (data['pinY'] as num).toDouble(),
-      ),
+      pinAlignment: Alignment(pinX, pinY),
       type: data['type'] as String? ?? 'Garage sale',
       startsAt: (data['startsAt'] as Timestamp).toDate(),
       endsAt: (data['endsAt'] as Timestamp).toDate(),
       ownerId: data['ownerId'] as String?,
+      latitude: (data['latitude'] as num?)?.toDouble(),
+      longitude: (data['longitude'] as num?)?.toDouble(),
     );
   }
 
@@ -101,6 +117,8 @@ class Sale {
       'ownerId': uid,
       'pinX': pinAlignment.x,
       'pinY': pinAlignment.y,
+      'latitude': latitude,
+      'longitude': longitude,
       'createdAt': FieldValue.serverTimestamp(),
     };
   }
@@ -232,22 +250,42 @@ class _HomeScreenState extends State<HomeScreen> {
 class MapScreen extends StatelessWidget {
   const MapScreen({super.key, required this.sales});
 
+  static const rexburg = LatLng(43.8260, -111.7897);
   final List<Sale> sales;
 
   @override
   Widget build(BuildContext context) {
+    final markers = sales.map((sale) {
+      return Marker(
+        markerId: MarkerId('${sale.title}-${sale.address}'),
+        position: sale.location,
+        infoWindow: InfoWindow(
+          title: sale.title,
+          snippet: sale.time,
+          onTap: () => openSale(context, sale),
+        ),
+        icon: BitmapDescriptor.defaultMarkerWithHue(
+          BitmapDescriptor.hueViolet,
+        ),
+        onTap: () {},
+      );
+    }).toSet();
+
     return SafeArea(
       bottom: false,
       child: Stack(
         children: [
-          const Positioned.fill(child: MapBackground()),
-          ...sales.map(
-            (sale) => Align(
-              alignment: sale.pinAlignment,
-              child: SalePin(
-                sale: sale,
-                onTap: () => openSale(context, sale),
+          Positioned.fill(
+            child: GoogleMap(
+              initialCameraPosition: const CameraPosition(
+                target: rexburg,
+                zoom: 12.5,
               ),
+              markers: markers,
+              mapToolbarEnabled: false,
+              zoomControlsEnabled: false,
+              compassEnabled: true,
+              myLocationButtonEnabled: false,
             ),
           ),
           Positioned(
@@ -265,16 +303,6 @@ class MapScreen extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-          ),
-          Positioned(
-            right: 16,
-            bottom: 20,
-            child: _MapButton(
-              icon: Icons.my_location,
-              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Location will be added with the real map.')),
-              ),
             ),
           ),
           Positioned(
@@ -725,6 +753,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   TimeOfDay? startTime;
   DateTime? endDate;
   TimeOfDay? endTime;
+  LatLng? selectedLocation;
 
   static const saleTypes = [
     'Garage sale',
@@ -886,11 +915,26 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     );
   }
 
+  Future<void> pickMapLocation() async {
+    final location = await Navigator.of(context).push<LatLng>(
+      MaterialPageRoute(
+        builder: (_) => LocationPickerScreen(
+          initialLocation:
+              selectedLocation ?? const LatLng(43.8260, -111.7897),
+        ),
+      ),
+    );
+    if (location != null) {
+      setState(() => selectedLocation = location);
+    }
+  }
+
   void previewSale() {
     final formIsValid = formKey.currentState?.validate() ?? false;
     if (!formIsValid || startDate == null || startTime == null ||
         endDate == null || endTime == null ||
-        (selectedCategories.isEmpty && customCategories.isEmpty)) {
+        (selectedCategories.isEmpty && customCategories.isEmpty) ||
+        selectedLocation == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Finish the required fields before previewing.'),
@@ -1007,6 +1051,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                       type: saleType,
                       startsAt: startsAt,
                       endsAt: endsAt,
+                      latitude: selectedLocation!.latitude,
+                      longitude: selectedLocation!.longitude,
                     );
 
                     try {
@@ -1025,6 +1071,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                         startTime = null;
                         endDate = null;
                         endTime = null;
+                        selectedLocation = null;
                       });
                       ScaffoldMessenger.of(this.context).showSnackBar(
                         const SnackBar(
@@ -1161,6 +1208,24 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 return null;
               },
             ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: pickMapLocation,
+              icon: Icon(
+                selectedLocation == null
+                    ? Icons.add_location_alt_outlined
+                    : Icons.check_circle,
+              ),
+              label: Text(
+                selectedLocation == null
+                    ? 'Set exact map location'
+                    : 'Map location selected',
+              ),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+                alignment: Alignment.centerLeft,
+              ),
+            ),
             const FormSectionTitle(
               title: 'Date and time',
               subtitle: 'Listings will expire automatically after the end time.',
@@ -1257,6 +1322,73 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     );
   }
 }
+
+class LocationPickerScreen extends StatefulWidget {
+  const LocationPickerScreen({
+    super.key,
+    required this.initialLocation,
+  });
+
+  final LatLng initialLocation;
+
+  @override
+  State<LocationPickerScreen> createState() => _LocationPickerScreenState();
+}
+
+class _LocationPickerScreenState extends State<LocationPickerScreen> {
+  late LatLng selectedLocation = widget.initialLocation;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Set sale location',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: GoogleMap(
+              initialCameraPosition: CameraPosition(
+                target: selectedLocation,
+                zoom: 14,
+              ),
+              onTap: (location) =>
+                  setState(() => selectedLocation = location),
+              markers: {
+                Marker(
+                  markerId: const MarkerId('selected-sale-location'),
+                  position: selectedLocation,
+                  icon: BitmapDescriptor.defaultMarkerWithHue(
+                    BitmapDescriptor.hueViolet,
+                  ),
+                ),
+              },
+              mapToolbarEnabled: false,
+              zoomControlsEnabled: false,
+            ),
+          ),
+          Positioned(
+            left: 18,
+            right: 18,
+            bottom: 24,
+            child: FilledButton.icon(
+              onPressed: () => Navigator.pop(context, selectedLocation),
+              icon: const Icon(Icons.check),
+              label: const Text('Use this location'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(54),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 
 class FormSectionTitle extends StatelessWidget {
   const FormSectionTitle({
