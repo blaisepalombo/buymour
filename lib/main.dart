@@ -959,6 +959,37 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       return;
     }
 
+    final startsAt = DateTime(
+      startDate!.year,
+      startDate!.month,
+      startDate!.day,
+      startTime!.hour,
+      startTime!.minute,
+    );
+    final endsAt = DateTime(
+      endDate!.year,
+      endDate!.month,
+      endDate!.day,
+      endTime!.hour,
+      endTime!.minute,
+    );
+
+    if (!endsAt.isAfter(startsAt)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('End time must be after the start time.')),
+      );
+      return;
+    }
+
+    if (!endsAt.isAfter(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This sale has already ended. Choose a future end time.'),
+        ),
+      );
+      return;
+    }
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
