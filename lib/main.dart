@@ -181,12 +181,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> get activeSalesStream {
-    return FirebaseFirestore.instance
-        .collection('sales')
-        .where('endsAt', isGreaterThan: Timestamp.now())
-        .orderBy('endsAt')
-        .snapshots();
+  Stream<QuerySnapshot<Map<String, dynamic>>> get salesStream {
+    return FirebaseFirestore.instance.collection('sales').snapshots();
   }
 
   Future<void> saveSale(Sale sale) async {
@@ -203,12 +199,32 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: activeSalesStream,
+      stream: salesStream,
       builder: (context, snapshot) {
-        final cloudSales = snapshot.data?.docs
-                .map(Sale.fromFirestore)
-                .toList() ??
-            <Sale>[];
+        if (snapshot.hasError) {
+          debugPrint('Could not load Firestore sales: ${snapshot.error}');
+        }
+
+        final now = DateTime.now();
+        final cloudSales = <Sale>[];
+        if (snapshot.hasData) {
+          for (final document in snapshot.data!.docs) {
+            try {
+              final sale = Sale.fromFirestore(document);
+              if (sale.endsAt == null || sale.endsAt!.isAfter(now)) {
+                cloudSales.add(sale);
+              }
+            } catch (error) {
+              debugPrint('Skipping invalid sale ${document.id}: $error');
+            }
+          }
+        }
+        cloudSales.sort((a, b) {
+          final aStart = a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final bStart = b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          return aStart.compareTo(bStart);
+        });
+
         final visibleSales = [...cloudSales, ...initialSales];
 
         final pages = [
