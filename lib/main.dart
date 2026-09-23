@@ -1336,7 +1336,13 @@ class LocationPickerScreen extends StatefulWidget {
 }
 
 class _LocationPickerScreenState extends State<LocationPickerScreen> {
-  late LatLng selectedLocation = widget.initialLocation;
+  late LatLng selectedLocation;
+
+  @override
+  void initState() {
+    super.initState();
+    selectedLocation = widget.initialLocation;
+  }
 
   @override
   Widget build(BuildContext context) {
