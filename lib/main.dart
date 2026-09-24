@@ -1329,44 +1329,48 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   }
 
   String? validationMessageForStep(int step) {
-    switch (step) {
-      case 0:
-        if (selectedPhotos.isEmpty) {
-          return 'Add a featured photo before continuing.';
-        }
-      case 1:
-        if (titleController.text.trim().length < 3) {
-          return 'Enter a sale title.';
-        }
-        if (descriptionController.text.trim().length < 10) {
-          return 'Add a short description with at least 10 characters.';
-        }
-        if (selectedCategories.isEmpty && customCategories.isEmpty) {
-          return 'Choose at least one category.';
-        }
-      case 2:
-        if (addressController.text.trim().length < 6) {
-          return 'Enter the sale address.';
-        }
-        if (selectedLocation == null) {
-          return 'Set the exact map location.';
-        }
-      case 3:
-        if (startDate == null ||
-            startTime == null ||
-            endDate == null ||
-            endTime == null) {
-          return 'Choose the start and end date and time.';
-        }
-        final startsAt = buildStartDateTime();
-        final endsAt = buildEndDateTime();
-        if (!endsAt.isAfter(startsAt)) {
-          return 'End time must be after the start time.';
-        }
-        if (!endsAt.isAfter(DateTime.now())) {
-          return 'The sale must end in the future.';
-        }
+    if (step == 0 && selectedPhotos.isEmpty) {
+      return 'Add a featured photo before continuing.';
     }
+
+    if (step == 1) {
+      if (titleController.text.trim().length < 3) {
+        return 'Enter a sale title.';
+      }
+      if (descriptionController.text.trim().length < 10) {
+        return 'Add a short description with at least 10 characters.';
+      }
+      if (selectedCategories.isEmpty && customCategories.isEmpty) {
+        return 'Choose at least one category.';
+      }
+    }
+
+    if (step == 2) {
+      if (addressController.text.trim().length < 6) {
+        return 'Enter the sale address.';
+      }
+      if (selectedLocation == null) {
+        return 'Set the exact map location.';
+      }
+    }
+
+    if (step == 3) {
+      if (startDate == null ||
+          startTime == null ||
+          endDate == null ||
+          endTime == null) {
+        return 'Choose the start and end date and time.';
+      }
+      final startsAt = buildStartDateTime();
+      final endsAt = buildEndDateTime();
+      if (!endsAt.isAfter(startsAt)) {
+        return 'End time must be after the start time.';
+      }
+      if (!endsAt.isAfter(DateTime.now())) {
+        return 'The sale must end in the future.';
+      }
+    }
+
     return null;
   }
 
