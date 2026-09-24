@@ -2073,6 +2073,79 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   }
 }
 
+class LocationPickerScreen extends StatefulWidget {
+  const LocationPickerScreen({
+    super.key,
+    required this.initialLocation,
+  });
+
+  final LatLng initialLocation;
+
+  @override
+  State<LocationPickerScreen> createState() => _LocationPickerScreenState();
+}
+
+class _LocationPickerScreenState extends State<LocationPickerScreen> {
+  late LatLng selectedLocation;
+
+  @override
+  void initState() {
+    super.initState();
+    selectedLocation = widget.initialLocation;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Set sale location',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: GoogleMap(
+              initialCameraPosition: CameraPosition(
+                target: selectedLocation,
+                zoom: 14,
+              ),
+              onTap: (location) =>
+                  setState(() => selectedLocation = location),
+              markers: {
+                Marker(
+                  markerId: const MarkerId('selected-sale-location'),
+                  position: selectedLocation,
+                  icon: BitmapDescriptor.defaultMarkerWithHue(
+                    BitmapDescriptor.hueViolet,
+                  ),
+                ),
+              },
+              mapToolbarEnabled: false,
+              zoomControlsEnabled: false,
+            ),
+          ),
+          Positioned(
+            left: 18,
+            right: 18,
+            bottom: 24,
+            child: FilledButton.icon(
+              onPressed: () => Navigator.pop(context, selectedLocation),
+              icon: const Icon(Icons.check),
+              label: const Text('Use this location'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(54),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
 class FormSectionTitle extends StatelessWidget {
   const FormSectionTitle({
     super.key,
