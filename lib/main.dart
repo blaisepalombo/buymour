@@ -668,7 +668,7 @@ class SaleCard extends StatelessWidget {
                           sale.photoUrls.first,
                           fit: BoxFit.cover,
                           webHtmlElementStrategy:
-                              WebHtmlElementStrategy.fallback,
+                              WebHtmlElementStrategy.prefer,
                           errorBuilder: (_, __, ___) => ColoredBox(
                             color: sale.color.withValues(alpha: .15),
                             child: Icon(
@@ -727,96 +727,213 @@ class SaleDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: CustomScrollView(
-        slivers: [
-          SliverAppBar.large(
-            expandedHeight: 250,
-            pinned: true,
-            title: Text(sale.title),
-            flexibleSpace: FlexibleSpaceBar(
-              background: sale.photoUrls.isEmpty
-                  ? ColoredBox(
-                      color: sale.color.withValues(alpha: .18),
-                      child: Icon(Icons.sell, size: 90, color: sale.color),
-                    )
-                  : PageView.builder(
-                      itemCount: sale.photoUrls.length,
-                      itemBuilder: (context, index) => Image.network(
-                        sale.photoUrls[index],
-                        fit: BoxFit.cover,
-                        webHtmlElementStrategy:
-                            WebHtmlElementStrategy.fallback,
-                        errorBuilder: (_, __, ___) => ColoredBox(
-                          color: sale.color.withValues(alpha: .18),
-                          child: Icon(
-                            Icons.broken_image_outlined,
-                            size: 90,
-                            color: sale.color,
-                          ),
-                        ),
-                      ),
-                    ),
+      appBar: AppBar(
+        title: Text(
+          sale.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          IconButton(
+            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Saved sales are coming soon.')),
             ),
-            actions: [
-              IconButton(
-                onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Saved sales are coming soon.')),
-                ),
-                icon: const Icon(Icons.bookmark_border),
-              ),
-            ],
+            icon: const Icon(Icons.bookmark_border),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.all(20),
-            sliver: SliverList.list(
-              children: [
-                Text(
-                  sale.title,
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                DetailRow(icon: Icons.schedule, text: sale.time),
-                const SizedBox(height: 12),
-                DetailRow(
-                  icon: Icons.location_on_outlined,
-                  text: '${sale.address} · ${sale.distance}',
-                ),
-                const SizedBox(height: 24),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: sale.categories
-                      .map((category) => Chip(label: Text(category)))
-                      .toList(),
-                ),
-                const SizedBox(height: 24),
-                const Text(
-                  'About this sale',
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  sale.description,
-                  style: const TextStyle(fontSize: 16, height: 1.5),
-                ),
-                const SizedBox(height: 32),
-                FilledButton.icon(
-                  onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Directions will use the real map later.')),
-                  ),
-                  icon: const Icon(Icons.directions),
-                  label: const Text('Get directions'),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                  ),
-                ),
-              ],
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        children: [
+          Text(
+            sale.title,
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 18),
+          DetailRow(icon: Icons.schedule, text: sale.time),
+          const SizedBox(height: 12),
+          DetailRow(
+            icon: Icons.location_on_outlined,
+            text: '${sale.address} · ${sale.distance}',
+          ),
+          const SizedBox(height: 20),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: sale.categories
+                .map((category) => Chip(label: Text(category)))
+                .toList(),
+          ),
+          if (sale.photoUrls.isNotEmpty) ...[
+            const SizedBox(height: 26),
+            const Text(
+              'Photos',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 10),
+            SalePhotoGallery(
+              photoUrls: sale.photoUrls,
+              fallbackColor: sale.color,
+            ),
+          ],
+          const SizedBox(height: 26),
+          const Text(
+            'About this sale',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            sale.description,
+            style: const TextStyle(fontSize: 16, height: 1.5),
+          ),
+          const SizedBox(height: 32),
+          FilledButton.icon(
+            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Directions will use the real map later.'),
+              ),
+            ),
+            icon: const Icon(Icons.directions),
+            label: const Text('Get directions'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class SalePhotoGallery extends StatefulWidget {
+  const SalePhotoGallery({
+    super.key,
+    required this.photoUrls,
+    required this.fallbackColor,
+  });
+
+  final List<String> photoUrls;
+  final Color fallbackColor;
+
+  @override
+  State<SalePhotoGallery> createState() => _SalePhotoGalleryState();
+}
+
+class _SalePhotoGalleryState extends State<SalePhotoGallery> {
+  final PageController controller = PageController();
+  int currentIndex = 0;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  void showPhoto(int index) {
+    if (index < 0 || index >= widget.photoUrls.length) return;
+    controller.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasMultiple = widget.photoUrls.length > 1;
+
+    return AspectRatio(
+      aspectRatio: 16 / 10,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            PageView.builder(
+              controller: controller,
+              itemCount: widget.photoUrls.length,
+              onPageChanged: (index) => setState(() => currentIndex = index),
+              itemBuilder: (context, index) => Image.network(
+                widget.photoUrls[index],
+                fit: BoxFit.cover,
+                webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                errorBuilder: (_, error, __) {
+                  debugPrint('Could not display sale photo: $error');
+                  return ColoredBox(
+                    color: widget.fallbackColor.withValues(alpha: .18),
+                    child: Icon(
+                      Icons.broken_image_outlined,
+                      size: 64,
+                      color: widget.fallbackColor,
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (hasMultiple) ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: IconButton.filled(
+                    onPressed: currentIndex == 0
+                        ? null
+                        : () => showPhoto(currentIndex - 1),
+                    icon: const Icon(Icons.chevron_left),
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xCC201D27),
+                      disabledBackgroundColor: const Color(0x55201D27),
+                      foregroundColor: Colors.white,
+                    ),
+                    tooltip: 'Previous photo',
+                  ),
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: IconButton.filled(
+                    onPressed: currentIndex == widget.photoUrls.length - 1
+                        ? null
+                        : () => showPhoto(currentIndex + 1),
+                    icon: const Icon(Icons.chevron_right),
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xCC201D27),
+                      disabledBackgroundColor: const Color(0x55201D27),
+                      foregroundColor: Colors.white,
+                    ),
+                    tooltip: 'Next photo',
+                  ),
+                ),
+              ),
+            ],
+            Align(
+              alignment: Alignment.bottomRight,
+              child: Container(
+                margin: const EdgeInsets.all(12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xCC201D27),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  '${currentIndex + 1}/${widget.photoUrls.length}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1414,44 +1531,96 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
               ),
             ),
             if (selectedPhotos.isNotEmpty) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              const Text(
+                'Tap a photo to make it the main photo.',
+                style: TextStyle(color: Color(0xFF686572)),
+              ),
+              const SizedBox(height: 8),
               SizedBox(
-                height: 92,
+                height: 100,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: selectedPhotos.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 10),
                   itemBuilder: (context, index) {
                     final photo = selectedPhotos[index];
-                    return Stack(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(14),
-                          child: Image.memory(
-                            photo.bytes,
-                            width: 92,
-                            height: 92,
-                            fit: BoxFit.cover,
+                    return GestureDetector(
+                      onTap: index == 0
+                          ? null
+                          : () => setState(() {
+                                final selected = selectedPhotos.removeAt(index);
+                                selectedPhotos.insert(0, selected);
+                              }),
+                      child: Container(
+                        width: 100,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: index == 0
+                                ? const Color(0xFF6C4CF1)
+                                : Colors.transparent,
+                            width: 3,
                           ),
                         ),
-                        Positioned(
-                          right: 4,
-                          top: 4,
-                          child: IconButton.filled(
-                            onPressed: () => setState(
-                              () => selectedPhotos.removeAt(index),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Image.memory(
+                                  photo.bytes,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
                             ),
-                            icon: const Icon(Icons.close, size: 16),
-                            style: IconButton.styleFrom(
-                              minimumSize: const Size(30, 30),
-                              fixedSize: const Size(30, 30),
-                              backgroundColor: const Color(0xCC201D27),
-                              foregroundColor: Colors.white,
+                            if (index == 0)
+                              Align(
+                                alignment: Alignment.bottomLeft,
+                                child: Container(
+                                  margin: const EdgeInsets.all(6),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xDD6C4CF1),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Text(
+                                    'Main',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            Align(
+                              alignment: Alignment.topRight,
+                              child: Padding(
+                                padding: const EdgeInsets.all(5),
+                                child: IconButton.filled(
+                                  onPressed: () => setState(
+                                    () => selectedPhotos.removeAt(index),
+                                  ),
+                                  icon: const Icon(Icons.close, size: 16),
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size(30, 30),
+                                    fixedSize: const Size(30, 30),
+                                    backgroundColor: const Color(0xCC201D27),
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  tooltip: 'Remove photo',
+                                ),
+                              ),
                             ),
-                            tooltip: 'Remove photo',
-                          ),
+                          ],
                         ),
-                      ],
+                      ),
                     );
                   },
                 ),
