@@ -650,14 +650,33 @@ class SaleCard extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              Container(
-                width: 84,
-                height: 84,
-                decoration: BoxDecoration(
-                  color: sale.color.withValues(alpha: .15),
-                  borderRadius: BorderRadius.circular(16),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: SizedBox(
+                  width: 84,
+                  height: 84,
+                  child: sale.photoUrls.isEmpty
+                      ? ColoredBox(
+                          color: sale.color.withValues(alpha: .15),
+                          child: Icon(
+                            Icons.sell,
+                            color: sale.color,
+                            size: 34,
+                          ),
+                        )
+                      : Image.network(
+                          sale.photoUrls.first,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => ColoredBox(
+                            color: sale.color.withValues(alpha: .15),
+                            child: Icon(
+                              Icons.broken_image_outlined,
+                              color: sale.color,
+                              size: 34,
+                            ),
+                          ),
+                        ),
                 ),
-                child: Icon(Icons.sell, color: sale.color, size: 34),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -713,10 +732,26 @@ class SaleDetailScreen extends StatelessWidget {
             pinned: true,
             title: Text(sale.title),
             flexibleSpace: FlexibleSpaceBar(
-              background: Container(
-                color: sale.color.withValues(alpha: .18),
-                child: Icon(Icons.sell, size: 90, color: sale.color),
-              ),
+              background: sale.photoUrls.isEmpty
+                  ? ColoredBox(
+                      color: sale.color.withValues(alpha: .18),
+                      child: Icon(Icons.sell, size: 90, color: sale.color),
+                    )
+                  : PageView.builder(
+                      itemCount: sale.photoUrls.length,
+                      itemBuilder: (context, index) => Image.network(
+                        sale.photoUrls[index],
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => ColoredBox(
+                          color: sale.color.withValues(alpha: .18),
+                          child: Icon(
+                            Icons.broken_image_outlined,
+                            size: 90,
+                            color: sale.color,
+                          ),
+                        ),
+                      ),
+                    ),
             ),
             actions: [
               IconButton(
