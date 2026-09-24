@@ -667,6 +667,8 @@ class SaleCard extends StatelessWidget {
                       : Image.network(
                           sale.photoUrls.first,
                           fit: BoxFit.cover,
+                          webHtmlElementStrategy:
+                              WebHtmlElementStrategy.fallback,
                           errorBuilder: (_, __, ___) => ColoredBox(
                             color: sale.color.withValues(alpha: .15),
                             child: Icon(
@@ -742,6 +744,8 @@ class SaleDetailScreen extends StatelessWidget {
                       itemBuilder: (context, index) => Image.network(
                         sale.photoUrls[index],
                         fit: BoxFit.cover,
+                        webHtmlElementStrategy:
+                            WebHtmlElementStrategy.fallback,
                         errorBuilder: (_, __, ___) => ColoredBox(
                           color: sale.color.withValues(alpha: .18),
                           child: Icon(
