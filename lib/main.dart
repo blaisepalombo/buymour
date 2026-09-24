@@ -1,8 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'dart:typed_data';
+
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'firebase_options.dart';
 
@@ -53,6 +57,7 @@ class Sale {
     this.ownerId,
     this.latitude,
     this.longitude,
+    this.photoUrls = const [],
   });
 
   final String title;
@@ -69,6 +74,7 @@ class Sale {
   final String? ownerId;
   final double? latitude;
   final double? longitude;
+  final List<String> photoUrls;
 
   LatLng get location {
     if (latitude != null && longitude != null) {
@@ -101,10 +107,17 @@ class Sale {
       ownerId: data['ownerId'] as String?,
       latitude: (data['latitude'] as num?)?.toDouble(),
       longitude: (data['longitude'] as num?)?.toDouble(),
+      photoUrls: (data['photoUrls'] as List?)
+              ?.whereType<String>()
+              .toList() ??
+          const [],
     );
   }
 
-  Map<String, dynamic> toFirestore(String uid) {
+  Map<String, dynamic> toFirestore(
+    String uid, {
+    List<String>? uploadedPhotoUrls,
+  }) {
     return {
       'title': title,
       'address': address,
@@ -119,6 +132,7 @@ class Sale {
       'pinY': pinAlignment.y,
       'latitude': latitude,
       'longitude': longitude,
+      'photoUrls': uploadedPhotoUrls ?? photoUrls,
       'createdAt': FieldValue.serverTimestamp(),
     };
   }
@@ -171,6 +185,13 @@ const initialSales = [
   ),
 ];
 
+class SelectedPhoto {
+  const SelectedPhoto({required this.file, required this.bytes});
+
+  final XFile file;
+  final Uint8List bytes;
+}
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -185,13 +206,55 @@ class _HomeScreenState extends State<HomeScreen> {
     return FirebaseFirestore.instance.collection('sales').snapshots();
   }
 
-  Future<void> saveSale(Sale sale) async {
+  Future<void> saveSale(
+    Sale sale,
+    List<SelectedPhoto> photos,
+  ) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('No signed-in Firebase user.');
 
-    await FirebaseFirestore.instance
-        .collection('sales')
-        .add(sale.toFirestore(user.uid));
+    final saleReference =
+        FirebaseFirestore.instance.collection('sales').doc();
+    final uploadedReferences = <Reference>[];
+    final photoUrls = <String>[];
+
+    try {
+      for (var index = 0; index < photos.length; index++) {
+        final photo = photos[index];
+        final rawExtension = photo.file.name.contains('.')
+            ? photo.file.name.split('.').last.toLowerCase()
+            : 'jpg';
+        final extension = RegExp(r'^[a-z0-9]+$').hasMatch(rawExtension)
+            ? rawExtension
+            : 'jpg';
+        final storageReference = FirebaseStorage.instance.ref().child(
+              'salePhotos/${user.uid}/${saleReference.id}/'
+              '${DateTime.now().microsecondsSinceEpoch}-$index.$extension',
+            );
+
+        await storageReference.putData(
+          photo.bytes,
+          SettableMetadata(
+            contentType: photo.file.mimeType ?? 'image/jpeg',
+          ),
+        );
+        uploadedReferences.add(storageReference);
+        photoUrls.add(await storageReference.getDownloadURL());
+      }
+
+      await saleReference.set(
+        sale.toFirestore(user.uid, uploadedPhotoUrls: photoUrls),
+      );
+    } catch (error) {
+      for (final reference in uploadedReferences) {
+        try {
+          await reference.delete();
+        } catch (cleanupError) {
+          debugPrint('Could not clean up failed upload: $cleanupError');
+        }
+      }
+      rethrow;
+    }
 
     if (mounted) setState(() => selectedIndex = 0);
   }
