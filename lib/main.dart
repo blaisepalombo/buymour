@@ -812,7 +812,7 @@ class PostSalePlaceholder extends StatefulWidget {
     required this.onSalePosted,
   });
 
-  final Future<void> Function(Sale) onSalePosted;
+  final Future<void> Function(Sale, List<SelectedPhoto>) onSalePosted;
 
   @override
   State<PostSalePlaceholder> createState() => _PostSalePlaceholderState();
@@ -824,8 +824,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   final addressController = TextEditingController();
   final descriptionController = TextEditingController();
   final customCategoryController = TextEditingController();
+  final imagePicker = ImagePicker();
+  final selectedPhotos = <SelectedPhoto>[];
 
   String saleType = 'Garage sale';
+  bool posting = false;
   final selectedCategories = <String>{};
   final customCategories = <String>{};
   DateTime? startDate;
@@ -994,6 +997,97 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     );
   }
 
+  Future<void> addSelectedFiles(List<XFile> files) async {
+    if (files.isEmpty) return;
+
+    final remaining = 5 - selectedPhotos.length;
+    if (remaining <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You can add up to 5 photos.')),
+      );
+      return;
+    }
+
+    final acceptedFiles = files.take(remaining).toList();
+    final additions = <SelectedPhoto>[];
+    var oversizedCount = 0;
+
+    for (final file in acceptedFiles) {
+      final bytes = await file.readAsBytes();
+      if (bytes.lengthInBytes > 10 * 1024 * 1024) {
+        oversizedCount++;
+        continue;
+      }
+      additions.add(SelectedPhoto(file: file, bytes: bytes));
+    }
+
+    if (!mounted) return;
+    setState(() => selectedPhotos.addAll(additions));
+
+    if (files.length > remaining || oversizedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Some photos were skipped. Use up to 5 photos under 10 MB each.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> pickPhotosFromLibrary() async {
+    final files = await imagePicker.pickMultiImage(
+      maxWidth: 1600,
+      imageQuality: 82,
+    );
+    await addSelectedFiles(files);
+  }
+
+  Future<void> takePhoto() async {
+    final file = await imagePicker.pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1600,
+      imageQuality: 82,
+    );
+    if (file != null) await addSelectedFiles([file]);
+  }
+
+  Future<void> showPhotoPicker() async {
+    if (selectedPhotos.length >= 5) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You can add up to 5 photos.')),
+      );
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from library'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                pickPhotosFromLibrary();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take a photo'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                takePhoto();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> pickMapLocation() async {
     final location = await Navigator.of(context).push<LatLng>(
       MaterialPageRoute(
@@ -1069,18 +1163,26 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 18),
-                Container(
-                  height: 150,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEAE5FF),
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  child: const Center(
-                    child: Icon(
-                      Icons.photo_camera_outlined,
-                      size: 52,
-                      color: Color(0xFF6C4CF1),
-                    ),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(22),
+                  child: SizedBox(
+                    height: 150,
+                    width: double.infinity,
+                    child: selectedPhotos.isEmpty
+                        ? const ColoredBox(
+                            color: Color(0xFFEAE5FF),
+                            child: Center(
+                              child: Icon(
+                                Icons.photo_camera_outlined,
+                                size: 52,
+                                color: Color(0xFF6C4CF1),
+                              ),
+                            ),
+                          )
+                        : Image.memory(
+                            selectedPhotos.first.bytes,
+                            fit: BoxFit.cover,
+                          ),
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -1126,6 +1228,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 const SizedBox(height: 24),
                 FilledButton(
                   onPressed: () async {
+                    if (posting) return;
+                    setState(() => posting = true);
+
                     final title = titleController.text.trim();
                     final titleLength = title.length;
                     final startsAt = DateTime(
@@ -1166,7 +1271,13 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                     );
 
                     try {
-                      await widget.onSalePosted(newSale);
+                      ScaffoldMessenger.of(this.context).showSnackBar(
+                        const SnackBar(content: Text('Uploading sale photos...')),
+                      );
+                      await widget.onSalePosted(
+                        newSale,
+                        List<SelectedPhoto>.unmodifiable(selectedPhotos),
+                      );
                       if (!mounted) return;
                       Navigator.pop(context);
                       setState(() {
@@ -1182,14 +1293,18 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                         endDate = null;
                         endTime = null;
                         selectedLocation = null;
+                        selectedPhotos.clear();
+                        posting = false;
                       });
                       ScaffoldMessenger.of(this.context).showSnackBar(
                         const SnackBar(
                           content: Text('Sale posted successfully.'),
                         ),
                       );
-                    } catch (_) {
+                    } catch (error) {
+                      debugPrint('Could not post sale: $error');
                       if (!mounted) return;
+                      setState(() => posting = false);
                       ScaffoldMessenger.of(this.context).showSnackBar(
                         const SnackBar(
                           content: Text(
@@ -1232,39 +1347,77 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
             ),
             InkWell(
               borderRadius: BorderRadius.circular(20),
-              onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Photo uploads will be enabled with Firebase.'),
-                ),
-              ),
+              onTap: showPhotoPicker,
               child: Container(
-                height: 132,
+                height: selectedPhotos.isEmpty ? 132 : 76,
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: const Color(0xFFDCD8E5)),
                 ),
-                child: const Column(
+                child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.add_photo_alternate_outlined,
-                      size: 38,
+                      size: 34,
                       color: Color(0xFF6C4CF1),
                     ),
-                    SizedBox(height: 8),
+                    const SizedBox(width: 10),
                     Text(
-                      'Add photos',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    Text(
-                      'Coming with photo storage',
-                      style: TextStyle(color: Color(0xFF716D79)),
+                      selectedPhotos.isEmpty
+                          ? 'Add photos'
+                          : 'Add more (${selectedPhotos.length}/5)',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ],
                 ),
               ),
             ),
+            if (selectedPhotos.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 92,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: selectedPhotos.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (context, index) {
+                    final photo = selectedPhotos[index];
+                    return Stack(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: Image.memory(
+                            photo.bytes,
+                            width: 92,
+                            height: 92,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        Positioned(
+                          right: 4,
+                          top: 4,
+                          child: IconButton.filled(
+                            onPressed: () => setState(
+                              () => selectedPhotos.removeAt(index),
+                            ),
+                            icon: const Icon(Icons.close, size: 16),
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(30, 30),
+                              fixedSize: const Size(30, 30),
+                              backgroundColor: const Color(0xCC201D27),
+                              foregroundColor: Colors.white,
+                            ),
+                            tooltip: 'Remove photo',
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
             const FormSectionTitle(
               title: 'Sale details',
               subtitle: 'Give your sale a clear, simple title.',
