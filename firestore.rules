@@ -20,6 +20,7 @@ service cloud.firestore {
           'pinY',
           'latitude',
           'longitude',
+          'photoUrls',
           'createdAt'
         ])
         && request.resource.data.ownerId == request.auth.uid
@@ -50,7 +51,9 @@ service cloud.firestore {
         && request.resource.data.latitude <= 90
         && request.resource.data.longitude is number
         && request.resource.data.longitude >= -180
-        && request.resource.data.longitude <= 180;
+        && request.resource.data.longitude <= 180
+        && request.resource.data.photoUrls is list
+        && request.resource.data.photoUrls.size() <= 5;
 
       allow update: if request.auth != null
         && resource.data.ownerId == request.auth.uid
