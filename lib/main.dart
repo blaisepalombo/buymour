@@ -1918,16 +1918,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Image.memory(
-              selectedPhotos.first.bytes,
-              fit: BoxFit.cover,
-            ),
-          ),
-        ),
+        ReviewPhotoGallery(photos: selectedPhotos),
         const SizedBox(height: 18),
         Text(
           titleController.text.trim(),
@@ -2067,6 +2058,141 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class ReviewPhotoGallery extends StatefulWidget {
+  const ReviewPhotoGallery({super.key, required this.photos});
+
+  final List<SelectedPhoto> photos;
+
+  @override
+  State<ReviewPhotoGallery> createState() => _ReviewPhotoGalleryState();
+}
+
+class _ReviewPhotoGalleryState extends State<ReviewPhotoGallery> {
+  final PageController controller = PageController();
+  int currentIndex = 0;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  void showPhoto(int index) {
+    if (index < 0 || index >= widget.photos.length) return;
+    controller.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasMultiple = widget.photos.length > 1;
+
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            PageView.builder(
+              controller: controller,
+              itemCount: widget.photos.length,
+              onPageChanged: (index) => setState(() => currentIndex = index),
+              itemBuilder: (context, index) => Image.memory(
+                widget.photos[index].bytes,
+                fit: BoxFit.cover,
+              ),
+            ),
+            if (hasMultiple) ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: IconButton.filled(
+                    onPressed: currentIndex == 0
+                        ? null
+                        : () => showPhoto(currentIndex - 1),
+                    icon: const Icon(Icons.chevron_left),
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xCC201D27),
+                      disabledBackgroundColor: const Color(0x55201D27),
+                      foregroundColor: Colors.white,
+                    ),
+                    tooltip: 'Previous photo',
+                  ),
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: IconButton.filled(
+                    onPressed: currentIndex == widget.photos.length - 1
+                        ? null
+                        : () => showPhoto(currentIndex + 1),
+                    icon: const Icon(Icons.chevron_right),
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xCC201D27),
+                      disabledBackgroundColor: const Color(0x55201D27),
+                      foregroundColor: Colors.white,
+                    ),
+                    tooltip: 'Next photo',
+                  ),
+                ),
+              ),
+            ],
+            Align(
+              alignment: Alignment.bottomRight,
+              child: Container(
+                margin: const EdgeInsets.all(12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xCC201D27),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  '${currentIndex + 1}/${widget.photos.length}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+            Align(
+              alignment: Alignment.bottomLeft,
+              child: Container(
+                margin: const EdgeInsets.all(12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xCC6C4CF1),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  currentIndex == 0 ? 'Featured' : 'Additional',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
