@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Buymour uses the camera so you can photograph items at your sale.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Buymour uses your photo library so you can add photos to your sale.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
