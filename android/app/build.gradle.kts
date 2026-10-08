@@ -12,6 +12,23 @@ require(mapsApiKey.isNotEmpty()) {
     "BUYMOUR_ANDROID_MAPS_API_KEY must contain an Android-restricted Google Maps API key."
 }
 
+val releaseKeystorePath = System.getenv("BUYMOUR_ANDROID_KEYSTORE")?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeystorePassword = System.getenv("BUYMOUR_ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() }
+val releaseKeyAlias = System.getenv("BUYMOUR_ANDROID_KEY_ALIAS")?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeyPassword = System.getenv("BUYMOUR_ANDROID_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+val releaseSigningConfigured = listOf(
+    releaseKeystorePath,
+    releaseKeystorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { it != null }
+
+if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) } && !releaseSigningConfigured) {
+    throw GradleException(
+        "Release signing is not configured. Set the four BUYMOUR_ANDROID_KEY* environment variables documented in docs/BETA_BUILD.md.",
+    )
+}
+
 android {
     namespace = "com.buymour.app"
     compileSdk = flutter.compileSdkVersion
@@ -23,7 +40,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.buymour.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -34,11 +50,22 @@ android {
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
 
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 }

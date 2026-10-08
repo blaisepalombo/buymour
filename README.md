@@ -12,6 +12,9 @@ validation rules against the local Firebase emulator.
 Mobile API-key setup and the private-beta moderation process are documented in
 [`docs/BETA_SECURITY.md`](docs/BETA_SECURITY.md).
 
+Android release signing, Firebase App Distribution, and the physical-device
+smoke checklist are documented in [`docs/BETA_BUILD.md`](docs/BETA_BUILD.md).
+
 ## Getting Started
 
 This project is a starting point for a Flutter application.
