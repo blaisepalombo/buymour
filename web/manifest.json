@@ -1,11 +1,11 @@
 {
-    "name": "buymour2",
-    "short_name": "buymour2",
+    "name": "BuyMour",
+    "short_name": "BuyMour",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F7F6FB",
+    "theme_color": "#6C4CF1",
+    "description": "Discover and post local garage, yard, estate, and community sales.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

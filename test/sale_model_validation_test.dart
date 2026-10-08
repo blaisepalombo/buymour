@@ -1,0 +1,228 @@
+import 'package:buymour2/main.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Map<String, dynamic> saleData({DateTime? startsAt, DateTime? endsAt}) {
+  return {
+    'title': 'Neighborhood sale',
+    'address': '123 Main Street',
+    'timeLabel': 'Oct 10 · 8:00 AM–2:00 PM',
+    'description': 'Furniture, tools, and household items.',
+    'categories': ['Furniture', 'Tools'],
+    'type': 'Garage sale',
+    'status': 'active',
+    'startsAt': Timestamp.fromDate(startsAt ?? DateTime(2026, 10, 10, 8)),
+    'endsAt': Timestamp.fromDate(endsAt ?? DateTime(2026, 10, 10, 14)),
+    'ownerId': 'owner-1',
+    'pinX': 0.25,
+    'pinY': -0.5,
+    'latitude': 40.7608,
+    'longitude': -111.8910,
+    'photoUrls': ['https://example.com/photo.jpg'],
+  };
+}
+
+Sale sampleSale({
+  DateTime? startsAt,
+  DateTime? endsAt,
+  String status = 'active',
+  double? latitude = 40.7608,
+  double? longitude = -111.8910,
+}) {
+  return Sale(
+    id: 'sale-1',
+    title: 'Neighborhood sale',
+    address: '123 Main Street',
+    time: 'Oct 10 · 8:00 AM–2:00 PM',
+    description: 'Furniture, tools, and household items.',
+    categories: const ['Furniture', 'Tools'],
+    color: const Color(0xFF6C4CF1),
+    pinAlignment: const Alignment(0.25, -0.5),
+    latitude: latitude,
+    longitude: longitude,
+    startsAt: startsAt ?? DateTime(2026, 10, 10, 8),
+    endsAt: endsAt ?? DateTime(2026, 10, 10, 14),
+    status: status,
+    ownerId: 'owner-1',
+    photoUrls: const ['https://example.com/photo.jpg'],
+  );
+}
+
+void main() {
+  group('Sale serialization', () {
+    test('fromMap converts Firestore values into a Sale', () {
+      final sale = Sale.fromMap(saleData(), id: 'sale-1');
+
+      expect(sale.id, 'sale-1');
+      expect(sale.title, 'Neighborhood sale');
+      expect(sale.categories, ['Furniture', 'Tools']);
+      expect(sale.pinAlignment, const Alignment(0.25, -0.5));
+      expect(sale.startsAt, DateTime(2026, 10, 10, 8));
+      expect(sale.endsAt, DateTime(2026, 10, 10, 14));
+      expect(sale.location.latitude, closeTo(40.7608, 0.0001));
+      expect(sale.photoUrls, ['https://example.com/photo.jpg']);
+    });
+
+    test('fromMap supplies safe defaults for optional legacy fields', () {
+      final data = saleData()
+        ..remove('type')
+        ..remove('status')
+        ..remove('ownerId')
+        ..remove('latitude')
+        ..remove('longitude')
+        ..remove('photoUrls')
+        ..remove('pinX')
+        ..remove('pinY');
+
+      final sale = Sale.fromMap(data);
+
+      expect(sale.type, 'Garage sale');
+      expect(sale.status, 'active');
+      expect(sale.ownerId, isNull);
+      expect(sale.hasLocation, isFalse);
+      expect(sale.photoUrls, isEmpty);
+      expect(sale.pinAlignment, Alignment.center);
+    });
+
+    test(
+      'toFirestore preserves editable data and omits creation time on edit',
+      () {
+        final data = sampleSale().toFirestore(
+          'owner-1',
+          uploadedPhotoUrls: const ['https://example.com/new.jpg'],
+          includeCreatedAt: false,
+        );
+
+        expect(data['ownerId'], 'owner-1');
+        expect(data['startsAt'], isA<Timestamp>());
+        expect(data['endsAt'], isA<Timestamp>());
+        expect(data['photoUrls'], ['https://example.com/new.jpg']);
+        expect(data.containsKey('createdAt'), isFalse);
+      },
+    );
+  });
+
+  group('Sale visibility and expiration', () {
+    final now = DateTime(2026, 10, 10, 12);
+
+    test('active located sale remains visible before its end time', () {
+      expect(sampleSale().isVisibleAt(now), isTrue);
+    });
+
+    test('expired, ended, and unlocated sales are hidden', () {
+      expect(
+        sampleSale(endsAt: DateTime(2026, 10, 10, 11)).isVisibleAt(now),
+        isFalse,
+      );
+      expect(sampleSale(status: 'ended').isVisibleAt(now), isFalse);
+      expect(
+        sampleSale(latitude: null, longitude: null).isVisibleAt(now),
+        isFalse,
+      );
+    });
+  });
+
+  group('Posting validation', () {
+    final now = DateTime(2026, 10, 10, 12);
+
+    String? validate({
+      required int step,
+      int photoCount = 1,
+      String title = 'Neighborhood sale',
+      String description = 'Furniture, tools, and household items.',
+      int categoryCount = 2,
+      String address = '123 Main Street',
+      bool hasLocation = true,
+      DateTime? startsAt,
+      DateTime? endsAt,
+    }) {
+      return postingValidationMessage(
+        step: step,
+        photoCount: photoCount,
+        title: title,
+        description: description,
+        categoryCount: categoryCount,
+        address: address,
+        hasLocation: hasLocation,
+        startsAt: startsAt ?? DateTime(2026, 10, 11, 8),
+        endsAt: endsAt ?? DateTime(2026, 10, 11, 14),
+        now: now,
+      );
+    }
+
+    test('requires a featured photo', () {
+      expect(
+        validate(step: 0, photoCount: 0),
+        'Add a featured photo before continuing.',
+      );
+    });
+
+    test('validates title, description, and category limits', () {
+      expect(validate(step: 1, title: 'x'), 'Enter a sale title.');
+      expect(
+        validate(step: 1, title: List.filled(101, 'x').join()),
+        'Keep the sale title under 100 characters.',
+      );
+      expect(
+        validate(step: 1, description: 'short'),
+        'Add a short description with at least 10 characters.',
+      );
+      expect(
+        validate(step: 1, description: List.filled(501, 'x').join()),
+        'Keep the description under 500 characters.',
+      );
+      expect(
+        validate(step: 1, categoryCount: 0),
+        'Choose at least one category.',
+      );
+    });
+
+    test('requires a bounded address and map location', () {
+      expect(validate(step: 2, address: '123'), 'Enter the sale address.');
+      expect(
+        validate(step: 2, address: List.filled(201, 'x').join()),
+        'Keep the address under 200 characters.',
+      );
+      expect(
+        validate(step: 2, hasLocation: false),
+        'Set the exact map location.',
+      );
+    });
+
+    test('requires complete, ordered, future schedule values', () {
+      expect(
+        postingValidationMessage(
+          step: 3,
+          photoCount: 1,
+          title: 'Neighborhood sale',
+          description: 'Furniture, tools, and household items.',
+          categoryCount: 2,
+          address: '123 Main Street',
+          hasLocation: true,
+          startsAt: null,
+          endsAt: null,
+          now: now,
+        ),
+        'Choose the start and end date and time.',
+      );
+      expect(
+        validate(
+          step: 3,
+          startsAt: DateTime(2026, 10, 11, 14),
+          endsAt: DateTime(2026, 10, 11, 8),
+        ),
+        'End time must be after the start time.',
+      );
+      expect(
+        validate(
+          step: 3,
+          startsAt: DateTime(2026, 10, 9, 8),
+          endsAt: DateTime(2026, 10, 9, 14),
+        ),
+        'The sale must end in the future.',
+      );
+      expect(validate(step: 3), isNull);
+    });
+  });
+}

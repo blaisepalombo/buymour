@@ -28,7 +28,7 @@ class BuymourApp extends StatelessWidget {
     const seed = Color(0xFF6C4CF1);
 
     return MaterialApp(
-      title: 'Buymour',
+      title: 'BuyMour',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: seed),
@@ -79,14 +79,23 @@ class Sale {
 
   bool get hasLocation => latitude != null && longitude != null;
 
+  bool isVisibleAt(DateTime now) {
+    return hasLocation &&
+        status != 'ended' &&
+        (endsAt == null || endsAt!.isAfter(now));
+  }
+
   LatLng get location => LatLng(latitude!, longitude!);
 
   factory Sale.fromFirestore(DocumentSnapshot<Map<String, dynamic>> document) {
-    final data = document.data()!;
+    return Sale.fromMap(document.data()!, id: document.id);
+  }
+
+  factory Sale.fromMap(Map<String, dynamic> data, {String? id}) {
     final pinX = (data['pinX'] as num?)?.toDouble() ?? 0;
     final pinY = (data['pinY'] as num?)?.toDouble() ?? 0;
     return Sale(
-      id: document.id,
+      id: id,
       title: data['title'] as String,
       address: data['address'] as String,
       time: data['timeLabel'] as String,
@@ -101,7 +110,8 @@ class Sale {
       ownerId: data['ownerId'] as String?,
       latitude: (data['latitude'] as num?)?.toDouble(),
       longitude: (data['longitude'] as num?)?.toDouble(),
-      photoUrls: (data['photoUrls'] as List?)?.whereType<String>().toList() ??
+      photoUrls:
+          (data['photoUrls'] as List?)?.whereType<String>().toList() ??
           const [],
     );
   }
@@ -135,11 +145,9 @@ class Sale {
 
 class SelectedPhoto {
   const SelectedPhoto.local({required this.file, required this.bytes})
-      : existingUrl = null;
+    : existingUrl = null;
 
-  const SelectedPhoto.existing(this.existingUrl)
-      : file = null,
-        bytes = null;
+  const SelectedPhoto.existing(this.existingUrl) : file = null, bytes = null;
 
   final XFile? file;
   final Uint8List? bytes;
@@ -165,6 +173,60 @@ Widget selectedPhotoImage(SelectedPhoto photo, {BoxFit fit = BoxFit.cover}) {
     );
   }
   return Image.memory(photo.bytes!, fit: fit);
+}
+
+String? postingValidationMessage({
+  required int step,
+  required int photoCount,
+  required String title,
+  required String description,
+  required int categoryCount,
+  required String address,
+  required bool hasLocation,
+  required DateTime? startsAt,
+  required DateTime? endsAt,
+  required DateTime now,
+}) {
+  if (step == 0 && photoCount == 0) {
+    return 'Add a featured photo before continuing.';
+  }
+
+  if (step == 1) {
+    final trimmedTitle = title.trim();
+    final trimmedDescription = description.trim();
+    if (trimmedTitle.length < 3) return 'Enter a sale title.';
+    if (trimmedTitle.length > 100) {
+      return 'Keep the sale title under 100 characters.';
+    }
+    if (trimmedDescription.length < 10) {
+      return 'Add a short description with at least 10 characters.';
+    }
+    if (trimmedDescription.length > 500) {
+      return 'Keep the description under 500 characters.';
+    }
+    if (categoryCount == 0) return 'Choose at least one category.';
+  }
+
+  if (step == 2) {
+    final trimmedAddress = address.trim();
+    if (trimmedAddress.length < 6) return 'Enter the sale address.';
+    if (trimmedAddress.length > 200) {
+      return 'Keep the address under 200 characters.';
+    }
+    if (!hasLocation) return 'Set the exact map location.';
+  }
+
+  if (step == 3) {
+    if (startsAt == null || endsAt == null) {
+      return 'Choose the start and end date and time.';
+    }
+    if (!endsAt.isAfter(startsAt)) {
+      return 'End time must be after the start time.';
+    }
+    if (!endsAt.isAfter(now)) return 'The sale must end in the future.';
+  }
+
+  return null;
 }
 
 class HomeScreen extends StatefulWidget {
@@ -216,9 +278,9 @@ class _HomeScreenState extends State<HomeScreen> {
             ? rawExtension
             : 'jpg';
         final storageReference = FirebaseStorage.instance.ref().child(
-              'salePhotos/${user.uid}/${saleReference.id}/'
-              '${DateTime.now().microsecondsSinceEpoch}-$index.$extension',
-            );
+          'salePhotos/${user.uid}/${saleReference.id}/'
+          '${DateTime.now().microsecondsSinceEpoch}-$index.$extension',
+        );
 
         await storageReference.putData(
           bytes,
@@ -294,10 +356,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> editSale(Sale sale) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => PostSalePlaceholder(
-          onSalePosted: saveSale,
-          initialSale: sale,
-        ),
+        builder: (_) =>
+            PostSalePlaceholder(onSalePosted: saveSale, initialSale: sale),
       ),
     );
     if (saved == true && mounted) {
@@ -329,12 +389,7 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         }
         final visibleSales = allSales
-            .where(
-              (sale) =>
-                  sale.hasLocation &&
-                  sale.status != 'ended' &&
-                  (sale.endsAt == null || sale.endsAt!.isAfter(now)),
-            )
+            .where((sale) => sale.isVisibleAt(now))
             .toList();
         visibleSales.sort((a, b) {
           final aStart = a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -342,19 +397,21 @@ class _HomeScreenState extends State<HomeScreen> {
           return aStart.compareTo(bStart);
         });
 
-        final isLoading = snapshot.connectionState == ConnectionState.waiting &&
+        final isLoading =
+            snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData;
         final isOffline =
             snapshot.hasData && snapshot.data!.metadata.isFromCache;
         final currentUserId = FirebaseAuth.instance.currentUser?.uid;
-        final ownSales = allSales
-            .where((sale) => sale.ownerId == currentUserId)
-            .toList()
-          ..sort((a, b) {
-            final aStart = a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-            final bStart = b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-            return bStart.compareTo(aStart);
-          });
+        final ownSales =
+            allSales.where((sale) => sale.ownerId == currentUserId).toList()
+              ..sort((a, b) {
+                final aStart =
+                    a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+                final bStart =
+                    b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+                return bStart.compareTo(aStart);
+              });
 
         final pages = [
           SalesListScreen(
@@ -480,14 +537,18 @@ class _MapScreenState extends State<MapScreen> {
 
     for (final sale in widget.sales.skip(1)) {
       final location = sale.location;
-      minLatitude =
-          minLatitude < location.latitude ? minLatitude : location.latitude;
-      maxLatitude =
-          maxLatitude > location.latitude ? maxLatitude : location.latitude;
-      minLongitude =
-          minLongitude < location.longitude ? minLongitude : location.longitude;
-      maxLongitude =
-          maxLongitude > location.longitude ? maxLongitude : location.longitude;
+      minLatitude = minLatitude < location.latitude
+          ? minLatitude
+          : location.latitude;
+      maxLatitude = maxLatitude > location.latitude
+          ? maxLatitude
+          : location.latitude;
+      minLongitude = minLongitude < location.longitude
+          ? minLongitude
+          : location.longitude;
+      maxLongitude = maxLongitude > location.longitude
+          ? maxLongitude
+          : location.longitude;
     }
 
     if (minLatitude == maxLatitude && minLongitude == maxLongitude) {
@@ -515,9 +576,7 @@ class _MapScreenState extends State<MapScreen> {
         markerId: MarkerId('${sale.title}-${sale.address}'),
         position: sale.location,
         infoWindow: InfoWindow(title: sale.title, snippet: sale.time),
-        icon: BitmapDescriptor.defaultMarkerWithHue(
-          BitmapDescriptor.hueViolet,
-        ),
+        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueViolet),
         onTap: () => openSale(context, sale),
       );
     }).toSet();
@@ -1070,7 +1129,8 @@ class MyListingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final ended = sale.status == 'ended' ||
+    final ended =
+        sale.status == 'ended' ||
         sale.endsAt == null ||
         !sale.endsAt!.isAfter(now);
     final active =
@@ -1078,13 +1138,13 @@ class MyListingCard extends StatelessWidget {
     final statusText = ended
         ? 'Ended'
         : active
-            ? 'Active'
-            : 'Upcoming';
+        ? 'Active'
+        : 'Upcoming';
     final statusColor = ended
         ? const Color(0xFF686572)
         : active
-            ? const Color(0xFF287A50)
-            : Theme.of(context).colorScheme.primary;
+        ? const Color(0xFF287A50)
+        : Theme.of(context).colorScheme.primary;
 
     return Card(
       margin: EdgeInsets.zero,
@@ -1223,11 +1283,7 @@ class SaleCard extends StatelessWidget {
                   child: sale.photoUrls.isEmpty
                       ? ColoredBox(
                           color: sale.color.withValues(alpha: .15),
-                          child: Icon(
-                            Icons.sell,
-                            color: sale.color,
-                            size: 34,
-                          ),
+                          child: Icon(Icons.sell, color: sale.color, size: 34),
                         )
                       : Image.network(
                           sale.photoUrls.first,
@@ -1597,9 +1653,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         customCategories.add(category);
       }
     }
-    selectedPhotos.addAll(
-      sale.photoUrls.map(SelectedPhoto.existing),
-    );
+    selectedPhotos.addAll(sale.photoUrls.map(SelectedPhoto.existing));
   }
 
   @override
@@ -1616,7 +1670,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         ? (startDate ?? DateTime.now())
         : (endDate ?? startDate ?? DateTime.now());
     final today = DateTime.now();
-    final earliestDate = isEditing &&
+    final earliestDate =
+        isEditing &&
             widget.initialSale!.startsAt != null &&
             widget.initialSale!.startsAt!.isBefore(today)
         ? DateTime(
@@ -1696,7 +1751,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       return false;
     }
 
-    final alreadyExists = categories.any(
+    final alreadyExists =
+        categories.any(
           (category) => category.toLowerCase() == value.toLowerCase(),
         ) ||
         customCategories.any(
@@ -1965,66 +2021,40 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   }
 
   String? validationMessageForStep(int step) {
-    if (step == 0 && selectedPhotos.isEmpty) {
-      return 'Add a featured photo before continuing.';
-    }
-
-    if (step == 1) {
-      if (titleController.text.trim().length < 3) {
-        return 'Enter a sale title.';
-      }
-      if (descriptionController.text.trim().length < 10) {
-        return 'Add a short description with at least 10 characters.';
-      }
-      if (selectedCategories.isEmpty && customCategories.isEmpty) {
-        return 'Choose at least one category.';
-      }
-    }
-
-    if (step == 2) {
-      if (addressController.text.trim().length < 6) {
-        return 'Enter the sale address.';
-      }
-      if (selectedLocation == null) {
-        return 'Set the exact map location.';
-      }
-    }
-
-    if (step == 3) {
-      if (startDate == null ||
-          startTime == null ||
-          endDate == null ||
-          endTime == null) {
-        return 'Choose the start and end date and time.';
-      }
-      final startsAt = buildStartDateTime();
-      final endsAt = buildEndDateTime();
-      if (!endsAt.isAfter(startsAt)) {
-        return 'End time must be after the start time.';
-      }
-      if (!endsAt.isAfter(DateTime.now())) {
-        return 'The sale must end in the future.';
-      }
-    }
-
-    return null;
+    final hasCompleteSchedule =
+        startDate != null &&
+        startTime != null &&
+        endDate != null &&
+        endTime != null;
+    return postingValidationMessage(
+      step: step,
+      photoCount: selectedPhotos.length,
+      title: titleController.text,
+      description: descriptionController.text,
+      categoryCount: selectedCategories.length + customCategories.length,
+      address: addressController.text,
+      hasLocation: selectedLocation != null,
+      startsAt: hasCompleteSchedule ? buildStartDateTime() : null,
+      endsAt: hasCompleteSchedule ? buildEndDateTime() : null,
+      now: DateTime.now(),
+    );
   }
 
   DateTime buildStartDateTime() => DateTime(
-        startDate!.year,
-        startDate!.month,
-        startDate!.day,
-        startTime!.hour,
-        startTime!.minute,
-      );
+    startDate!.year,
+    startDate!.month,
+    startDate!.day,
+    startTime!.hour,
+    startTime!.minute,
+  );
 
   DateTime buildEndDateTime() => DateTime(
-        endDate!.year,
-        endDate!.month,
-        endDate!.day,
-        endTime!.hour,
-        endTime!.minute,
-      );
+    endDate!.year,
+    endDate!.month,
+    endDate!.day,
+    endTime!.hour,
+    endTime!.minute,
+  );
 
   void continueToNextStep() {
     final message = validationMessageForStep(currentStep);
@@ -2081,9 +2111,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     );
 
     try {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             isEditing ? 'Saving sale changes...' : 'Uploading sale photos...',
@@ -2339,9 +2367,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                           alignment: Alignment.bottomCenter,
                           child: TextButton(
                             onPressed: () => setState(() {
-                              final selected = selectedPhotos.removeAt(
-                                index,
-                              );
+                              final selected = selectedPhotos.removeAt(index);
                               selectedPhotos.insert(0, selected);
                             }),
                             style: TextButton.styleFrom(
@@ -2390,9 +2416,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
             border: OutlineInputBorder(),
           ),
           items: saleTypes
-              .map(
-                (type) => DropdownMenuItem(value: type, child: Text(type)),
-              )
+              .map((type) => DropdownMenuItem(value: type, child: Text(type)))
               .toList(),
           onChanged: (value) => setState(() => saleType = value!),
         ),
@@ -2684,8 +2708,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                   onPressed: posting
                       ? null
                       : reviewing
-                          ? submitSale
-                          : continueToNextStep,
+                      ? submitSale
+                      : continueToNextStep,
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
                   ),
@@ -2693,10 +2717,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                     posting
                         ? 'Saving...'
                         : reviewing
-                            ? isEditing
-                                ? 'Save changes'
-                                : 'Post sale'
-                            : 'Continue',
+                        ? isEditing
+                              ? 'Save changes'
+                              : 'Post sale'
+                        : 'Continue',
                   ),
                 ),
               ),

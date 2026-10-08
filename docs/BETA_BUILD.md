@@ -1,0 +1,56 @@
+# BuyMour beta builds
+
+## Android release signing
+
+BuyMour release builds never use Flutter's shared debug key. Keep the production
+keystore outside this repository, back it up in a password manager or secure
+vault, and set these environment variables before building:
+
+```powershell
+$env:BUYMOUR_ANDROID_MAPS_API_KEY = "<Android-restricted Maps key>"
+$env:BUYMOUR_ANDROID_KEYSTORE = "C:\secure\buymour-upload.jks"
+$env:BUYMOUR_ANDROID_KEYSTORE_PASSWORD = "<keystore password>"
+$env:BUYMOUR_ANDROID_KEY_ALIAS = "buymour-upload"
+$env:BUYMOUR_ANDROID_KEY_PASSWORD = "<key password>"
+flutter build appbundle --release
+```
+
+The signed Android App Bundle is written to
+`build/app/outputs/bundle/release/app-release.aab`. If any signing value is
+missing, the release build stops instead of silently producing a debug-signed
+artifact.
+
+## Firebase App Distribution
+
+The Android beta channel is Firebase App Distribution for Firebase project
+`buymour`. First open App Distribution in the Firebase console and complete its
+one-time **Get started** step. Firebase shows the account's contact email to
+invited testers, so verify that address before continuing. Then create the
+`BuyMour beta testers` group once and distribute the signed APK to its generated
+`buymour-beta-testers` alias:
+
+```powershell
+npx --yes firebase-tools@15.32.1 appdistribution:group:create "BuyMour beta testers" buymour-beta-testers --project buymour
+flutter build apk --release
+npm run distribute:android:beta
+```
+
+Tester email addresses are managed in the Firebase console and are not stored
+in Git.
+
+## Device smoke test
+
+Perform this path on both a physical Android device and a physical iPhone:
+
+1. Fresh install starts successfully.
+2. List and map load the same real sales.
+3. Sale details and every uploaded photo open.
+4. Directions launch the correct destination.
+5. A complete listing with photos posts.
+6. The organizer edits, then ends or deletes it.
+7. Expired or deleted data disappears for shoppers.
+8. Offline and failed-upload states explain what happened and how to retry.
+
+Record the device model, OS version, build number, date, and result in issue #5.
+iPhone builds must be signed and produced on macOS (locally or in CI) before
+they can be installed on an iPhone or iPad.
