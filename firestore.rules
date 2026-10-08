@@ -2,64 +2,145 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function saleFields() {
+      return [
+        'title',
+        'address',
+        'timeLabel',
+        'description',
+        'categories',
+        'type',
+        'status',
+        'startsAt',
+        'endsAt',
+        'ownerId',
+        'pinX',
+        'pinY',
+        'latitude',
+        'longitude',
+        'photoUrls',
+        'createdAt'
+      ];
+    }
+
+    function validCategoryAt(categories, index) {
+      return categories.size() <= index
+        || (categories[index] is string
+          && categories[index].size() >= 1
+          && categories[index].size() <= 40);
+    }
+
+    function validCategories(categories) {
+      return categories is list
+        && categories.size() >= 1
+        && categories.size() <= 13
+        && categories.toSet().size() == categories.size()
+        && validCategoryAt(categories, 0)
+        && validCategoryAt(categories, 1)
+        && validCategoryAt(categories, 2)
+        && validCategoryAt(categories, 3)
+        && validCategoryAt(categories, 4)
+        && validCategoryAt(categories, 5)
+        && validCategoryAt(categories, 6)
+        && validCategoryAt(categories, 7)
+        && validCategoryAt(categories, 8)
+        && validCategoryAt(categories, 9)
+        && validCategoryAt(categories, 10)
+        && validCategoryAt(categories, 11)
+        && validCategoryAt(categories, 12);
+    }
+
+    function validPhotoUrlAt(photoUrls, index) {
+      return photoUrls.size() <= index
+        || (photoUrls[index] is string
+          && photoUrls[index].size() <= 2048
+          && photoUrls[index].matches(
+            '^https://firebasestorage\\.googleapis\\.com/v0/b/'
+              + 'buymour\\.firebasestorage\\.app/o/salePhotos%2F'
+              + request.auth.uid
+              + '%2F.*$'
+          ));
+    }
+
+    function validPhotoUrls(photoUrls) {
+      return photoUrls is list
+        && photoUrls.size() >= 1
+        && photoUrls.size() <= 5
+        && photoUrls.toSet().size() == photoUrls.size()
+        && validPhotoUrlAt(photoUrls, 0)
+        && validPhotoUrlAt(photoUrls, 1)
+        && validPhotoUrlAt(photoUrls, 2)
+        && validPhotoUrlAt(photoUrls, 3)
+        && validPhotoUrlAt(photoUrls, 4);
+    }
+
+    function validSaleType(type) {
+      return type is string
+        && type in [
+          'Garage sale',
+          'Yard sale',
+          'Estate sale',
+          'Community sale',
+          'Moving sale',
+          'Church sale',
+          'Other'
+        ];
+    }
+
+    function validSale(data) {
+      return data.keys().hasAll(saleFields())
+        && data.keys().hasOnly(saleFields())
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 3
+        && data.title.size() <= 100
+        && data.address is string
+        && data.address.size() >= 6
+        && data.address.size() <= 200
+        && data.timeLabel is string
+        && data.timeLabel.size() >= 3
+        && data.timeLabel.size() <= 100
+        && data.description is string
+        && data.description.size() >= 10
+        && data.description.size() <= 500
+        && validCategories(data.categories)
+        && validSaleType(data.type)
+        && data.status is string
+        && data.status in ['active', 'ended']
+        && data.startsAt is timestamp
+        && data.endsAt is timestamp
+        && data.endsAt > data.startsAt
+        && data.createdAt is timestamp
+        && data.pinX is number
+        && data.pinX >= -1
+        && data.pinX <= 1
+        && data.pinY is number
+        && data.pinY >= -1
+        && data.pinY <= 1
+        && data.latitude is number
+        && data.latitude >= -90
+        && data.latitude <= 90
+        && data.longitude is number
+        && data.longitude >= -180
+        && data.longitude <= 180
+        && validPhotoUrls(data.photoUrls);
+    }
+
     match /sales/{saleId} {
       allow read: if true;
 
       allow create: if request.auth != null
-        && request.resource.data.keys().hasOnly([
-          'title',
-          'address',
-          'timeLabel',
-          'description',
-          'categories',
-          'type',
-          'status',
-          'startsAt',
-          'endsAt',
-          'ownerId',
-          'pinX',
-          'pinY',
-          'latitude',
-          'longitude',
-          'photoUrls',
-          'createdAt'
-        ])
-        && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.title is string
-        && request.resource.data.title.size() >= 3
-        && request.resource.data.title.size() <= 100
-        && request.resource.data.address is string
-        && request.resource.data.address.size() >= 6
-        && request.resource.data.address.size() <= 200
-        && request.resource.data.description is string
-        && request.resource.data.description.size() >= 10
-        && request.resource.data.description.size() <= 500
-        && request.resource.data.categories is list
-        && request.resource.data.categories.size() >= 1
-        && request.resource.data.categories.size() <= 13
+        && validSale(request.resource.data)
         && request.resource.data.status == 'active'
-        && request.resource.data.startsAt is timestamp
-        && request.resource.data.endsAt is timestamp
-        && request.resource.data.endsAt > request.resource.data.startsAt
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.pinX is number
-        && request.resource.data.pinX >= -1
-        && request.resource.data.pinX <= 1
-        && request.resource.data.pinY is number
-        && request.resource.data.pinY >= -1
-        && request.resource.data.pinY <= 1
-        && request.resource.data.latitude is number
-        && request.resource.data.latitude >= -90
-        && request.resource.data.latitude <= 90
-        && request.resource.data.longitude is number
-        && request.resource.data.longitude >= -180
-        && request.resource.data.longitude <= 180
-        && request.resource.data.photoUrls is list
-        && request.resource.data.photoUrls.size() <= 5;
+        && request.resource.data.createdAt == request.time;
 
       allow update: if request.auth != null
         && resource.data.ownerId == request.auth.uid
-        && request.resource.data.ownerId == resource.data.ownerId;
+        && validSale(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (resource.data.status != 'ended'
+          || request.resource.data.status == 'ended');
 
       allow delete: if request.auth != null
         && resource.data.ownerId == request.auth.uid;

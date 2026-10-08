@@ -1,0 +1,192 @@
+import { after, before, beforeEach, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+} from 'firebase/firestore';
+
+const projectId = 'demo-buymour-rules';
+let testEnvironment;
+
+function photoUrl(ownerId, fileName = 'featured.jpg') {
+  return 'https://firebasestorage.googleapis.com/v0/b/'
+    + 'buymour.firebasestorage.app/o/salePhotos%2F'
+    + ownerId
+    + '%2Fsale-1%2F'
+    + fileName
+    + '?alt=media';
+}
+
+function validSale(ownerId, overrides = {}) {
+  return {
+    title: 'Neighborhood garage sale',
+    address: '123 Main Street',
+    timeLabel: 'Oct 10, 2026 · 8:00 AM–2:00 PM',
+    description: 'Furniture, tools, clothing, and household items.',
+    categories: ['Furniture', 'Tools'],
+    type: 'Garage sale',
+    status: 'active',
+    startsAt: Timestamp.fromDate(new Date('2026-10-10T14:00:00Z')),
+    endsAt: Timestamp.fromDate(new Date('2026-10-10T20:00:00Z')),
+    ownerId,
+    pinX: 0.25,
+    pinY: -0.25,
+    latitude: 40.7608,
+    longitude: -111.8910,
+    photoUrls: [photoUrl(ownerId)],
+    createdAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
+function ownerFirestore(ownerId = 'owner-1') {
+  return testEnvironment.authenticatedContext(ownerId).firestore();
+}
+
+async function seedSale(data = {}) {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'sales', 'sale-1'), {
+      ...validSale('owner-1', data),
+      createdAt: Timestamp.fromDate(new Date('2026-10-01T12:00:00Z')),
+    });
+  });
+}
+
+before(async () => {
+  testEnvironment = await initializeTestEnvironment({
+    projectId,
+    firestore: {
+      rules: await readFile(new URL('../firestore.rules', import.meta.url), 'utf8'),
+    },
+  });
+});
+
+beforeEach(async () => {
+  await testEnvironment.clearFirestore();
+});
+
+after(async () => {
+  await testEnvironment.cleanup();
+});
+
+test('anyone can read a sale', async () => {
+  await seedSale();
+  const guest = testEnvironment.unauthenticatedContext().firestore();
+  await assertSucceeds(getDoc(doc(guest, 'sales', 'sale-1')));
+});
+
+test('an authenticated owner can create a valid sale', async () => {
+  const db = ownerFirestore();
+  await assertSucceeds(setDoc(doc(db, 'sales', 'sale-1'), validSale('owner-1')));
+});
+
+test('an unauthenticated visitor cannot create a sale', async () => {
+  const db = testEnvironment.unauthenticatedContext().firestore();
+  await assertFails(setDoc(doc(db, 'sales', 'sale-1'), validSale('owner-1')));
+});
+
+test('a user cannot create a sale for another owner', async () => {
+  const db = ownerFirestore('attacker');
+  await assertFails(setDoc(doc(db, 'sales', 'sale-1'), validSale('owner-1')));
+});
+
+test('create rejects unknown fields and invalid sale types', async () => {
+  const db = ownerFirestore();
+  await assertFails(setDoc(
+    doc(db, 'sales', 'extra-field'),
+    validSale('owner-1', { admin: true }),
+  ));
+  await assertFails(setDoc(
+    doc(db, 'sales', 'bad-type'),
+    validSale('owner-1', { type: 'Fake sale' }),
+  ));
+});
+
+test('create rejects invalid category elements', async () => {
+  const db = ownerFirestore();
+  await assertFails(setDoc(
+    doc(db, 'sales', 'non-string-category'),
+    validSale('owner-1', { categories: ['Tools', 42] }),
+  ));
+  await assertFails(setDoc(
+    doc(db, 'sales', 'long-category'),
+    validSale('owner-1', { categories: ['x'.repeat(41)] }),
+  ));
+  await assertFails(setDoc(
+    doc(db, 'sales', 'duplicate-category'),
+    validSale('owner-1', { categories: ['Tools', 'Tools'] }),
+  ));
+});
+
+test('create rejects invalid photo URL elements', async () => {
+  const db = ownerFirestore();
+  await assertFails(setDoc(
+    doc(db, 'sales', 'non-string-photo'),
+    validSale('owner-1', { photoUrls: [42] }),
+  ));
+  await assertFails(setDoc(
+    doc(db, 'sales', 'external-photo'),
+    validSale('owner-1', { photoUrls: ['https://example.com/photo.jpg'] }),
+  ));
+  await assertFails(setDoc(
+    doc(db, 'sales', 'other-owner-photo'),
+    validSale('owner-1', { photoUrls: [photoUrl('owner-2')] }),
+  ));
+});
+
+test('an owner can make a valid update', async () => {
+  await seedSale();
+  const db = ownerFirestore();
+  await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), {
+    title: 'Updated neighborhood sale',
+  }));
+});
+
+test('updates receive the same field validation as creates', async () => {
+  await seedSale();
+  const db = ownerFirestore();
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), { title: 'x' }));
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), { type: 'Fake sale' }));
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), {
+    photoUrls: ['https://example.com/photo.jpg'],
+  }));
+});
+
+test('a non-owner cannot update or delete a sale', async () => {
+  await seedSale();
+  const db = ownerFirestore('attacker');
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), { title: 'Stolen sale' }));
+  await assertFails(deleteDoc(doc(db, 'sales', 'sale-1')));
+});
+
+test('an owner cannot transfer ownership or change creation time', async () => {
+  await seedSale();
+  const db = ownerFirestore();
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), { ownerId: 'owner-2' }));
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), {
+    createdAt: Timestamp.now(),
+  }));
+});
+
+test('an ended sale cannot be reactivated', async () => {
+  await seedSale({ status: 'ended' });
+  const db = ownerFirestore();
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), { status: 'active' }));
+});
+
+test('an owner can end and delete a sale', async () => {
+  await seedSale();
+  const db = ownerFirestore();
+  await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), { status: 'ended' }));
+  await assertSucceeds(deleteDoc(doc(db, 'sales', 'sale-1')));
+});

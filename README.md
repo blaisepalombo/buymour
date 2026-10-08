@@ -1,6 +1,16 @@
-# buymour2
+# BuyMour
 
-A new Flutter project.
+BuyMour is a Flutter marketplace for discovering and posting local garage,
+yard, estate, and community sales.
+
+## Security tests
+
+Install the Node development dependencies with `npm install`, then run
+`npm run test:rules` to verify the Firestore authorization and field
+validation rules against the local Firebase emulator.
+
+Mobile API-key setup and the private-beta moderation process are documented in
+[`docs/BETA_SECURITY.md`](docs/BETA_SECURITY.md).
 
 ## Getting Started
 
