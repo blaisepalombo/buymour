@@ -32,6 +32,8 @@
 	<string>BuyMour uses your photo library so you can add photos to your sale.</string>
 	<key>GMSApiKey</key>
 	<string>$(BUYMOUR_IOS_MAPS_API_KEY)</string>
+	<key>GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_PERSONALIZATION_SIGNALS</key>
+	<false/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
