@@ -26,10 +26,11 @@ The Android beta channel is Firebase App Distribution for Firebase project
 `buymour`. First open App Distribution in the Firebase console and complete its
 one-time **Get started** step. Firebase shows the account's contact email to
 invited testers, so verify that address before continuing. Then create the
-`beta-testers` group once and distribute the signed APK to that group:
+`BuyMour beta testers` group once and distribute the signed APK to its generated
+`buymour-beta-testers` alias:
 
 ```powershell
-npx --yes firebase-tools@15.32.1 appdistribution:group:create "BuyMour beta testers" beta-testers --project buymour
+npx --yes firebase-tools@15.32.1 appdistribution:group:create "BuyMour beta testers" buymour-beta-testers --project buymour
 flutter build apk --release
 npm run distribute:android:beta
 ```
