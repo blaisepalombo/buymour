@@ -1,0 +1,12 @@
+{
+  "name": "buymour-security-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:rules": "npx --yes firebase-tools@15.32.1 emulators:exec --project demo-buymour-rules --only firestore \"node --test test/firestore.rules.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.0.0"
+  }
+}

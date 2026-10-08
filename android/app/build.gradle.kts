@@ -7,6 +7,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val mapsApiKey = System.getenv("BUYMOUR_ANDROID_MAPS_API_KEY")?.trim().orEmpty()
+require(mapsApiKey.isNotEmpty()) {
+    "BUYMOUR_ANDROID_MAPS_API_KEY must contain an Android-restricted Google Maps API key."
+}
+
 android {
     namespace = "com.buymour.app"
     compileSdk = flutter.compileSdkVersion
@@ -26,8 +31,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        manifestPlaceholders["MAPS_API_KEY"] =
-            System.getenv("BUYMOUR_ANDROID_MAPS_API_KEY") ?: ""
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
 
     buildTypes {
