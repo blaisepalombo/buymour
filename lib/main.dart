@@ -7,14 +7,13 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   if (FirebaseAuth.instance.currentUser == null) {
     await FirebaseAuth.instance.signInAnonymously();
   }
@@ -46,24 +45,22 @@ class Sale {
     required this.title,
     required this.address,
     required this.time,
-    required this.distance,
     required this.description,
     required this.categories,
     required this.color,
     required this.pinAlignment,
+    required this.latitude,
+    required this.longitude,
     this.type = 'Garage sale',
     this.startsAt,
     this.endsAt,
     this.ownerId,
-    this.latitude,
-    this.longitude,
     this.photoUrls = const [],
   });
 
   final String title;
   final String address;
   final String time;
-  final String distance;
   final String description;
   final List<String> categories;
   final Color color;
@@ -72,23 +69,13 @@ class Sale {
   final DateTime? startsAt;
   final DateTime? endsAt;
   final String? ownerId;
-  final double? latitude;
-  final double? longitude;
+  final double latitude;
+  final double longitude;
   final List<String> photoUrls;
 
-  LatLng get location {
-    if (latitude != null && longitude != null) {
-      return LatLng(latitude!, longitude!);
-    }
-    return LatLng(
-      43.8260 + (pinAlignment.y * .025),
-      -111.7897 + (pinAlignment.x * .035),
-    );
-  }
+  LatLng get location => LatLng(latitude, longitude);
 
-  factory Sale.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> document,
-  ) {
+  factory Sale.fromFirestore(DocumentSnapshot<Map<String, dynamic>> document) {
     final data = document.data()!;
     final pinX = (data['pinX'] as num?)?.toDouble() ?? 0;
     final pinY = (data['pinY'] as num?)?.toDouble() ?? 0;
@@ -96,7 +83,6 @@ class Sale {
       title: data['title'] as String,
       address: data['address'] as String,
       time: data['timeLabel'] as String,
-      distance: 'New',
       description: data['description'] as String,
       categories: List<String>.from(data['categories'] as List),
       color: const Color(0xFF6C4CF1),
@@ -105,11 +91,9 @@ class Sale {
       startsAt: (data['startsAt'] as Timestamp).toDate(),
       endsAt: (data['endsAt'] as Timestamp).toDate(),
       ownerId: data['ownerId'] as String?,
-      latitude: (data['latitude'] as num?)?.toDouble(),
-      longitude: (data['longitude'] as num?)?.toDouble(),
-      photoUrls: (data['photoUrls'] as List?)
-              ?.whereType<String>()
-              .toList() ??
+      latitude: (data['latitude'] as num).toDouble(),
+      longitude: (data['longitude'] as num).toDouble(),
+      photoUrls: (data['photoUrls'] as List?)?.whereType<String>().toList() ??
           const [],
     );
   }
@@ -138,53 +122,6 @@ class Sale {
   }
 }
 
-const initialSales = [
-  Sale(
-    title: 'Moving Sale',
-    address: '182 N 2nd E, Rexburg',
-    time: 'Today · 8:00 AM–2:00 PM',
-    distance: '0.8 mi',
-    description:
-        'Furniture, kitchen supplies, tools, camping gear, and a few electronics. Everything needs to go.',
-    categories: ['Furniture', 'Tools', 'Electronics'],
-    color: Color(0xFFEF6C57),
-    pinAlignment: Alignment(-0.48, -0.25),
-  ),
-  Sale(
-    title: 'Huge Garage Sale',
-    address: '625 S 5th W, Rexburg',
-    time: 'Today · 7:00 AM–1:00 PM',
-    distance: '1.6 mi',
-    description:
-        'A little bit of everything including power tools, fishing gear, home decor, clothes, and kids items.',
-    categories: ['Tools', 'Sporting goods', 'Household'],
-    color: Color(0xFF3E9B74),
-    pinAlignment: Alignment(0.35, 0.35),
-  ),
-  Sale(
-    title: 'Vintage & Collectibles',
-    address: '74 E Main St, Rexburg',
-    time: 'Today · 9:00 AM–4:00 PM',
-    distance: '0.4 mi',
-    description:
-        'Vintage signs, records, cameras, collectibles, and antique furniture from a multi-family sale.',
-    categories: ['Antiques', 'Collectibles', 'Furniture'],
-    color: Color(0xFFCB8B2B),
-    pinAlignment: Alignment(0.20, -0.52),
-  ),
-  Sale(
-    title: 'Community Yard Sale',
-    address: 'Park St, Sugar City',
-    time: 'Tomorrow · 8:00 AM–3:00 PM',
-    distance: '4.9 mi',
-    description:
-        'Several homes participating. Expect clothing, baby items, small appliances, and outdoor equipment.',
-    categories: ['Community sale', 'Baby/kids', 'Household'],
-    color: Color(0xFF4F79C6),
-    pinAlignment: Alignment(0.65, -0.05),
-  ),
-];
-
 class SelectedPhoto {
   const SelectedPhoto({required this.file, required this.bytes});
 
@@ -203,18 +140,18 @@ class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
 
   Stream<QuerySnapshot<Map<String, dynamic>>> get salesStream {
-    return FirebaseFirestore.instance.collection('sales').snapshots();
+    return FirebaseFirestore.instance
+        .collection('sales')
+        .snapshots(includeMetadataChanges: true);
   }
 
-  Future<void> saveSale(
-    Sale sale,
-    List<SelectedPhoto> photos,
-  ) async {
+  void retrySales() => setState(() {});
+
+  Future<void> saveSale(Sale sale, List<SelectedPhoto> photos) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('No signed-in Firebase user.');
 
-    final saleReference =
-        FirebaseFirestore.instance.collection('sales').doc();
+    final saleReference = FirebaseFirestore.instance.collection('sales').doc();
     final uploadedReferences = <Reference>[];
     final photoUrls = <String>[];
 
@@ -234,9 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
         await storageReference.putData(
           photo.bytes,
-          SettableMetadata(
-            contentType: photo.file.mimeType ?? 'image/jpeg',
-          ),
+          SettableMetadata(contentType: photo.file.mimeType ?? 'image/jpeg'),
         );
         uploadedReferences.add(storageReference);
         photoUrls.add(await storageReference.getDownloadURL());
@@ -288,11 +223,26 @@ class _HomeScreenState extends State<HomeScreen> {
           return aStart.compareTo(bStart);
         });
 
-        final visibleSales = [...cloudSales, ...initialSales];
+        final isLoading = snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData;
+        final isOffline =
+            snapshot.hasData && snapshot.data!.metadata.isFromCache;
 
         final pages = [
-          SalesListScreen(sales: visibleSales),
-          MapScreen(sales: visibleSales),
+          SalesListScreen(
+            sales: cloudSales,
+            isLoading: isLoading,
+            isOffline: isOffline,
+            error: snapshot.error,
+            onRetry: retrySales,
+          ),
+          MapScreen(
+            sales: cloudSales,
+            isLoading: isLoading,
+            isOffline: isOffline,
+            error: snapshot.error,
+            onRetry: retrySales,
+          ),
           PostSalePlaceholder(onSalePosted: saveSale),
         ];
 
@@ -326,27 +276,106 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class MapScreen extends StatelessWidget {
-  const MapScreen({super.key, required this.sales});
+class MapScreen extends StatefulWidget {
+  const MapScreen({
+    super.key,
+    required this.sales,
+    required this.isLoading,
+    required this.isOffline,
+    required this.error,
+    required this.onRetry,
+  });
 
-  static const rexburg = LatLng(43.8260, -111.7897);
   final List<Sale> sales;
+  final bool isLoading;
+  final bool isOffline;
+  final Object? error;
+  final VoidCallback onRetry;
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  static const defaultCenter = LatLng(39.8283, -98.5795);
+  GoogleMapController? mapController;
+
+  @override
+  void dispose() {
+    mapController?.dispose();
+    super.dispose();
+  }
+
+  String get salesSignature => widget.sales
+      .map((sale) => '${sale.latitude},${sale.longitude}')
+      .join('|');
+
+  @override
+  void didUpdateWidget(covariant MapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldSignature = oldWidget.sales
+        .map((sale) => '${sale.latitude},${sale.longitude}')
+        .join('|');
+    if (oldSignature != salesSignature) moveCameraToSales();
+  }
+
+  Future<void> moveCameraToSales() async {
+    final controller = mapController;
+    if (controller == null || widget.sales.isEmpty) return;
+
+    if (widget.sales.length == 1) {
+      await controller.animateCamera(
+        CameraUpdate.newLatLngZoom(widget.sales.first.location, 14),
+      );
+      return;
+    }
+
+    var minLatitude = widget.sales.first.location.latitude;
+    var maxLatitude = minLatitude;
+    var minLongitude = widget.sales.first.location.longitude;
+    var maxLongitude = minLongitude;
+
+    for (final sale in widget.sales.skip(1)) {
+      final location = sale.location;
+      minLatitude =
+          minLatitude < location.latitude ? minLatitude : location.latitude;
+      maxLatitude =
+          maxLatitude > location.latitude ? maxLatitude : location.latitude;
+      minLongitude =
+          minLongitude < location.longitude ? minLongitude : location.longitude;
+      maxLongitude =
+          maxLongitude > location.longitude ? maxLongitude : location.longitude;
+    }
+
+    if (minLatitude == maxLatitude && minLongitude == maxLongitude) {
+      await controller.animateCamera(
+        CameraUpdate.newLatLngZoom(widget.sales.first.location, 14),
+      );
+      return;
+    }
+
+    await controller.animateCamera(
+      CameraUpdate.newLatLngBounds(
+        LatLngBounds(
+          southwest: LatLng(minLatitude, minLongitude),
+          northeast: LatLng(maxLatitude, maxLongitude),
+        ),
+        64,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final markers = sales.map((sale) {
+    final markers = widget.sales.map((sale) {
       return Marker(
         markerId: MarkerId('${sale.title}-${sale.address}'),
         position: sale.location,
-        infoWindow: InfoWindow(
-          title: sale.title,
-          snippet: sale.time,
-          onTap: () => openSale(context, sale),
-        ),
+        infoWindow: InfoWindow(title: sale.title, snippet: sale.time),
         icon: BitmapDescriptor.defaultMarkerWithHue(
           BitmapDescriptor.hueViolet,
         ),
-        onTap: () {},
+        onTap: () => openSale(context, sale),
       );
     }).toSet();
 
@@ -357,275 +386,331 @@ class MapScreen extends StatelessWidget {
           Positioned.fill(
             child: GoogleMap(
               initialCameraPosition: const CameraPosition(
-                target: rexburg,
-                zoom: 12.5,
+                target: defaultCenter,
+                zoom: 3.5,
               ),
               markers: markers,
               mapToolbarEnabled: false,
               zoomControlsEnabled: false,
               compassEnabled: true,
               myLocationButtonEnabled: false,
+              onMapCreated: (controller) {
+                mapController = controller;
+                moveCameraToSales();
+              },
             ),
           ),
-          Positioned(
-            left: 16,
-            right: 16,
-            top: 14,
-            child: Row(
-              children: [
-                const Expanded(child: SearchBox()),
-                const SizedBox(width: 10),
-                _MapButton(
-                  icon: Icons.tune,
-                  onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Filters are coming next.')),
-                  ),
+          if (widget.isLoading)
+            const _MapStatusCard(
+              icon: Icons.cloud_download_outlined,
+              title: 'Loading sales…',
+              showProgress: true,
+            )
+          else if (widget.error != null && widget.sales.isEmpty)
+            _MapStatusCard(
+              icon: Icons.cloud_off_outlined,
+              title: 'Could not load sales',
+              message: 'Check your connection and try again.',
+              actionLabel: 'Try again',
+              onAction: widget.onRetry,
+            )
+          else if (widget.isOffline && widget.sales.isEmpty)
+            _MapStatusCard(
+              icon: Icons.wifi_off_outlined,
+              title: 'You appear to be offline',
+              message: 'Connect to the internet to find current sales.',
+              actionLabel: 'Try again',
+              onAction: widget.onRetry,
+            )
+          else if (widget.sales.isEmpty)
+            const _MapStatusCard(
+              icon: Icons.location_off_outlined,
+              title: 'No upcoming sales yet',
+              message: 'Newly posted sales will appear here.',
+            )
+          else ...[
+            if (widget.isOffline || widget.error != null)
+              _MapStatusCard(
+                icon: Icons.wifi_off_outlined,
+                title: widget.error != null
+                    ? 'Could not refresh sales'
+                    : 'Showing saved results',
+                message: widget.error != null
+                    ? 'The displayed sales may be out of date.'
+                    : 'These sales may be out of date while you are offline.',
+                actionLabel: 'Retry',
+                onAction: widget.onRetry,
+              ),
+            Positioned(
+              left: 16,
+              bottom: 20,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
                 ),
-              ],
-            ),
-          ),
-          Positioned(
-            left: 16,
-            bottom: 20,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x22000000),
-                    blurRadius: 16,
-                    offset: Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: Text(
-                '${sales.length} sales nearby',
-                style: const TextStyle(fontWeight: FontWeight.w700),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x22000000),
+                      blurRadius: 16,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  '${widget.sales.length} upcoming '
+                  '${widget.sales.length == 1 ? 'sale' : 'sales'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
 }
 
-class SearchBox extends StatelessWidget {
-  const SearchBox({super.key});
+class _MapStatusCard extends StatelessWidget {
+  const _MapStatusCard({
+    required this.icon,
+    required this.title,
+    this.message,
+    this.actionLabel,
+    this.onAction,
+    this.showProgress = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final bool showProgress;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 52,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x22000000),
-            blurRadius: 18,
-            offset: Offset(0, 6),
+    return Positioned(
+      left: 16,
+      right: 16,
+      top: 16,
+      child: Card(
+        elevation: 4,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              if (showProgress)
+                const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                )
+              else
+                Icon(icon, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    if (message != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        message!,
+                        style: const TextStyle(color: Color(0xFF686572)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (actionLabel != null)
+                TextButton(onPressed: onAction, child: Text(actionLabel!)),
+            ],
           ),
-        ],
-      ),
-      child: const Row(
-        children: [
-          SizedBox(width: 16),
-          Icon(Icons.search, color: Color(0xFF686572)),
-          SizedBox(width: 10),
-          Text(
-            'Search sales near Rexburg',
-            style: TextStyle(color: Color(0xFF686572)),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _MapButton extends StatelessWidget {
-  const _MapButton({required this.icon, required this.onPressed});
+class SalesListScreen extends StatelessWidget {
+  const SalesListScreen({
+    super.key,
+    required this.sales,
+    required this.isLoading,
+    required this.isOffline,
+    required this.error,
+    required this.onRetry,
+  });
+
+  final List<Sale> sales;
+  final bool isLoading;
+  final bool isOffline;
+  final Object? error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (isLoading) {
+      body = const _SalesStateView(
+        icon: Icons.cloud_download_outlined,
+        title: 'Loading sales…',
+        message: 'Checking for current and upcoming listings.',
+        showProgress: true,
+      );
+    } else if (error != null && sales.isEmpty) {
+      body = _SalesStateView(
+        icon: Icons.cloud_off_outlined,
+        title: 'Could not load sales',
+        message: 'Check your connection and try again.',
+        actionLabel: 'Try again',
+        onAction: onRetry,
+      );
+    } else if (isOffline && sales.isEmpty) {
+      body = _SalesStateView(
+        icon: Icons.wifi_off_outlined,
+        title: 'You appear to be offline',
+        message: 'Connect to the internet to find current sales.',
+        actionLabel: 'Try again',
+        onAction: onRetry,
+      );
+    } else if (sales.isEmpty) {
+      body = const _SalesStateView(
+        icon: Icons.storefront_outlined,
+        title: 'No upcoming sales yet',
+        message: 'Newly posted sales will appear here.',
+      );
+    } else {
+      body = Column(
+        children: [
+          if (isOffline || error != null)
+            _ConnectionNotice(
+              text: error != null
+                  ? 'Could not refresh. Showing saved results.'
+                  : 'Showing saved results. They may be out of date.',
+              onRetry: onRetry,
+            ),
+          Expanded(
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              itemCount: sales.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                final sale = sales[index];
+                return SaleCard(
+                  sale: sale,
+                  onTap: () => openSale(context, sale),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Upcoming sales',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: body,
+    );
+  }
+}
+
+class _SalesStateView extends StatelessWidget {
+  const _SalesStateView({
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+    this.showProgress = false,
+  });
 
   final IconData icon;
-  final VoidCallback onPressed;
+  final String title;
+  final String message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final bool showProgress;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showProgress)
+              const SizedBox(
+                width: 44,
+                height: 44,
+                child: CircularProgressIndicator(strokeWidth: 3),
+              )
+            else
+              Icon(
+                icon,
+                size: 52,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            const SizedBox(height: 18),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF686572), height: 1.4),
+            ),
+            if (actionLabel != null) ...[
+              const SizedBox(height: 18),
+              FilledButton.tonal(
+                onPressed: onAction,
+                child: Text(actionLabel!),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectionNotice extends StatelessWidget {
+  const _ConnectionNotice({required this.text, required this.onRetry});
+
+  final String text;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
-      elevation: 4,
-      shadowColor: const Color(0x33000000),
-      borderRadius: BorderRadius.circular(16),
-      child: IconButton(
-        onPressed: onPressed,
-        icon: Icon(icon),
-        style: IconButton.styleFrom(
-          fixedSize: const Size(52, 52),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      color: Theme.of(context).colorScheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            const Icon(Icons.wifi_off_outlined, size: 20),
+            const SizedBox(width: 10),
+            Expanded(child: Text(text)),
+            TextButton(onPressed: onRetry, child: const Text('Retry')),
+          ],
         ),
-      ),
-    );
-  }
-}
-
-class SalePin extends StatelessWidget {
-  const SalePin({super.key, required this.sale, required this.onTap});
-
-  final Sale sale;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: sale.title,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 54,
-          height: 54,
-          decoration: BoxDecoration(
-            color: sale.color,
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 4),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x44000000),
-                blurRadius: 10,
-                offset: Offset(0, 4),
-              ),
-            ],
-          ),
-          child: const Icon(Icons.sell, color: Colors.white, size: 25),
-        ),
-      ),
-    );
-  }
-}
-
-class MapBackground extends StatelessWidget {
-  const MapBackground({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _MapPainter(),
-      child: const Center(
-        child: Padding(
-          padding: EdgeInsets.only(top: 170),
-          child: Text(
-            'REXBURG',
-            style: TextStyle(
-              color: Color(0xFF9EA79E),
-              fontWeight: FontWeight.w800,
-              letterSpacing: 4,
-              fontSize: 18,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MapPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawColor(const Color(0xFFE9EFE7), BlendMode.src);
-
-    final parkPaint = Paint()..color = const Color(0xFFD2E5CC);
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(size.width * .2, size.height * .62),
-        width: size.width * .45,
-        height: size.height * .28,
-      ),
-      parkPaint,
-    );
-
-    final blockPaint = Paint()..color = const Color(0xFFF4F1E9);
-    const blocks = [
-      Rect.fromLTWH(30, 130, 170, 105),
-      Rect.fromLTWH(240, 115, 210, 125),
-      Rect.fromLTWH(490, 140, 180, 100),
-      Rect.fromLTWH(90, 300, 230, 110),
-      Rect.fromLTWH(370, 300, 200, 120),
-      Rect.fromLTWH(610, 305, 190, 100),
-      Rect.fromLTWH(230, 485, 250, 115),
-      Rect.fromLTWH(540, 500, 230, 120),
-    ];
-    for (final block in blocks) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(block, const Radius.circular(18)),
-        blockPaint,
-      );
-    }
-
-    final roadPaint = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 16
-      ..style = PaintingStyle.stroke;
-    final roadEdge = Paint()
-      ..color = const Color(0xFFD2D5D1)
-      ..strokeWidth = 18
-      ..style = PaintingStyle.stroke;
-
-    final roads = [
-      [Offset(0, size.height * .25), Offset(size.width, size.height * .31)],
-      [Offset(0, size.height * .53), Offset(size.width, size.height * .48)],
-      [Offset(size.width * .28, 0), Offset(size.width * .34, size.height)],
-      [Offset(size.width * .68, 0), Offset(size.width * .62, size.height)],
-    ];
-
-    for (final road in roads) {
-      canvas.drawLine(road[0], road[1], roadEdge);
-      canvas.drawLine(road[0], road[1], roadPaint);
-    }
-
-    final smallRoad = Paint()
-      ..color = const Color(0xFFFDFDFC)
-      ..strokeWidth = 7;
-    for (var i = 1; i < 7; i++) {
-      final y = size.height * i / 7;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y + 18), smallRoad);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class SalesListScreen extends StatelessWidget {
-  const SalesListScreen({super.key, required this.sales});
-
-  final List<Sale> sales;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Nearby sales',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          IconButton(
-            onPressed: () {},
-            icon: const Icon(Icons.tune),
-            tooltip: 'Filters',
-          ),
-        ],
-      ),
-      body: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        itemCount: sales.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (context, index) {
-          final sale = sales[index];
-          return SaleCard(sale: sale, onTap: () => openSale(context, sale));
-        },
       ),
     );
   }
@@ -667,9 +752,8 @@ class SaleCard extends StatelessWidget {
                       : Image.network(
                           sale.photoUrls.first,
                           fit: BoxFit.cover,
-                          webHtmlElementStrategy:
-                              WebHtmlElementStrategy.prefer,
-                          errorBuilder: (_, __, ___) => ColoredBox(
+                          webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                          errorBuilder: (_, _, _) => ColoredBox(
                             color: sale.color.withValues(alpha: .15),
                             child: Icon(
                               Icons.broken_image_outlined,
@@ -702,7 +786,7 @@ class SaleCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '${sale.distance} · ${sale.address}',
+                      sale.address,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Color(0xFF686572)),
@@ -728,37 +812,19 @@ class SaleDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          sale.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          IconButton(
-            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Saved sales are coming soon.')),
-            ),
-            icon: const Icon(Icons.bookmark_border),
-          ),
-        ],
+        title: Text(sale.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
         children: [
           Text(
             sale.title,
-            style: const TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.w900,
-            ),
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 18),
           DetailRow(icon: Icons.schedule, text: sale.time),
           const SizedBox(height: 12),
-          DetailRow(
-            icon: Icons.location_on_outlined,
-            text: '${sale.address} · ${sale.distance}',
-          ),
+          DetailRow(icon: Icons.location_on_outlined, text: sale.address),
           const SizedBox(height: 20),
           Wrap(
             spacing: 8,
@@ -791,11 +857,7 @@ class SaleDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 32),
           FilledButton.icon(
-            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Directions will use the real map later.'),
-              ),
-            ),
+            onPressed: () => openDirections(context, sale),
             icon: const Icon(Icons.directions),
             label: const Text('Get directions'),
             style: FilledButton.styleFrom(
@@ -860,7 +922,7 @@ class _SalePhotoGalleryState extends State<SalePhotoGallery> {
                 widget.photoUrls[index],
                 fit: BoxFit.cover,
                 webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-                errorBuilder: (_, error, __) {
+                errorBuilder: (_, error, _) {
                   debugPrint('Could not display sale photo: $error');
                   return ColoredBox(
                     color: widget.fallbackColor.withValues(alpha: .18),
@@ -963,10 +1025,7 @@ class DetailRow extends StatelessWidget {
 }
 
 class PostSalePlaceholder extends StatefulWidget {
-  const PostSalePlaceholder({
-    super.key,
-    required this.onSalePosted,
-  });
+  const PostSalePlaceholder({super.key, required this.onSalePosted});
 
   final Future<void> Function(Sale, List<SelectedPhoto>) onSalePosted;
 
@@ -1069,8 +1128,18 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   String formatDate(DateTime? date) {
     if (date == null) return 'Choose date';
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
   }
@@ -1249,8 +1318,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     final location = await Navigator.of(context).push<LatLng>(
       MaterialPageRoute(
         builder: (_) => LocationPickerScreen(
-          initialLocation:
-              selectedLocation ?? const LatLng(43.8260, -111.7897),
+          initialLocation: selectedLocation ?? const LatLng(43.8260, -111.7897),
         ),
       ),
     );
@@ -1393,9 +1461,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   void continueToNextStep() {
     final message = validationMessageForStep(currentStep);
     if (message != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
       return;
     }
     setState(() => currentStep++);
@@ -1410,9 +1478,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       final message = validationMessageForStep(step);
       if (message != null) {
         setState(() => currentStep = step);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(message)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
         return;
       }
     }
@@ -1426,7 +1494,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       address: addressController.text.trim(),
       time:
           '${formatDate(startDate)} · ${formatTime(startTime)}–${formatTime(endTime)}',
-      distance: 'New',
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
       color: const Color(0xFF6C4CF1),
@@ -1442,9 +1509,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     );
 
     try {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Uploading sale photos...')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Uploading sale photos...')));
       await widget.onSalePosted(
         newSale,
         List<SelectedPhoto>.unmodifiable(selectedPhotos),
@@ -1533,10 +1600,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
           const SizedBox(height: 5),
           Text(
             subtitles[currentStep],
-            style: const TextStyle(
-              color: Color(0xFF686572),
-              fontSize: 16,
-            ),
+            style: const TextStyle(color: Color(0xFF686572), fontSize: 16),
           ),
         ],
       ),
@@ -1588,7 +1652,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 : Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.memory(selectedPhotos.first.bytes, fit: BoxFit.cover),
+                      Image.memory(
+                        selectedPhotos.first.bytes,
+                        fit: BoxFit.cover,
+                      ),
                       Align(
                         alignment: Alignment.bottomCenter,
                         child: Container(
@@ -1648,8 +1715,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 Padding(
                   padding: const EdgeInsets.only(right: 10),
                   child: OutlinedButton(
-                    onPressed:
-                        selectedPhotos.isEmpty ? null : showPhotoPicker,
+                    onPressed: selectedPhotos.isEmpty ? null : showPhotoPicker,
                     style: OutlinedButton.styleFrom(
                       fixedSize: const Size(96, 96),
                       shape: RoundedRectangleBorder(
@@ -1697,7 +1763,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                           alignment: Alignment.bottomCenter,
                           child: TextButton(
                             onPressed: () => setState(() {
-                              final selected = selectedPhotos.removeAt(index);
+                              final selected = selectedPhotos.removeAt(
+                                index,
+                              );
                               selectedPhotos.insert(0, selected);
                             }),
                             style: TextButton.styleFrom(
@@ -1787,9 +1855,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
               (category) => InputChip(
                 label: Text(category),
                 selected: true,
-                onDeleted: () => setState(
-                  () => customCategories.remove(category),
-                ),
+                onDeleted: () =>
+                    setState(() => customCategories.remove(category)),
               ),
             ),
             ActionChip(
@@ -1947,9 +2014,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: {...selectedCategories, ...customCategories}
-              .map((category) => Chip(label: Text(category)))
-              .toList(),
+          children: {
+            ...selectedCategories,
+            ...customCategories,
+          }.map((category) => Chip(label: Text(category))).toList(),
         ),
         const SizedBox(height: 18),
         Text(
@@ -2018,9 +2086,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
           decoration: const BoxDecoration(
             color: Colors.white,
-            border: Border(
-              top: BorderSide(color: Color(0xFFE7E3EC)),
-            ),
+            border: Border(top: BorderSide(color: Color(0xFFE7E3EC))),
           ),
           child: Row(
             children: [
@@ -2200,10 +2266,7 @@ class _ReviewPhotoGalleryState extends State<ReviewPhotoGallery> {
 }
 
 class LocationPickerScreen extends StatefulWidget {
-  const LocationPickerScreen({
-    super.key,
-    required this.initialLocation,
-  });
+  const LocationPickerScreen({super.key, required this.initialLocation});
 
   final LatLng initialLocation;
 
@@ -2237,8 +2300,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                 target: selectedLocation,
                 zoom: 14,
               ),
-              onTap: (location) =>
-                  setState(() => selectedLocation = location),
+              onTap: (location) => setState(() => selectedLocation = location),
               markers: {
                 Marker(
                   markerId: const MarkerId('selected-sale-location'),
@@ -2270,7 +2332,6 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
     );
   }
 }
-
 
 class FormSectionTitle extends StatelessWidget {
   const FormSectionTitle({
@@ -2326,7 +2387,10 @@ class DateTimePickerRow extends StatelessWidget {
       children: [
         SizedBox(
           width: 54,
-          child: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+          child: Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
         ),
         Expanded(
           flex: 3,
@@ -2359,7 +2423,30 @@ class DateTimePickerRow extends StatelessWidget {
 }
 
 void openSale(BuildContext context, Sale sale) {
-  Navigator.of(context).push(
-    MaterialPageRoute(builder: (_) => SaleDetailScreen(sale: sale)),
+  Navigator.of(
+    context,
+  ).push(MaterialPageRoute(builder: (_) => SaleDetailScreen(sale: sale)));
+}
+
+Future<void> openDirections(BuildContext context, Sale sale) async {
+  final destination = '${sale.latitude},${sale.longitude}';
+  final directionsUri = Uri.https('www.google.com', '/maps/dir/', {
+    'api': '1',
+    'destination': destination,
+  });
+
+  try {
+    final launched = await launchUrl(
+      directionsUri,
+      mode: LaunchMode.externalApplication,
+    );
+    if (launched || !context.mounted) return;
+  } catch (error) {
+    debugPrint('Could not launch directions: $error');
+    if (!context.mounted) return;
+  }
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(content: Text('Could not open directions on this device.')),
   );
 }
