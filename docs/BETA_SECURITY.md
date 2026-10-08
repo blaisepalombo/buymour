@@ -8,6 +8,8 @@
   Maps SDK for Android.
 - Restrict the iOS key to the iOS bundle identifier `com.buymour.app`.
   Restrict its API access to Maps SDK for iOS.
+- The restricted Cloud Console key is named `BuyMour iOS`. Use **Show key**
+  when preparing a Mac build; do not copy the value into a tracked file.
 - Never commit either mobile key. Android reads
   `BUYMOUR_ANDROID_MAPS_API_KEY` from the build environment. iOS reads
   `BUYMOUR_IOS_MAPS_API_KEY` from the ignored
