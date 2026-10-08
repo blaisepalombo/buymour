@@ -13,6 +13,7 @@ service cloud.firestore {
           'description',
           'categories',
           'type',
+          'status',
           'startsAt',
           'endsAt',
           'ownerId',
@@ -36,6 +37,7 @@ service cloud.firestore {
         && request.resource.data.categories is list
         && request.resource.data.categories.size() >= 1
         && request.resource.data.categories.size() <= 13
+        && request.resource.data.status == 'active'
         && request.resource.data.startsAt is timestamp
         && request.resource.data.endsAt is timestamp
         && request.resource.data.endsAt > request.resource.data.startsAt

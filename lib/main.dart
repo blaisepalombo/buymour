@@ -42,6 +42,7 @@ class BuymourApp extends StatelessWidget {
 
 class Sale {
   const Sale({
+    this.id,
     required this.title,
     required this.address,
     required this.time,
@@ -49,15 +50,17 @@ class Sale {
     required this.categories,
     required this.color,
     required this.pinAlignment,
-    required this.latitude,
-    required this.longitude,
+    this.latitude,
+    this.longitude,
     this.type = 'Garage sale',
+    this.status = 'active',
     this.startsAt,
     this.endsAt,
     this.ownerId,
     this.photoUrls = const [],
   });
 
+  final String? id;
   final String title;
   final String address;
   final String time;
@@ -66,20 +69,24 @@ class Sale {
   final Color color;
   final Alignment pinAlignment;
   final String type;
+  final String status;
   final DateTime? startsAt;
   final DateTime? endsAt;
   final String? ownerId;
-  final double latitude;
-  final double longitude;
+  final double? latitude;
+  final double? longitude;
   final List<String> photoUrls;
 
-  LatLng get location => LatLng(latitude, longitude);
+  bool get hasLocation => latitude != null && longitude != null;
+
+  LatLng get location => LatLng(latitude!, longitude!);
 
   factory Sale.fromFirestore(DocumentSnapshot<Map<String, dynamic>> document) {
     final data = document.data()!;
     final pinX = (data['pinX'] as num?)?.toDouble() ?? 0;
     final pinY = (data['pinY'] as num?)?.toDouble() ?? 0;
     return Sale(
+      id: document.id,
       title: data['title'] as String,
       address: data['address'] as String,
       time: data['timeLabel'] as String,
@@ -88,11 +95,12 @@ class Sale {
       color: const Color(0xFF6C4CF1),
       pinAlignment: Alignment(pinX, pinY),
       type: data['type'] as String? ?? 'Garage sale',
+      status: data['status'] as String? ?? 'active',
       startsAt: (data['startsAt'] as Timestamp).toDate(),
       endsAt: (data['endsAt'] as Timestamp).toDate(),
       ownerId: data['ownerId'] as String?,
-      latitude: (data['latitude'] as num).toDouble(),
-      longitude: (data['longitude'] as num).toDouble(),
+      latitude: (data['latitude'] as num?)?.toDouble(),
+      longitude: (data['longitude'] as num?)?.toDouble(),
       photoUrls: (data['photoUrls'] as List?)?.whereType<String>().toList() ??
           const [],
     );
@@ -101,14 +109,16 @@ class Sale {
   Map<String, dynamic> toFirestore(
     String uid, {
     List<String>? uploadedPhotoUrls,
+    bool includeCreatedAt = true,
   }) {
-    return {
+    final data = <String, dynamic>{
       'title': title,
       'address': address,
       'timeLabel': time,
       'description': description,
       'categories': categories,
       'type': type,
+      'status': status,
       'startsAt': Timestamp.fromDate(startsAt!),
       'endsAt': Timestamp.fromDate(endsAt!),
       'ownerId': uid,
@@ -117,16 +127,44 @@ class Sale {
       'latitude': latitude,
       'longitude': longitude,
       'photoUrls': uploadedPhotoUrls ?? photoUrls,
-      'createdAt': FieldValue.serverTimestamp(),
     };
+    if (includeCreatedAt) data['createdAt'] = FieldValue.serverTimestamp();
+    return data;
   }
 }
 
 class SelectedPhoto {
-  const SelectedPhoto({required this.file, required this.bytes});
+  const SelectedPhoto.local({required this.file, required this.bytes})
+      : existingUrl = null;
 
-  final XFile file;
-  final Uint8List bytes;
+  const SelectedPhoto.existing(this.existingUrl)
+      : file = null,
+        bytes = null;
+
+  final XFile? file;
+  final Uint8List? bytes;
+  final String? existingUrl;
+
+  bool get isExisting => existingUrl != null;
+}
+
+Widget selectedPhotoImage(SelectedPhoto photo, {BoxFit fit = BoxFit.cover}) {
+  if (photo.isExisting) {
+    return Image.network(
+      photo.existingUrl!,
+      fit: fit,
+      webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+      errorBuilder: (_, _, _) => const ColoredBox(
+        color: Color(0xFFEAE5FF),
+        child: Icon(
+          Icons.broken_image_outlined,
+          color: Color(0xFF6C4CF1),
+          size: 38,
+        ),
+      ),
+    );
+  }
+  return Image.memory(photo.bytes!, fit: fit);
 }
 
 class HomeScreen extends StatefulWidget {
@@ -150,16 +188,29 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> saveSale(Sale sale, List<SelectedPhoto> photos) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('No signed-in Firebase user.');
+    if (sale.ownerId != null && sale.ownerId != user.uid) {
+      throw StateError('This sale belongs to a different user.');
+    }
 
-    final saleReference = FirebaseFirestore.instance.collection('sales').doc();
+    final isEditing = sale.id != null;
+    final saleReference = isEditing
+        ? FirebaseFirestore.instance.collection('sales').doc(sale.id)
+        : FirebaseFirestore.instance.collection('sales').doc();
     final uploadedReferences = <Reference>[];
     final photoUrls = <String>[];
 
     try {
       for (var index = 0; index < photos.length; index++) {
         final photo = photos[index];
-        final rawExtension = photo.file.name.contains('.')
-            ? photo.file.name.split('.').last.toLowerCase()
+        if (photo.isExisting) {
+          photoUrls.add(photo.existingUrl!);
+          continue;
+        }
+
+        final file = photo.file!;
+        final bytes = photo.bytes!;
+        final rawExtension = file.name.contains('.')
+            ? file.name.split('.').last.toLowerCase()
             : 'jpg';
         final extension = RegExp(r'^[a-z0-9]+$').hasMatch(rawExtension)
             ? rawExtension
@@ -170,16 +221,23 @@ class _HomeScreenState extends State<HomeScreen> {
             );
 
         await storageReference.putData(
-          photo.bytes,
-          SettableMetadata(contentType: photo.file.mimeType ?? 'image/jpeg'),
+          bytes,
+          SettableMetadata(contentType: file.mimeType ?? 'image/jpeg'),
         );
         uploadedReferences.add(storageReference);
         photoUrls.add(await storageReference.getDownloadURL());
       }
 
-      await saleReference.set(
-        sale.toFirestore(user.uid, uploadedPhotoUrls: photoUrls),
+      final saleData = sale.toFirestore(
+        user.uid,
+        uploadedPhotoUrls: photoUrls,
+        includeCreatedAt: !isEditing,
       );
+      if (isEditing) {
+        await saleReference.update(saleData);
+      } else {
+        await saleReference.set(saleData);
+      }
     } catch (error) {
       for (final reference in uploadedReferences) {
         try {
@@ -191,7 +249,62 @@ class _HomeScreenState extends State<HomeScreen> {
       rethrow;
     }
 
-    if (mounted) setState(() => selectedIndex = 0);
+    if (isEditing) {
+      final removedUrls = sale.photoUrls.where(
+        (existingUrl) => !photoUrls.contains(existingUrl),
+      );
+      for (final url in removedUrls) {
+        await deleteStoredPhoto(url);
+      }
+    }
+
+    if (mounted) setState(() => selectedIndex = isEditing ? 3 : 0);
+  }
+
+  Future<void> deleteStoredPhoto(String url) async {
+    try {
+      await FirebaseStorage.instance.refFromURL(url).delete();
+    } catch (error) {
+      debugPrint('Could not delete sale photo $url: $error');
+    }
+  }
+
+  Future<void> endSale(Sale sale) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || sale.id == null || sale.ownerId != user.uid) {
+      throw StateError('You cannot end this sale.');
+    }
+    await FirebaseFirestore.instance.collection('sales').doc(sale.id).update({
+      'status': 'ended',
+    });
+  }
+
+  Future<void> deleteSale(Sale sale) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || sale.id == null || sale.ownerId != user.uid) {
+      throw StateError('You cannot delete this sale.');
+    }
+
+    await FirebaseFirestore.instance.collection('sales').doc(sale.id).delete();
+    for (final url in sale.photoUrls) {
+      await deleteStoredPhoto(url);
+    }
+  }
+
+  Future<void> editSale(Sale sale) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PostSalePlaceholder(
+          onSalePosted: saveSale,
+          initialSale: sale,
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sale updated successfully.')),
+      );
+    }
   }
 
   @override
@@ -204,20 +317,26 @@ class _HomeScreenState extends State<HomeScreen> {
         }
 
         final now = DateTime.now();
-        final cloudSales = <Sale>[];
+        final allSales = <Sale>[];
         if (snapshot.hasData) {
           for (final document in snapshot.data!.docs) {
             try {
               final sale = Sale.fromFirestore(document);
-              if (sale.endsAt == null || sale.endsAt!.isAfter(now)) {
-                cloudSales.add(sale);
-              }
+              allSales.add(sale);
             } catch (error) {
               debugPrint('Skipping invalid sale ${document.id}: $error');
             }
           }
         }
-        cloudSales.sort((a, b) {
+        final visibleSales = allSales
+            .where(
+              (sale) =>
+                  sale.hasLocation &&
+                  sale.status != 'ended' &&
+                  (sale.endsAt == null || sale.endsAt!.isAfter(now)),
+            )
+            .toList();
+        visibleSales.sort((a, b) {
           final aStart = a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
           final bStart = b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
           return aStart.compareTo(bStart);
@@ -227,23 +346,42 @@ class _HomeScreenState extends State<HomeScreen> {
             !snapshot.hasData;
         final isOffline =
             snapshot.hasData && snapshot.data!.metadata.isFromCache;
+        final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+        final ownSales = allSales
+            .where((sale) => sale.ownerId == currentUserId)
+            .toList()
+          ..sort((a, b) {
+            final aStart = a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            final bStart = b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            return bStart.compareTo(aStart);
+          });
 
         final pages = [
           SalesListScreen(
-            sales: cloudSales,
+            sales: visibleSales,
             isLoading: isLoading,
             isOffline: isOffline,
             error: snapshot.error,
             onRetry: retrySales,
           ),
           MapScreen(
-            sales: cloudSales,
+            sales: visibleSales,
             isLoading: isLoading,
             isOffline: isOffline,
             error: snapshot.error,
             onRetry: retrySales,
           ),
           PostSalePlaceholder(onSalePosted: saveSale),
+          MyListingsScreen(
+            sales: ownSales,
+            isLoading: isLoading,
+            isOffline: isOffline,
+            error: snapshot.error,
+            onRetry: retrySales,
+            onEdit: editSale,
+            onEnd: endSale,
+            onDelete: deleteSale,
+          ),
         ];
 
         return Scaffold(
@@ -267,6 +405,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icon(Icons.add_circle_outline),
                 selectedIcon: Icon(Icons.add_circle),
                 label: 'Post',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.inventory_2_outlined),
+                selectedIcon: Icon(Icons.inventory_2),
+                label: 'My sales',
               ),
             ],
           ),
@@ -716,6 +859,343 @@ class _ConnectionNotice extends StatelessWidget {
   }
 }
 
+class MyListingsScreen extends StatefulWidget {
+  const MyListingsScreen({
+    super.key,
+    required this.sales,
+    required this.isLoading,
+    required this.isOffline,
+    required this.error,
+    required this.onRetry,
+    required this.onEdit,
+    required this.onEnd,
+    required this.onDelete,
+  });
+
+  final List<Sale> sales;
+  final bool isLoading;
+  final bool isOffline;
+  final Object? error;
+  final VoidCallback onRetry;
+  final Future<void> Function(Sale) onEdit;
+  final Future<void> Function(Sale) onEnd;
+  final Future<void> Function(Sale) onDelete;
+
+  @override
+  State<MyListingsScreen> createState() => _MyListingsScreenState();
+}
+
+class _MyListingsScreenState extends State<MyListingsScreen> {
+  String? busySaleId;
+
+  Future<bool> confirmAction({
+    required String title,
+    required String message,
+    required String actionLabel,
+    bool destructive = false,
+  }) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(title),
+            content: Text(message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                style: destructive
+                    ? FilledButton.styleFrom(
+                        backgroundColor: Theme.of(context).colorScheme.error,
+                      )
+                    : null,
+                child: Text(actionLabel),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> endSale(Sale sale) async {
+    final confirmed = await confirmAction(
+      title: 'End this sale?',
+      message:
+          'It will stop appearing to shoppers, but remain in My Sales as ended.',
+      actionLabel: 'End sale',
+    );
+    if (!confirmed || !mounted) return;
+    await runAction(
+      sale,
+      action: widget.onEnd,
+      successMessage: 'Sale ended.',
+      failureMessage: 'Could not end the sale. Please try again.',
+    );
+  }
+
+  Future<void> deleteSale(Sale sale) async {
+    final confirmed = await confirmAction(
+      title: 'Delete this sale permanently?',
+      message:
+          'The listing and its uploaded photos will be removed. This cannot be undone.',
+      actionLabel: 'Delete sale',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    await runAction(
+      sale,
+      action: widget.onDelete,
+      successMessage: 'Sale deleted.',
+      failureMessage: 'Could not delete the sale. Please try again.',
+    );
+  }
+
+  Future<void> runAction(
+    Sale sale, {
+    required Future<void> Function(Sale) action,
+    required String successMessage,
+    required String failureMessage,
+  }) async {
+    setState(() => busySaleId = sale.id);
+    try {
+      await action(sale);
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(successMessage)));
+    } catch (error) {
+      debugPrint('Could not manage sale ${sale.id}: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(failureMessage)));
+    } finally {
+      if (mounted) setState(() => busySaleId = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (widget.isLoading) {
+      body = const _SalesStateView(
+        icon: Icons.cloud_download_outlined,
+        title: 'Loading your sales…',
+        message: 'Checking the listings created on this installation.',
+        showProgress: true,
+      );
+    } else if (widget.error != null && widget.sales.isEmpty) {
+      body = _SalesStateView(
+        icon: Icons.cloud_off_outlined,
+        title: 'Could not load your sales',
+        message: 'Check your connection and try again.',
+        actionLabel: 'Try again',
+        onAction: widget.onRetry,
+      );
+    } else if (widget.isOffline && widget.sales.isEmpty) {
+      body = _SalesStateView(
+        icon: Icons.wifi_off_outlined,
+        title: 'You appear to be offline',
+        message: 'Connect to the internet to manage your listings.',
+        actionLabel: 'Try again',
+        onAction: widget.onRetry,
+      );
+    } else if (widget.sales.isEmpty) {
+      body = const _SalesStateView(
+        icon: Icons.inventory_2_outlined,
+        title: 'You have no listings yet',
+        message: 'Post a sale and it will appear here for you to manage.',
+      );
+    } else {
+      body = Column(
+        children: [
+          if (widget.isOffline || widget.error != null)
+            _ConnectionNotice(
+              text: widget.error != null
+                  ? 'Could not refresh. Showing saved listings.'
+                  : 'Showing saved listings. They may be out of date.',
+              onRetry: widget.onRetry,
+            ),
+          Expanded(
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              itemCount: widget.sales.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                final sale = widget.sales[index];
+                return MyListingCard(
+                  sale: sale,
+                  busy: busySaleId == sale.id,
+                  onEdit: () => widget.onEdit(sale),
+                  onEnd: () => endSale(sale),
+                  onDelete: () => deleteSale(sale),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'My sales',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: body,
+    );
+  }
+}
+
+class MyListingCard extends StatelessWidget {
+  const MyListingCard({
+    super.key,
+    required this.sale,
+    required this.busy,
+    required this.onEdit,
+    required this.onEnd,
+    required this.onDelete,
+  });
+
+  final Sale sale;
+  final bool busy;
+  final VoidCallback onEdit;
+  final VoidCallback onEnd;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final ended = sale.status == 'ended' ||
+        sale.endsAt == null ||
+        !sale.endsAt!.isAfter(now);
+    final active =
+        !ended && sale.startsAt != null && !sale.startsAt!.isAfter(now);
+    final statusText = ended
+        ? 'Ended'
+        : active
+            ? 'Active'
+            : 'Upcoming';
+    final statusColor = ended
+        ? const Color(0xFF686572)
+        : active
+            ? const Color(0xFF287A50)
+            : Theme.of(context).colorScheme.primary;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      color: Colors.white,
+      elevation: 0,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    sale.title,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: TextStyle(
+                      color: statusColor,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              sale.time,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              sale.address,
+              style: const TextStyle(color: Color(0xFF686572)),
+            ),
+            if (!sale.hasLocation) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF3CD),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.location_off_outlined, size: 19),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Add a map pin before shoppers can see this listing.',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            if (busy)
+              const LinearProgressIndicator()
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Edit'),
+                  ),
+                  if (!ended)
+                    OutlinedButton.icon(
+                      onPressed: onEnd,
+                      icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                      label: const Text('End'),
+                    ),
+                  TextButton.icon(
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('Delete'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class SaleCard extends StatelessWidget {
   const SaleCard({super.key, required this.sale, required this.onTap});
 
@@ -1025,9 +1505,14 @@ class DetailRow extends StatelessWidget {
 }
 
 class PostSalePlaceholder extends StatefulWidget {
-  const PostSalePlaceholder({super.key, required this.onSalePosted});
+  const PostSalePlaceholder({
+    super.key,
+    required this.onSalePosted,
+    this.initialSale,
+  });
 
   final Future<void> Function(Sale, List<SelectedPhoto>) onSalePosted;
+  final Sale? initialSale;
 
   @override
   State<PostSalePlaceholder> createState() => _PostSalePlaceholderState();
@@ -1053,6 +1538,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   TimeOfDay? endTime;
   LatLng? selectedLocation;
 
+  bool get isEditing => widget.initialSale != null;
+
   static const saleTypes = [
     'Garage sale',
     'Yard sale',
@@ -1077,6 +1564,45 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    final sale = widget.initialSale;
+    if (sale == null) return;
+
+    titleController.text = sale.title;
+    addressController.text = sale.address;
+    descriptionController.text = sale.description;
+    saleType = sale.type;
+    selectedLocation = sale.hasLocation ? sale.location : null;
+    if (sale.startsAt != null) {
+      startDate = DateTime(
+        sale.startsAt!.year,
+        sale.startsAt!.month,
+        sale.startsAt!.day,
+      );
+      startTime = TimeOfDay.fromDateTime(sale.startsAt!);
+    }
+    if (sale.endsAt != null) {
+      endDate = DateTime(
+        sale.endsAt!.year,
+        sale.endsAt!.month,
+        sale.endsAt!.day,
+      );
+      endTime = TimeOfDay.fromDateTime(sale.endsAt!);
+    }
+    for (final category in sale.categories) {
+      if (categories.contains(category)) {
+        selectedCategories.add(category);
+      } else {
+        customCategories.add(category);
+      }
+    }
+    selectedPhotos.addAll(
+      sale.photoUrls.map(SelectedPhoto.existing),
+    );
+  }
+
+  @override
   void dispose() {
     titleController.dispose();
     addressController.dispose();
@@ -1089,10 +1615,20 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     final initialDate = isStart
         ? (startDate ?? DateTime.now())
         : (endDate ?? startDate ?? DateTime.now());
+    final today = DateTime.now();
+    final earliestDate = isEditing &&
+            widget.initialSale!.startsAt != null &&
+            widget.initialSale!.startsAt!.isBefore(today)
+        ? DateTime(
+            widget.initialSale!.startsAt!.year,
+            widget.initialSale!.startsAt!.month,
+            widget.initialSale!.startsAt!.day,
+          )
+        : today;
     final picked = await showDatePicker(
       context: context,
       initialDate: initialDate,
-      firstDate: DateTime.now(),
+      firstDate: earliestDate,
       lastDate: DateTime.now().add(const Duration(days: 365)),
     );
     if (picked == null) return;
@@ -1237,20 +1773,26 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     final acceptedFiles = files.take(remaining).toList();
     final additions = <SelectedPhoto>[];
     var oversizedCount = 0;
+    var unreadableCount = 0;
 
     for (final file in acceptedFiles) {
-      final bytes = await file.readAsBytes();
-      if (bytes.lengthInBytes > 10 * 1024 * 1024) {
-        oversizedCount++;
-        continue;
+      try {
+        final bytes = await file.readAsBytes();
+        if (bytes.lengthInBytes > 10 * 1024 * 1024) {
+          oversizedCount++;
+          continue;
+        }
+        additions.add(SelectedPhoto.local(file: file, bytes: bytes));
+      } catch (error) {
+        unreadableCount++;
+        debugPrint('Could not read selected photo: $error');
       }
-      additions.add(SelectedPhoto(file: file, bytes: bytes));
     }
 
     if (!mounted) return;
     setState(() => selectedPhotos.addAll(additions));
 
-    if (files.length > remaining || oversizedCount > 0) {
+    if (files.length > remaining || oversizedCount > 0 || unreadableCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -1262,20 +1804,38 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   }
 
   Future<void> pickPhotosFromLibrary() async {
-    final files = await imagePicker.pickMultiImage(
-      maxWidth: 1600,
-      imageQuality: 82,
-    );
-    await addSelectedFiles(files);
+    try {
+      final files = await imagePicker.pickMultiImage(
+        maxWidth: 1600,
+        imageQuality: 82,
+      );
+      await addSelectedFiles(files);
+    } catch (error) {
+      showPhotoPickerError(error);
+    }
   }
 
   Future<void> takePhoto() async {
-    final file = await imagePicker.pickImage(
-      source: ImageSource.camera,
-      maxWidth: 1600,
-      imageQuality: 82,
+    try {
+      final file = await imagePicker.pickImage(
+        source: ImageSource.camera,
+        maxWidth: 1600,
+        imageQuality: 82,
+      );
+      if (file != null) await addSelectedFiles([file]);
+    } catch (error) {
+      showPhotoPickerError(error);
+    }
+  }
+
+  void showPhotoPickerError(Object error) {
+    debugPrint('Could not select photo: $error');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Could not use that photo. Please try another one.'),
+      ),
     );
-    if (file != null) await addSelectedFiles([file]);
   }
 
   Future<void> showPhotoPicker() async {
@@ -1339,7 +1899,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     }
 
     if (!mounted) return;
-    final featured = SelectedPhoto(file: file, bytes: bytes);
+    final featured = SelectedPhoto.local(file: file, bytes: bytes);
     setState(() {
       if (selectedPhotos.isEmpty) {
         selectedPhotos.add(featured);
@@ -1350,21 +1910,29 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   }
 
   Future<void> pickFeaturedFromLibrary() async {
-    final file = await imagePicker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 1600,
-      imageQuality: 82,
-    );
-    await setFeaturedPhoto(file);
+    try {
+      final file = await imagePicker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        imageQuality: 82,
+      );
+      await setFeaturedPhoto(file);
+    } catch (error) {
+      showPhotoPickerError(error);
+    }
   }
 
   Future<void> takeFeaturedPhoto() async {
-    final file = await imagePicker.pickImage(
-      source: ImageSource.camera,
-      maxWidth: 1600,
-      imageQuality: 82,
-    );
-    await setFeaturedPhoto(file);
+    try {
+      final file = await imagePicker.pickImage(
+        source: ImageSource.camera,
+        maxWidth: 1600,
+        imageQuality: 82,
+      );
+      await setFeaturedPhoto(file);
+    } catch (error) {
+      showPhotoPickerError(error);
+    }
   }
 
   Future<void> showFeaturedPhotoPicker() async {
@@ -1490,6 +2058,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     final title = titleController.text.trim();
     final titleLength = title.length;
     final newSale = Sale(
+      id: widget.initialSale?.id,
       title: title,
       address: addressController.text.trim(),
       time:
@@ -1502,21 +2071,34 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         ((titleLength % 5) - 2) / 3,
       ),
       type: saleType,
+      status: widget.initialSale?.status ?? 'active',
       startsAt: buildStartDateTime(),
       endsAt: buildEndDateTime(),
+      ownerId: widget.initialSale?.ownerId,
       latitude: selectedLocation!.latitude,
       longitude: selectedLocation!.longitude,
+      photoUrls: widget.initialSale?.photoUrls ?? const [],
     );
 
     try {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Uploading sale photos...')));
+      ).showSnackBar(
+        SnackBar(
+          content: Text(
+            isEditing ? 'Saving sale changes...' : 'Uploading sale photos...',
+          ),
+        ),
+      );
       await widget.onSalePosted(
         newSale,
         List<SelectedPhoto>.unmodifiable(selectedPhotos),
       );
       if (!mounted) return;
+      if (isEditing) {
+        Navigator.pop(context, true);
+        return;
+      }
       setState(() {
         titleController.clear();
         addressController.clear();
@@ -1538,12 +2120,12 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         const SnackBar(content: Text('Sale posted successfully.')),
       );
     } catch (error) {
-      debugPrint('Could not post sale: $error');
+      debugPrint('Could not ${isEditing ? 'update' : 'post'} sale: $error');
       if (!mounted) return;
       setState(() => posting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Could not post the sale. Please try again.'),
+          content: Text('Could not save the sale. Please try again.'),
         ),
       );
     }
@@ -1652,10 +2234,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                 : Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.memory(
-                        selectedPhotos.first.bytes,
-                        fit: BoxFit.cover,
-                      ),
+                      selectedPhotoImage(selectedPhotos.first),
                       Align(
                         alignment: Alignment.bottomCenter,
                         child: Container(
@@ -1735,10 +2314,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(16),
-                          child: Image.memory(
-                            selectedPhotos[index].bytes,
-                            fit: BoxFit.cover,
-                          ),
+                          child: selectedPhotoImage(selectedPhotos[index]),
                         ),
                         Align(
                           alignment: Alignment.topRight,
@@ -2059,8 +2635,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Post a sale',
+        title: Text(
+          isEditing ? 'Edit sale' : 'Post a sale',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -2115,9 +2691,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                   ),
                   child: Text(
                     posting
-                        ? 'Posting...'
+                        ? 'Saving...'
                         : reviewing
-                            ? 'Post sale'
+                            ? isEditing
+                                ? 'Save changes'
+                                : 'Post sale'
                             : 'Continue',
                   ),
                 ),
@@ -2173,10 +2751,8 @@ class _ReviewPhotoGalleryState extends State<ReviewPhotoGallery> {
               controller: controller,
               itemCount: widget.photos.length,
               onPageChanged: (index) => setState(() => currentIndex = index),
-              itemBuilder: (context, index) => Image.memory(
-                widget.photos[index].bytes,
-                fit: BoxFit.cover,
-              ),
+              itemBuilder: (context, index) =>
+                  selectedPhotoImage(widget.photos[index]),
             ),
             if (hasMultiple) ...[
               Align(
@@ -2429,6 +3005,7 @@ void openSale(BuildContext context, Sale sale) {
 }
 
 Future<void> openDirections(BuildContext context, Sale sale) async {
+  if (!sale.hasLocation) return;
   final destination = '${sale.latitude},${sale.longitude}';
   final directionsUri = Uri.https('www.google.com', '/maps/dir/', {
     'api': '1',
