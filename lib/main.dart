@@ -1760,25 +1760,11 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
         ),
         actions: const [BetaInfoButton()],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: FilledButton.icon(
-              onPressed: widget.onCreateSale,
-              icon: const Icon(Icons.add_circle_outline),
-              label: const Text('Post a sale'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(54),
-                textStyle: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-          ),
-          Expanded(child: body),
-        ],
+      body: body,
+      floatingActionButton: FloatingActionButton(
+        onPressed: widget.onCreateSale,
+        tooltip: 'Post a sale',
+        child: const Icon(Icons.add, size: 30),
       ),
     );
   }
