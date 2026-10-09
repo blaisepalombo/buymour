@@ -2474,8 +2474,30 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
 
   void close() => Navigator.of(context).pop();
 
+  void showPreviousPhoto() {
+    if (currentIndex <= 0) return;
+    controller.previousPage(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void showNextPhoto() {
+    if (currentIndex >= widget.photoUrls.length - 1) return;
+    controller.nextPage(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final showDesktopArrows = size.width >= 700 && widget.photoUrls.length > 1;
+    final pageWidth = showDesktopArrows
+        ? (size.width * .72).clamp(560.0, 960.0).toDouble()
+        : size.width;
+
     return Material(
       color: Colors.transparent,
       child: SafeArea(
@@ -2490,10 +2512,13 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
             ),
             Center(
               child: SizedBox(
-                height: MediaQuery.sizeOf(context).height * .76,
+                width: pageWidth,
+                height: size.height * .76,
                 child: PageView.builder(
                   key: const Key('full-screen-photo-pages'),
                   controller: controller,
+                  physics: const PageScrollPhysics(),
+                  pageSnapping: true,
                   itemCount: widget.photoUrls.length,
                   onPageChanged: (index) =>
                       setState(() => currentIndex = index),
@@ -2532,6 +2557,48 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
                 ),
               ),
             ),
+            if (showDesktopArrows)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 20),
+                  child: IconButton.filled(
+                    key: const Key('previous-full-screen-photo'),
+                    onPressed: currentIndex > 0 ? showPreviousPhoto : null,
+                    icon: const Icon(Icons.chevron_left, size: 34),
+                    tooltip: 'Previous photo',
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xCC201D27),
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: const Color(0x66201D27),
+                      disabledForegroundColor: Colors.white54,
+                      minimumSize: const Size(52, 52),
+                    ),
+                  ),
+                ),
+              ),
+            if (showDesktopArrows)
+              Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 20),
+                  child: IconButton.filled(
+                    key: const Key('next-full-screen-photo'),
+                    onPressed: currentIndex < widget.photoUrls.length - 1
+                        ? showNextPhoto
+                        : null,
+                    icon: const Icon(Icons.chevron_right, size: 34),
+                    tooltip: 'Next photo',
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xCC201D27),
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: const Color(0x66201D27),
+                      disabledForegroundColor: Colors.white54,
+                      minimumSize: const Size(52, 52),
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               top: 8,
               right: 8,

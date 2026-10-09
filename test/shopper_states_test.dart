@@ -147,14 +147,36 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(find.byKey(const Key('previous-full-screen-photo')), findsOneWidget);
+    expect(find.byKey(const Key('next-full-screen-photo')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('next-full-screen-photo')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('full-screen-photo-1')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('full-screen-photo-counter')),
+        matching: find.text('2/2'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('previous-full-screen-photo')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('full-screen-photo-counter')),
+        matching: find.text('1/2'),
+      ),
+      findsOneWidget,
+    );
 
     await tester.drag(
       find.byKey(const Key('full-screen-photo-pages')),
       const Offset(-500, 0),
     );
     await tester.pumpAndSettle();
-
-    expect(find.byKey(const ValueKey('full-screen-photo-1')), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const Key('full-screen-photo-counter')),
