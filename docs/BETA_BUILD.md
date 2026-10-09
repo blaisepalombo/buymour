@@ -54,3 +54,22 @@ Perform this path on both a physical Android device and a physical iPhone:
 Record the device model, OS version, build number, date, and result in issue #5.
 iPhone builds must be signed and produced on macOS (locally or in CI) before
 they can be installed on an iPhone or iPad.
+
+## iPhone preflight while Apple enrollment is pending
+
+The manual **iOS preflight** GitHub Action checks the iPhone project on a cloud
+Mac without signing or uploading the app. It catches iOS compilation problems
+before App Store Connect access is available.
+
+1. Open the repository's **Actions** tab on GitHub.
+2. Select **iOS preflight**.
+3. Choose **Run workflow** and run it from the intended branch.
+4. Confirm that **Compile iPhone app** finishes with a green check.
+
+The workflow is manual so a private repository does not spend macOS runner
+minutes on every push. It uses the placeholder Maps configuration only to
+compile; it does not produce an installable beta or expose the real Maps key.
+
+Once Apple enrollment is active, replace this compile-only check with the
+signed TestFlight build. That later workflow will need App Store Connect
+credentials and the real iOS Maps key stored as GitHub secrets.

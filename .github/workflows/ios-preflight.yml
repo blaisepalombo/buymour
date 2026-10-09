@@ -1,0 +1,40 @@
+name: iOS preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-without-signing:
+    name: Compile iPhone app
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out BuyMour
+        uses: actions/checkout@v4
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.2
+          channel: stable
+          cache: true
+
+      - name: Install app packages
+        run: flutter pub get
+
+      - name: Create compile-only iOS configuration
+        run: cp ios/Flutter/Secrets.xcconfig.example ios/Flutter/Secrets.xcconfig
+
+      - name: Check app code
+        run: flutter analyze
+
+      - name: Run automated tests
+        run: flutter test
+
+      - name: Compile iPhone release without signing
+        run: flutter build ios --release --no-codesign
+
