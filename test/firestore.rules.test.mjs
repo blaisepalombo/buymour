@@ -115,11 +115,11 @@ test('an authenticated owner can create a multi-day sale', async () => {
   ));
 });
 
-test('create requires valid daily hours', async () => {
+test('create accepts a legacy sale but rejects invalid daily hours', async () => {
   const db = ownerFirestore();
   const missingSchedule = validSale('owner-1');
   delete missingSchedule.schedule;
-  await assertFails(setDoc(doc(db, 'sales', 'missing-schedule'), missingSchedule));
+  await assertSucceeds(setDoc(doc(db, 'sales', 'missing-schedule'), missingSchedule));
   await assertFails(setDoc(
     doc(db, 'sales', 'backwards-schedule'),
     validSale('owner-1', {

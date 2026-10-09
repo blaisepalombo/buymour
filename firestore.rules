@@ -183,7 +183,6 @@ service cloud.firestore {
 
       allow create: if request.auth != null
         && validSale(request.resource.data)
-        && request.resource.data.keys().hasAll(['schedule'])
         && request.resource.data.status == 'active'
         && request.resource.data.createdAt == request.time;
 
