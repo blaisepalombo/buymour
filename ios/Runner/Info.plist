@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>BuyMour uses the camera so you can photograph items at your sale.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>BuyMour uses your location to show nearby sales and help position sales you create.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>BuyMour uses your photo library so you can add photos to your sale.</string>
 	<key>GMSApiKey</key>
