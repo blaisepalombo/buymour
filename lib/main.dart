@@ -2111,17 +2111,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     });
   }
 
-  void applyFirstDayHoursToAll() {
-    if (startDate == null || !dayHours.containsKey(startDate)) return;
-    final firstHours = dayHours[startDate!]!;
-    setState(() {
-      for (final date in dayHours.keys.toList()) {
-        dayHours[date] = firstHours;
-      }
-      hasCustomizedDailyHours = false;
-    });
-  }
-
   String formatDate(DateTime? date) {
     if (date == null) return 'Choose date';
     const months = [
@@ -3012,7 +3001,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
           ...dayHours.entries.map((entry) {
             final date = entry.key;
             final hours = entry.value;
-            final isFirstDay = date == dayHours.keys.first;
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Container(
@@ -3048,17 +3036,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                         ),
                       ],
                     ),
-                    if (isFirstDay && dayHours.length > 1) ...[
-                      const SizedBox(height: 4),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: applyFirstDayHoursToAll,
-                          icon: const Icon(Icons.done_all, size: 18),
-                          label: const Text('Apply these hours to all days'),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -3079,8 +3056,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Hours start out the same for every day. Change only the days '
-                  'that differ; the listing disappears after the final closing time.',
+                  'All days use the first day\'s hours. If a day is different, '
+                  'change it below. The listing disappears after the final closing time.',
                 ),
               ),
             ],
