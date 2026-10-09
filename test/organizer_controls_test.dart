@@ -39,6 +39,7 @@ Widget buildMyListings({
   Future<void> Function(Sale)? onEdit,
   Future<void> Function(Sale)? onEnd,
   Future<void> Function(Sale)? onDelete,
+  VoidCallback? onCreateSale,
 }) {
   return MaterialApp(
     home: MyListingsScreen(
@@ -50,6 +51,7 @@ Widget buildMyListings({
       onEdit: onEdit ?? (_) async {},
       onEnd: onEnd ?? (_) async {},
       onDelete: onDelete ?? (_) async {},
+      onCreateSale: onCreateSale ?? () {},
     ),
   );
 }
@@ -64,6 +66,23 @@ void main() {
     expect(find.text('Edit'), findsOneWidget);
     expect(find.text('End'), findsOneWidget);
     expect(find.text('Delete'), findsOneWidget);
+    expect(find.text('Post a sale'), findsOneWidget);
+  });
+
+  testWidgets('My Sales posting action starts the listing flow', (
+    tester,
+  ) async {
+    var startedPosting = false;
+    await tester.pumpWidget(
+      buildMyListings(
+        sale: buildSale(),
+        onCreateSale: () => startedPosting = true,
+      ),
+    );
+
+    await tester.tap(find.text('Post a sale'));
+
+    expect(startedPosting, isTrue);
   });
 
   testWidgets('ending a sale requires confirmation', (tester) async {

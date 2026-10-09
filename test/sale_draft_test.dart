@@ -280,6 +280,7 @@ void main() {
           onEdit: (_) async {},
           onEnd: (_) async {},
           onDelete: (_) async {},
+          onCreateSale: () {},
           draft: buildDraft(),
           onOpenDraft: () => opened = true,
           onDiscardDraft: () async => discarded = true,

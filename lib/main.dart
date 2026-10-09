@@ -570,6 +570,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
+  bool isPosting = false;
   final postSaleKey = GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
   bool draftLoaded = false;
@@ -605,19 +606,39 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() => saleDraft = null);
   }
 
-  void saveDraftAndExit() => selectDestination(3);
+  void startPosting() {
+    setState(() {
+      selectedIndex = 2;
+      isPosting = true;
+    });
+  }
+
+  void saveDraftAndExit() {
+    setState(() {
+      selectedIndex = 2;
+      isPosting = false;
+    });
+  }
 
   Future<void> discardDraftAndExit() async {
     await discardDraft();
-    if (mounted) setState(() => selectedIndex = 0);
+    if (mounted) {
+      setState(() {
+        selectedIndex = 2;
+        isPosting = false;
+      });
+    }
   }
 
   void selectDestination(int index) {
-    if (selectedIndex == 2 && index != 2) {
+    if (isPosting) {
       final postState = postSaleKey.currentState;
       if (postState != null) unawaited(postState.saveDraftNow());
     }
-    setState(() => selectedIndex = index);
+    setState(() {
+      selectedIndex = index;
+      isPosting = false;
+    });
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> get salesStream {
@@ -702,7 +723,12 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    if (mounted) setState(() => selectedIndex = isEditing ? 3 : 0);
+    if (mounted) {
+      setState(() {
+        selectedIndex = 2;
+        isPosting = false;
+      });
+    }
   }
 
   Future<void> deleteStoredPhoto(String url) async {
@@ -813,14 +839,6 @@ class _HomeScreenState extends State<HomeScreen> {
             error: snapshot.error,
             onRetry: retrySales,
           ),
-          PostSalePlaceholder(
-            key: postSaleKey,
-            onSalePosted: saveSale,
-            initialDraft: saleDraft,
-            onDraftChanged: saveDraft,
-            onSaveDraftAndExit: saveDraftAndExit,
-            onDiscardDraftAndExit: discardDraftAndExit,
-          ),
           MyListingsScreen(
             sales: ownSales,
             isLoading: isLoading,
@@ -830,14 +848,26 @@ class _HomeScreenState extends State<HomeScreen> {
             onEdit: editSale,
             onEnd: endSale,
             onDelete: deleteSale,
+            onCreateSale: startPosting,
             draft: saleDraft,
-            onOpenDraft: () => selectDestination(2),
+            onOpenDraft: startPosting,
             onDiscardDraft: discardDraft,
+          ),
+          PostSalePlaceholder(
+            key: postSaleKey,
+            onSalePosted: saveSale,
+            initialDraft: saleDraft,
+            onDraftChanged: saveDraft,
+            onSaveDraftAndExit: saveDraftAndExit,
+            onDiscardDraftAndExit: discardDraftAndExit,
           ),
         ];
 
         return Scaffold(
-          body: IndexedStack(index: selectedIndex, children: pages),
+          body: IndexedStack(
+            index: isPosting ? 3 : selectedIndex,
+            children: pages,
+          ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: selectedIndex,
             onDestinationSelected: selectDestination,
@@ -851,11 +881,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icon(Icons.map_outlined),
                 selectedIcon: Icon(Icons.map),
                 label: 'Map',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.add_circle_outline),
-                selectedIcon: Icon(Icons.add_circle),
-                label: 'Post',
               ),
               NavigationDestination(
                 icon: Icon(Icons.inventory_2_outlined),
@@ -1500,6 +1525,7 @@ class MyListingsScreen extends StatefulWidget {
     required this.onEdit,
     required this.onEnd,
     required this.onDelete,
+    required this.onCreateSale,
     this.draft,
     this.onOpenDraft,
     this.onDiscardDraft,
@@ -1513,6 +1539,7 @@ class MyListingsScreen extends StatefulWidget {
   final Future<void> Function(Sale) onEdit;
   final Future<void> Function(Sale) onEnd;
   final Future<void> Function(Sale) onDelete;
+  final VoidCallback onCreateSale;
   final SaleDraft? draft;
   final VoidCallback? onOpenDraft;
   final Future<void> Function()? onDiscardDraft;
@@ -1733,7 +1760,26 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
         ),
         actions: const [BetaInfoButton()],
       ),
-      body: body,
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: FilledButton.icon(
+              onPressed: widget.onCreateSale,
+              icon: const Icon(Icons.add_circle_outline),
+              label: const Text('Post a sale'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(54),
+                textStyle: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }
