@@ -38,6 +38,10 @@ function validSale(ownerId, overrides = {}) {
     status: 'active',
     startsAt: Timestamp.fromDate(new Date('2026-10-10T14:00:00Z')),
     endsAt: Timestamp.fromDate(new Date('2026-10-10T20:00:00Z')),
+    schedule: [{
+      startsAt: Timestamp.fromDate(new Date('2026-10-10T14:00:00Z')),
+      endsAt: Timestamp.fromDate(new Date('2026-10-10T20:00:00Z')),
+    }],
     ownerId,
     pinX: 0.25,
     pinY: -0.25,
@@ -88,6 +92,43 @@ test('anyone can read a sale', async () => {
 test('an authenticated owner can create a valid sale', async () => {
   const db = ownerFirestore();
   await assertSucceeds(setDoc(doc(db, 'sales', 'sale-1'), validSale('owner-1')));
+});
+
+test('an authenticated owner can create a multi-day sale', async () => {
+  const db = ownerFirestore();
+  const finalClose = Timestamp.fromDate(new Date('2026-10-11T19:00:00Z'));
+  await assertSucceeds(setDoc(
+    doc(db, 'sales', 'multi-day'),
+    validSale('owner-1', {
+      endsAt: finalClose,
+      schedule: [
+        {
+          startsAt: Timestamp.fromDate(new Date('2026-10-10T14:00:00Z')),
+          endsAt: Timestamp.fromDate(new Date('2026-10-10T22:00:00Z')),
+        },
+        {
+          startsAt: Timestamp.fromDate(new Date('2026-10-11T15:00:00Z')),
+          endsAt: finalClose,
+        },
+      ],
+    }),
+  ));
+});
+
+test('create requires valid daily hours', async () => {
+  const db = ownerFirestore();
+  const missingSchedule = validSale('owner-1');
+  delete missingSchedule.schedule;
+  await assertFails(setDoc(doc(db, 'sales', 'missing-schedule'), missingSchedule));
+  await assertFails(setDoc(
+    doc(db, 'sales', 'backwards-schedule'),
+    validSale('owner-1', {
+      schedule: [{
+        startsAt: Timestamp.fromDate(new Date('2026-10-10T20:00:00Z')),
+        endsAt: Timestamp.fromDate(new Date('2026-10-10T14:00:00Z')),
+      }],
+    }),
+  ));
 });
 
 test('an unauthenticated visitor cannot create a sale', async () => {
@@ -149,6 +190,21 @@ test('an owner can make a valid update', async () => {
   const db = ownerFirestore();
   await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), {
     title: 'Updated neighborhood sale',
+  }));
+});
+
+test('an owner can update a legacy sale without daily hours', async () => {
+  const legacySale = validSale('owner-1');
+  delete legacySale.schedule;
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'sales', 'sale-1'), {
+      ...legacySale,
+      createdAt: Timestamp.fromDate(new Date('2026-10-01T12:00:00Z')),
+    });
+  });
+  const db = ownerFirestore();
+  await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), {
+    title: 'Updated legacy sale',
   }));
 });
 
