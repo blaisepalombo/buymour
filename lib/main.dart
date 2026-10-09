@@ -3006,18 +3006,13 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
                 ),
               ),
-              if (dayHours.length > 1)
-                TextButton.icon(
-                  onPressed: applyFirstDayHoursToAll,
-                  icon: const Icon(Icons.copy_all_outlined, size: 18),
-                  label: const Text('Copy first day'),
-                ),
             ],
           ),
           const SizedBox(height: 8),
           ...dayHours.entries.map((entry) {
             final date = entry.key;
             final hours = entry.value;
+            final isFirstDay = date == dayHours.keys.first;
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Container(
@@ -3053,6 +3048,17 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                         ),
                       ],
                     ),
+                    if (isFirstDay && dayHours.length > 1) ...[
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: applyFirstDayHoursToAll,
+                          icon: const Icon(Icons.done_all, size: 18),
+                          label: const Text('Apply these hours to all days'),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

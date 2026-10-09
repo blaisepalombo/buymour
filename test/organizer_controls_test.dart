@@ -184,7 +184,7 @@ void main() {
 
     expect(find.text('Sale dates'), findsOneWidget);
     expect(find.text('Daily hours'), findsOneWidget);
-    expect(find.text('Copy first day'), findsOneWidget);
+    expect(find.text('Apply these hours to all days'), findsOneWidget);
     expect(find.textContaining('Opens '), findsNWidgets(2));
     expect(find.textContaining('Closes '), findsNWidgets(2));
   });
