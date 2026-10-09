@@ -2458,6 +2458,12 @@ class SalePhotoViewer extends StatefulWidget {
 class _SalePhotoViewerState extends State<SalePhotoViewer> {
   late final PageController controller;
   late int currentIndex;
+  final Map<int, Size> photoSizes = {};
+  final Map<int, ImageStream> photoSizeStreams = {};
+  final Map<int, ImageStreamListener> photoSizeListeners = {};
+  final Map<int, Offset> pointerDownPositions = {};
+  bool resolvedPhotoSizes = false;
+  bool hadMultiplePointers = false;
 
   @override
   void initState() {
@@ -2467,7 +2473,45 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (resolvedPhotoSizes) return;
+    resolvedPhotoSizes = true;
+
+    for (var index = 0; index < widget.photoUrls.length; index++) {
+      final stream = NetworkImage(
+        widget.photoUrls[index],
+      ).resolve(createLocalImageConfiguration(context));
+      late final ImageStreamListener listener;
+      listener = ImageStreamListener(
+        (imageInfo, synchronousCall) {
+          final size = Size(
+            imageInfo.image.width.toDouble(),
+            imageInfo.image.height.toDouble(),
+          );
+          if (!mounted || photoSizes[index] == size) return;
+          if (synchronousCall) {
+            photoSizes[index] = size;
+          } else {
+            setState(() => photoSizes[index] = size);
+          }
+        },
+        onError: (error, stackTrace) {
+          debugPrint('Could not measure full-screen sale photo: $error');
+        },
+      );
+      photoSizeStreams[index] = stream;
+      photoSizeListeners[index] = listener;
+      stream.addListener(listener);
+    }
+  }
+
+  @override
   void dispose() {
+    for (final entry in photoSizeStreams.entries) {
+      final listener = photoSizeListeners[entry.key];
+      if (listener != null) entry.value.removeListener(listener);
+    }
     controller.dispose();
     super.dispose();
   }
@@ -2488,6 +2532,38 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,
     );
+  }
+
+  void handlePointerDown(PointerDownEvent event) {
+    pointerDownPositions[event.pointer] = event.localPosition;
+    if (pointerDownPositions.length > 1) hadMultiplePointers = true;
+  }
+
+  void handlePointerCancel(PointerCancelEvent event) {
+    pointerDownPositions.remove(event.pointer);
+    if (pointerDownPositions.isEmpty) hadMultiplePointers = false;
+  }
+
+  void handlePointerUp(
+    PointerUpEvent event,
+    Size viewportSize,
+    int photoIndex,
+  ) {
+    final downPosition = pointerDownPositions.remove(event.pointer);
+    final wasMultiTouch = hadMultiplePointers;
+    if (pointerDownPositions.isEmpty) hadMultiplePointers = false;
+    if (downPosition == null || wasMultiTouch) return;
+    if ((event.localPosition - downPosition).distance > 12) return;
+
+    final photoSize = photoSizes[photoIndex];
+    if (photoSize == null) return;
+    if (isOutsideContainedPhoto(
+      tapPosition: event.localPosition,
+      photoSize: photoSize,
+      viewportSize: viewportSize,
+    )) {
+      close();
+    }
   }
 
   @override
@@ -2522,37 +2598,52 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
                   itemCount: widget.photoUrls.length,
                   onPageChanged: (index) =>
                       setState(() => currentIndex = index),
-                  itemBuilder: (context, index) => InteractiveViewer(
-                    minScale: 1,
-                    maxScale: 4,
-                    child: Center(
-                      child: Image.network(
-                        widget.photoUrls[index],
-                        key: ValueKey('full-screen-photo-$index'),
-                        fit: BoxFit.contain,
-                        webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-                        loadingBuilder: (context, child, progress) {
-                          if (progress == null) return child;
-                          return const Center(
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
+                  itemBuilder: (context, index) => LayoutBuilder(
+                    builder: (context, constraints) {
+                      final viewportSize = constraints.biggest;
+                      return Listener(
+                        key: ValueKey('full-screen-photo-page-$index'),
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: handlePointerDown,
+                        onPointerCancel: handlePointerCancel,
+                        onPointerUp: (event) =>
+                            handlePointerUp(event, viewportSize, index),
+                        child: InteractiveViewer(
+                          minScale: 1,
+                          maxScale: 4,
+                          child: Center(
+                            child: Image.network(
+                              widget.photoUrls[index],
+                              key: ValueKey('full-screen-photo-$index'),
+                              fit: BoxFit.contain,
+                              webHtmlElementStrategy:
+                                  WebHtmlElementStrategy.prefer,
+                              loadingBuilder: (context, child, progress) {
+                                if (progress == null) return child;
+                                return const Center(
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                  ),
+                                );
+                              },
+                              errorBuilder: (_, error, _) {
+                                debugPrint(
+                                  'Could not display full-screen sale photo: '
+                                  '$error',
+                                );
+                                return Center(
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    size: 72,
+                                    color: widget.fallbackColor,
+                                  ),
+                                );
+                              },
                             ),
-                          );
-                        },
-                        errorBuilder: (_, error, _) {
-                          debugPrint(
-                            'Could not display full-screen sale photo: $error',
-                          );
-                          return Center(
-                            child: Icon(
-                              Icons.broken_image_outlined,
-                              size: 72,
-                              color: widget.fallbackColor,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -2643,6 +2734,19 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
       ),
     );
   }
+}
+
+bool isOutsideContainedPhoto({
+  required Offset tapPosition,
+  required Size photoSize,
+  required Size viewportSize,
+}) {
+  final fitted = applyBoxFit(BoxFit.contain, photoSize, viewportSize);
+  final photoRect = Alignment.center.inscribe(
+    fitted.destination,
+    Offset.zero & viewportSize,
+  );
+  return !photoRect.contains(tapPosition);
 }
 
 class DetailRow extends StatelessWidget {

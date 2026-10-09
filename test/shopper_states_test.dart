@@ -238,4 +238,26 @@ void main() {
       isFalse,
     );
   });
+
+  test('black padding around a contained photo is dismissible', () {
+    const viewport = Size(300, 300);
+    const widePhoto = Size(300, 150);
+
+    expect(
+      isOutsideContainedPhoto(
+        tapPosition: const Offset(150, 40),
+        photoSize: widePhoto,
+        viewportSize: viewport,
+      ),
+      isTrue,
+    );
+    expect(
+      isOutsideContainedPhoto(
+        tapPosition: const Offset(150, 150),
+        photoSize: widePhoto,
+        viewportSize: viewport,
+      ),
+      isFalse,
+    );
+  });
 }
