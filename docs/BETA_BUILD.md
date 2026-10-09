@@ -55,7 +55,7 @@ Record the device model, OS version, build number, date, and result in issue #5.
 iPhone builds must be signed and produced on macOS (locally or in CI) before
 they can be installed on an iPhone or iPad.
 
-## iPhone preflight while Apple enrollment is pending
+## iPhone preflight
 
 The manual **iOS preflight** GitHub Action checks the iPhone project on a cloud
 Mac without signing or uploading the app. It catches iOS compilation problems
@@ -70,6 +70,35 @@ The workflow is manual so a private repository does not spend macOS runner
 minutes on every push. It uses the placeholder Maps configuration only to
 compile; it does not produce an installable beta or expose the real Maps key.
 
-Once Apple enrollment is active, replace this compile-only check with the
-signed TestFlight build. That later workflow will need App Store Connect
-credentials and the real iOS Maps key stored as GitHub secrets.
+The preflight remains useful for checking iOS compilation without uploading a
+beta. Use the signed TestFlight workflow below for installable builds.
+
+## TestFlight beta
+
+The manual **TestFlight beta** GitHub Action builds a signed IPA on a cloud Mac
+and uploads it to App Store Connect. It checks the app and runs all automated
+tests before building. Each new workflow run uses its GitHub run number as the
+iOS build number.
+
+The repository must contain these GitHub Actions secrets:
+
+- `APP_STORE_CONNECT_ISSUER_ID`
+- `APP_STORE_CONNECT_KEY_ID`
+- `APP_STORE_CONNECT_PRIVATE_KEY`
+- `BUYMOUR_IOS_MAPS_API_KEY`
+- `IOS_DISTRIBUTION_CERTIFICATE_BASE64`
+- `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`
+- `IOS_PROVISIONING_PROFILE_BASE64`
+
+To distribute a beta:
+
+1. Open the repository's **Actions** tab on GitHub.
+2. Select **TestFlight beta**.
+3. Choose **Run workflow** from `main`.
+4. Confirm that **Build and upload iPhone beta** finishes with a green check.
+5. Wait for Apple to process the build, then open BuyMour's **TestFlight** tab
+   in App Store Connect and assign the build to the intended internal testers.
+
+The workflow also preserves the signed IPA as a private GitHub artifact for 14
+days. Apple signing files exist only temporarily on the runner and are removed
+after every run.
