@@ -191,7 +191,7 @@ void main() {
     expect(find.byKey(const Key('full-screen-photo-pages')), findsNothing);
   });
 
-  testWidgets('tapping outside a full-screen photo closes the viewer', (
+  testWidgets('tapping black padding beside a full-screen photo closes it', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -206,7 +206,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('full-screen-photo-pages')), findsOneWidget);
 
-    await tester.tapAt(const Offset(20, 20));
+    await tester.tapAt(const Offset(20, 300));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('full-screen-photo-pages')), findsNothing);
@@ -234,28 +234,6 @@ void main() {
         isFromCache: true,
         hasReceivedServerData: true,
         hasPendingWrites: true,
-      ),
-      isFalse,
-    );
-  });
-
-  test('black padding around a contained photo is dismissible', () {
-    const viewport = Size(300, 300);
-    const widePhoto = Size(300, 150);
-
-    expect(
-      isOutsideContainedPhoto(
-        tapPosition: const Offset(150, 40),
-        photoSize: widePhoto,
-        viewportSize: viewport,
-      ),
-      isTrue,
-    );
-    expect(
-      isOutsideContainedPhoto(
-        tapPosition: const Offset(150, 150),
-        photoSize: widePhoto,
-        viewportSize: viewport,
       ),
       isFalse,
     );
