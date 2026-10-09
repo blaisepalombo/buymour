@@ -44,12 +44,16 @@ Widget buildPostForm({
   required SaleDraft draft,
   Future<void> Function(SaleDraft?)? onDraftChanged,
   Future<void> Function(Sale, List<SelectedPhoto>)? onSalePosted,
+  VoidCallback? onSaveDraftAndExit,
+  Future<void> Function()? onDiscardDraftAndExit,
 }) {
   return MaterialApp(
     home: PostSalePlaceholder(
       initialDraft: draft,
       onDraftChanged: onDraftChanged,
       onSalePosted: onSalePosted ?? (_, _) async {},
+      onSaveDraftAndExit: onSaveDraftAndExit,
+      onDiscardDraftAndExit: onDiscardDraftAndExit,
     ),
   );
 }
@@ -164,6 +168,60 @@ void main() {
 
     expect(savedDrafts.last?.title, 'Updated weekend sale');
     expect(find.text('Draft saved'), findsOneWidget);
+  });
+
+  testWidgets('close action can keep editing or save the draft and exit', (
+    tester,
+  ) async {
+    final savedDrafts = <SaleDraft?>[];
+    var exited = false;
+    await tester.pumpWidget(
+      buildPostForm(
+        draft: buildDraft(),
+        onDraftChanged: (draft) async => savedDrafts.add(draft),
+        onSaveDraftAndExit: () => exited = true,
+      ),
+    );
+
+    await tester.tap(find.byTooltip('Close posting form'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Leave this listing?'), findsOneWidget);
+    expect(find.text('Save draft and exit'), findsOneWidget);
+    expect(find.text('Discard listing'), findsOneWidget);
+    expect(find.text('Keep editing'), findsOneWidget);
+
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave this listing?'), findsNothing);
+
+    await tester.tap(find.byTooltip('Close posting form'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save draft and exit'));
+    await tester.pumpAndSettle();
+
+    expect(savedDrafts.last?.title, 'Weekend sale');
+    expect(exited, isTrue);
+  });
+
+  testWidgets('close action can discard the unfinished listing', (
+    tester,
+  ) async {
+    var discarded = false;
+    await tester.pumpWidget(
+      buildPostForm(
+        draft: buildDraft(),
+        onSaveDraftAndExit: () {},
+        onDiscardDraftAndExit: () async => discarded = true,
+      ),
+    );
+
+    await tester.tap(find.byTooltip('Close posting form'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard listing'));
+    await tester.pumpAndSettle();
+
+    expect(discarded, isTrue);
   });
 
   testWidgets('switching tabs keeps the in-progress form intact', (

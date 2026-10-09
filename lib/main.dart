@@ -605,6 +605,13 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() => saleDraft = null);
   }
 
+  void saveDraftAndExit() => selectDestination(3);
+
+  Future<void> discardDraftAndExit() async {
+    await discardDraft();
+    if (mounted) setState(() => selectedIndex = 0);
+  }
+
   void selectDestination(int index) {
     if (selectedIndex == 2 && index != 2) {
       final postState = postSaleKey.currentState;
@@ -811,6 +818,8 @@ class _HomeScreenState extends State<HomeScreen> {
             onSalePosted: saveSale,
             initialDraft: saleDraft,
             onDraftChanged: saveDraft,
+            onSaveDraftAndExit: saveDraftAndExit,
+            onDiscardDraftAndExit: discardDraftAndExit,
           ),
           MyListingsScreen(
             sales: ownSales,
@@ -2377,12 +2386,16 @@ class PostSalePlaceholder extends StatefulWidget {
     this.initialSale,
     this.initialDraft,
     this.onDraftChanged,
+    this.onSaveDraftAndExit,
+    this.onDiscardDraftAndExit,
   });
 
   final Future<void> Function(Sale, List<SelectedPhoto>) onSalePosted;
   final Sale? initialSale;
   final SaleDraft? initialDraft;
   final Future<void> Function(SaleDraft? draft)? onDraftChanged;
+  final VoidCallback? onSaveDraftAndExit;
+  final Future<void> Function()? onDiscardDraftAndExit;
 
   @override
   State<PostSalePlaceholder> createState() => _PostSalePlaceholderState();
@@ -2576,6 +2589,70 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     await widget.onDraftChanged!(draft.hasContent ? draft : null);
     if (!mounted) return;
     setState(() => draftStatus = draft.hasContent ? 'Draft saved' : '');
+  }
+
+  Future<void> showExitChoices() async {
+    if (!buildDraft().hasContent) {
+      await widget.onDiscardDraftAndExit?.call();
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Leave this listing?',
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'You can save your progress or discard this unfinished listing.',
+                style: TextStyle(color: Color(0xFF686572)),
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: () async {
+                  await saveDraftNow();
+                  if (!sheetContext.mounted) return;
+                  Navigator.pop(sheetContext);
+                  widget.onSaveDraftAndExit?.call();
+                },
+                icon: const Icon(Icons.drafts_outlined),
+                label: const Text('Save draft and exit'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(sheetContext);
+                  await widget.onDiscardDraftAndExit?.call();
+                },
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Discard listing'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                  minimumSize: const Size.fromHeight(52),
+                ),
+              ),
+              const SizedBox(height: 4),
+              TextButton(
+                onPressed: () => Navigator.pop(sheetContext),
+                child: const Text('Keep editing'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void clearDraftForm() {
@@ -3736,6 +3813,13 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
 
     return Scaffold(
       appBar: AppBar(
+        leading: !isEditing && widget.onSaveDraftAndExit != null
+            ? IconButton(
+                tooltip: 'Close posting form',
+                onPressed: showExitChoices,
+                icon: const Icon(Icons.close),
+              )
+            : null,
         title: Text(
           isEditing ? 'Edit sale' : 'Post a sale',
           style: TextStyle(fontWeight: FontWeight.w800),
