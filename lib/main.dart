@@ -1,9 +1,11 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'dart:typed_data';
+import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:image_picker/image_picker.dart';
@@ -11,12 +13,33 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
 
+class PilotMeasurement {
+  PilotMeasurement._();
+
+  static final instance = PilotMeasurement._();
+
+  bool get isSupported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  Future<void> record(String eventName) async {
+    if (!isSupported) return;
+    try {
+      await FirebaseAnalytics.instance.logEvent(name: eventName);
+    } catch (error) {
+      debugPrint('Could not record pilot event $eventName: $error');
+    }
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   if (FirebaseAuth.instance.currentUser == null) {
     await FirebaseAuth.instance.signInAnonymously();
   }
+  unawaited(PilotMeasurement.instance.record('pilot_app_open'));
   runApp(const BuymourApp());
 }
 
@@ -299,6 +322,7 @@ class _HomeScreenState extends State<HomeScreen> {
         await saleReference.update(saleData);
       } else {
         await saleReference.set(saleData);
+        unawaited(PilotMeasurement.instance.record('listing_submission'));
       }
     } catch (error) {
       for (final reference in uploadedReferences) {
@@ -472,6 +496,167 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+void openFeedbackAndPrivacy(BuildContext context) {
+  Navigator.of(
+    context,
+  ).push(MaterialPageRoute(builder: (_) => const FeedbackPrivacyScreen()));
+}
+
+class BetaInfoButton extends StatelessWidget {
+  const BetaInfoButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: 'Feedback and privacy',
+      onPressed: () => openFeedbackAndPrivacy(context),
+      icon: const Icon(Icons.info_outline),
+    );
+  }
+}
+
+class FeedbackPrivacyScreen extends StatelessWidget {
+  const FeedbackPrivacyScreen({super.key, this.onSendFeedback});
+
+  final Future<bool> Function(Uri uri)? onSendFeedback;
+
+  Future<void> sendFeedback(BuildContext context) async {
+    final uri = Uri(
+      scheme: 'mailto',
+      path: 'beta@buymour.com',
+      queryParameters: const {'subject': 'BuyMour beta feedback'},
+    );
+    final launched = await (onSendFeedback?.call(uri) ?? launchUrl(uri));
+    if (!launched && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Email beta@buymour.com to share feedback.'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Feedback & privacy')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        children: [
+          Icon(Icons.forum_outlined, size: 48, color: colorScheme.primary),
+          const SizedBox(height: 14),
+          const Text(
+            'Help shape BuyMour',
+            style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Found a bug or have an idea? Send it directly to the BuyMour beta team.',
+            style: TextStyle(fontSize: 16, height: 1.45),
+          ),
+          const SizedBox(height: 18),
+          FilledButton.icon(
+            onPressed: () => sendFeedback(context),
+            icon: const Icon(Icons.email_outlined),
+            label: const Text('Send beta feedback'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+          ),
+          const SizedBox(height: 30),
+          const Text(
+            'Your privacy during the beta',
+            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 14),
+          const _PrivacyItem(
+            icon: Icons.person_outline,
+            title: 'Account',
+            text:
+                'BuyMour creates an anonymous Firebase account for this app installation. You do not need to provide a name, email address, or password to browse or post.',
+          ),
+          const _PrivacyItem(
+            icon: Icons.public_outlined,
+            title: 'Public sale information',
+            text:
+                'Anything you add to a sale listing—including its title, description, categories, schedule, address, map location, and photos—is visible to other BuyMour users.',
+          ),
+          const _PrivacyItem(
+            icon: Icons.photo_library_outlined,
+            title: 'Photos and listings',
+            text:
+                'Listings are stored in Firebase. Uploaded photos are stored with the listing and are removed when you permanently delete that listing.',
+          ),
+          const _PrivacyItem(
+            icon: Icons.analytics_outlined,
+            title: 'Beta measurement',
+            text:
+                'BuyMour uses Firebase Analytics to record app opens, sale-detail opens, directions taps, and successful new listings. Firebase also supplies basic app, device, operating-system, session, and general-region information. Advertising identifiers and ad personalization are disabled. Analytics does not include listing titles, addresses, descriptions, photos, or confirmation that anyone attended a sale.',
+          ),
+          const _PrivacyItem(
+            icon: Icons.email_outlined,
+            title: 'Feedback email',
+            text:
+                'The feedback button opens your email app. You choose what to send, and the email address you send from will be visible to beta@buymour.com.',
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Questions? Email beta@buymour.com',
+            style: TextStyle(
+              color: colorScheme.primary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PrivacyItem extends StatelessWidget {
+  const _PrivacyItem({
+    required this.icon,
+    required this.title,
+    required this.text,
+  });
+
+  final IconData icon;
+  final String title;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  text,
+                  style: const TextStyle(color: Color(0xFF686572), height: 1.4),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -670,8 +855,23 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
           ],
+          const Positioned(top: 12, right: 12, child: _MapInfoButton()),
         ],
       ),
+    );
+  }
+}
+
+class _MapInfoButton extends StatelessWidget {
+  const _MapInfoButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      elevation: 3,
+      shape: const CircleBorder(),
+      child: const BetaInfoButton(),
     );
   }
 }
@@ -824,6 +1024,7 @@ class SalesListScreen extends StatelessWidget {
           'Upcoming sales',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
+        actions: const [BetaInfoButton()],
       ),
       body: body,
     );
@@ -1104,6 +1305,7 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
           'My sales',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
+        actions: const [BetaInfoButton()],
       ),
       body: body,
     );
@@ -2663,6 +2865,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
           isEditing ? 'Edit sale' : 'Post a sale',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
+        actions: const [BetaInfoButton()],
       ),
       body: Form(
         key: formKey,
@@ -3023,6 +3226,7 @@ class DateTimePickerRow extends StatelessWidget {
 }
 
 void openSale(BuildContext context, Sale sale) {
+  unawaited(PilotMeasurement.instance.record('listing_detail_open'));
   Navigator.of(
     context,
   ).push(MaterialPageRoute(builder: (_) => SaleDetailScreen(sale: sale)));
@@ -3030,6 +3234,7 @@ void openSale(BuildContext context, Sale sale) {
 
 Future<void> openDirections(BuildContext context, Sale sale) async {
   if (!sale.hasLocation) return;
+  unawaited(PilotMeasurement.instance.record('directions_request'));
   final destination = '${sale.latitude},${sale.longitude}';
   final directionsUri = Uri.https('www.google.com', '/maps/dir/', {
     'api': '1',

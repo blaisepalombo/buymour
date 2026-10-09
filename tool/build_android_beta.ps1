@@ -1,0 +1,66 @@
+$ErrorActionPreference = 'Stop'
+
+function Read-PlainTextSecret([string] $Prompt) {
+    $secureValue = Read-Host $Prompt -AsSecureString
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureValue)
+    try {
+        return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+    }
+    finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+    }
+}
+
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+$keystorePath = Join-Path $env:USERPROFILE 'OneDrive\Documents\BuyMour\Signing\buymour-upload.jks'
+
+try {
+    Set-Location $repositoryRoot
+
+    if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_MAPS_API_KEY)) {
+        $env:BUYMOUR_ANDROID_MAPS_API_KEY = Read-PlainTextSecret 'Enter the Android Maps API key'
+    }
+
+    $uploadPassword = Read-PlainTextSecret 'Enter the BuyMour Android upload-key password'
+    if ([string]::IsNullOrEmpty($uploadPassword)) {
+        throw 'The upload-key password cannot be empty.'
+    }
+
+    $env:BUYMOUR_ANDROID_KEYSTORE = $keystorePath
+    $env:BUYMOUR_ANDROID_KEYSTORE_PASSWORD = $uploadPassword
+    $env:BUYMOUR_ANDROID_KEY_ALIAS = 'buymour-upload'
+    $env:BUYMOUR_ANDROID_KEY_PASSWORD = $uploadPassword
+
+    Write-Host ''
+    Write-Host 'Building signed BuyMour beta 1.0.0 (2)...'
+    flutter build apk --release
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Flutter release build failed.'
+    }
+
+    Write-Host ''
+    Write-Host 'Uploading to Firebase App Distribution...'
+    npx --yes firebase-tools@15.32.1 appdistribution:distribute `
+        'build/app/outputs/flutter-apk/app-release.apk' `
+        --app '1:888228261697:android:c313500010383748223bc0' `
+        --groups 'buymour-beta-testers' `
+        --release-notes 'BuyMour beta 1.0.0 (2): feedback, privacy disclosure, and pilot measurement.'
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Firebase App Distribution upload failed.'
+    }
+
+    Write-Host ''
+    Write-Host 'SUCCESS: BuyMour beta 1.0.0 (2) is signed and uploaded.' -ForegroundColor Green
+}
+catch {
+    Write-Host ''
+    Write-Host "FAILED: $($_.Exception.Message)" -ForegroundColor Red
+}
+finally {
+    Remove-Item Env:BUYMOUR_ANDROID_KEYSTORE -ErrorAction SilentlyContinue
+    Remove-Item Env:BUYMOUR_ANDROID_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:BUYMOUR_ANDROID_KEY_ALIAS -ErrorAction SilentlyContinue
+    Remove-Item Env:BUYMOUR_ANDROID_KEY_PASSWORD -ErrorAction SilentlyContinue
+    Write-Host ''
+    Read-Host 'Press Enter to close this window'
+}
