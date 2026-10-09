@@ -19,6 +19,28 @@ service cloud.firestore {
         'latitude',
         'longitude',
         'photoUrls',
+        'createdAt',
+        'schedule'
+      ];
+    }
+
+    function requiredSaleFields() {
+      return [
+        'title',
+        'address',
+        'timeLabel',
+        'description',
+        'categories',
+        'type',
+        'status',
+        'startsAt',
+        'endsAt',
+        'ownerId',
+        'pinX',
+        'pinY',
+        'latitude',
+        'longitude',
+        'photoUrls',
         'createdAt'
       ];
     }
@@ -87,8 +109,36 @@ service cloud.firestore {
         ];
     }
 
+    function validScheduleEntryAt(schedule, index) {
+      return schedule.size() <= index
+        || (schedule[index] is map
+          && schedule[index].keys().hasAll(['startsAt', 'endsAt'])
+          && schedule[index].keys().hasOnly(['startsAt', 'endsAt'])
+          && schedule[index].startsAt is timestamp
+          && schedule[index].endsAt is timestamp
+          && schedule[index].endsAt > schedule[index].startsAt);
+    }
+
+    function validScheduleOrderAt(schedule, index) {
+      return schedule.size() <= index
+        || schedule[index].startsAt > schedule[index - 1].endsAt;
+    }
+
+    function validSchedule(schedule, startsAt, endsAt) {
+      return schedule is list
+        && schedule.size() >= 1
+        && schedule.size() <= 3
+        && validScheduleEntryAt(schedule, 0)
+        && validScheduleEntryAt(schedule, 1)
+        && validScheduleEntryAt(schedule, 2)
+        && validScheduleOrderAt(schedule, 1)
+        && validScheduleOrderAt(schedule, 2)
+        && schedule[0].startsAt == startsAt
+        && schedule[schedule.size() - 1].endsAt == endsAt;
+    }
+
     function validSale(data) {
-      return data.keys().hasAll(saleFields())
+      return data.keys().hasAll(requiredSaleFields())
         && data.keys().hasOnly(saleFields())
         && data.ownerId == request.auth.uid
         && data.title is string
@@ -110,6 +160,8 @@ service cloud.firestore {
         && data.startsAt is timestamp
         && data.endsAt is timestamp
         && data.endsAt > data.startsAt
+        && (!('schedule' in data)
+          || validSchedule(data.schedule, data.startsAt, data.endsAt))
         && data.createdAt is timestamp
         && data.pinX is number
         && data.pinX >= -1

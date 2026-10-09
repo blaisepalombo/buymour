@@ -5,8 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 Sale buildSale({
   String status = 'active',
   List<String> photoUrls = const [],
+  List<SaleDayHours> schedule = const [],
 }) {
-  final startsAt = DateTime.now().add(const Duration(hours: 1));
+  final startsAt = schedule.isEmpty
+      ? DateTime.now().add(const Duration(hours: 1))
+      : schedule.first.startsAt;
+  final endsAt = schedule.isEmpty
+      ? startsAt.add(const Duration(hours: 6))
+      : schedule.last.endsAt;
   return Sale(
     id: 'sale-123',
     title: 'Test moving sale',
@@ -19,11 +25,12 @@ Sale buildSale({
     type: 'Moving sale',
     status: status,
     startsAt: startsAt,
-    endsAt: startsAt.add(const Duration(hours: 6)),
+    endsAt: endsAt,
     ownerId: 'owner-123',
     latitude: 43.826,
     longitude: -111.7897,
     photoUrls: photoUrls,
+    schedule: schedule,
   );
 }
 
@@ -124,5 +131,64 @@ void main() {
     expect(find.text('Test moving sale'), findsOneWidget);
     expect(find.text('Moving sale'), findsOneWidget);
     expect(find.text('Furniture'), findsOneWidget);
+  });
+
+  testWidgets('multi-day edit keeps daily hours convenient', (tester) async {
+    final firstDay = DateTime.now().add(const Duration(days: 2));
+    final secondDay = firstDay.add(const Duration(days: 1));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PostSalePlaceholder(
+          initialSale: buildSale(
+            photoUrls: const ['https://example.com/photo.jpg'],
+            schedule: [
+              SaleDayHours(
+                startsAt: DateTime(
+                  firstDay.year,
+                  firstDay.month,
+                  firstDay.day,
+                  8,
+                ),
+                endsAt: DateTime(
+                  firstDay.year,
+                  firstDay.month,
+                  firstDay.day,
+                  16,
+                ),
+              ),
+              SaleDayHours(
+                startsAt: DateTime(
+                  secondDay.year,
+                  secondDay.month,
+                  secondDay.day,
+                  9,
+                ),
+                endsAt: DateTime(
+                  secondDay.year,
+                  secondDay.month,
+                  secondDay.day,
+                  13,
+                ),
+              ),
+            ],
+          ),
+          onSalePosted: (_, _) async {},
+        ),
+      ),
+    );
+
+    for (var step = 0; step < 3; step++) {
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Sale dates'), findsOneWidget);
+    expect(find.text('Daily hours'), findsOneWidget);
+    expect(
+      find.textContaining("All days use the first day's hours"),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Opens '), findsNWidgets(2));
+    expect(find.textContaining('Closes '), findsNWidgets(2));
   });
 }

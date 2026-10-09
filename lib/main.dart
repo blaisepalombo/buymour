@@ -63,6 +63,73 @@ class BuymourApp extends StatelessWidget {
   }
 }
 
+class SaleDayHours {
+  const SaleDayHours({required this.startsAt, required this.endsAt});
+
+  final DateTime startsAt;
+  final DateTime endsAt;
+
+  factory SaleDayHours.fromMap(Map<String, dynamic> data) {
+    return SaleDayHours(
+      startsAt: (data['startsAt'] as Timestamp).toDate(),
+      endsAt: (data['endsAt'] as Timestamp).toDate(),
+    );
+  }
+
+  Map<String, dynamic> toFirestore() => {
+    'startsAt': Timestamp.fromDate(startsAt),
+    'endsAt': Timestamp.fromDate(endsAt),
+  };
+}
+
+DateTime dateOnly(DateTime value) =>
+    DateTime(value.year, value.month, value.day);
+
+const _monthNames = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const _weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+String formatSaleDate(DateTime value, {bool includeYear = true}) {
+  final date = dateOnly(value);
+  final year = includeYear ? ', ${date.year}' : '';
+  return '${_weekdayNames[date.weekday - 1]}, '
+      '${_monthNames[date.month - 1]} ${date.day}$year';
+}
+
+String formatSaleTime(DateTime value) {
+  final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
+  final minute = value.minute.toString().padLeft(2, '0');
+  final period = value.hour < 12 ? 'AM' : 'PM';
+  return '$hour:$minute $period';
+}
+
+String formatSaleDayHours(SaleDayHours day, {bool includeYear = true}) {
+  return '${formatSaleDate(day.startsAt, includeYear: includeYear)} · '
+      '${formatSaleTime(day.startsAt)}–${formatSaleTime(day.endsAt)}';
+}
+
+String formatSaleScheduleSummary(List<SaleDayHours> schedule) {
+  if (schedule.isEmpty) return '';
+  if (schedule.length == 1) return formatSaleDayHours(schedule.first);
+  final first = schedule.first.startsAt;
+  final last = schedule.last.startsAt;
+  return '${_monthNames[first.month - 1]} ${first.day}–'
+      '${_monthNames[last.month - 1]} ${last.day}, ${last.year} · Daily hours';
+}
+
 class Sale {
   const Sale({
     this.id,
@@ -81,6 +148,7 @@ class Sale {
     this.endsAt,
     this.ownerId,
     this.photoUrls = const [],
+    this.schedule = const [],
   });
 
   final String? id;
@@ -99,6 +167,13 @@ class Sale {
   final double? latitude;
   final double? longitude;
   final List<String> photoUrls;
+  final List<SaleDayHours> schedule;
+
+  List<SaleDayHours> get effectiveSchedule {
+    if (schedule.isNotEmpty) return schedule;
+    if (startsAt == null || endsAt == null) return const [];
+    return [SaleDayHours(startsAt: startsAt!, endsAt: endsAt!)];
+  }
 
   bool get hasLocation => latitude != null && longitude != null;
 
@@ -117,6 +192,18 @@ class Sale {
   factory Sale.fromMap(Map<String, dynamic> data, {String? id}) {
     final pinX = (data['pinX'] as num?)?.toDouble() ?? 0;
     final pinY = (data['pinY'] as num?)?.toDouble() ?? 0;
+    final startsAt = (data['startsAt'] as Timestamp).toDate();
+    final endsAt = (data['endsAt'] as Timestamp).toDate();
+    final rawSchedule = data['schedule'];
+    final schedule = rawSchedule is List
+        ? rawSchedule
+              .whereType<Map>()
+              .map(
+                (entry) =>
+                    SaleDayHours.fromMap(Map<String, dynamic>.from(entry)),
+              )
+              .toList()
+        : <SaleDayHours>[];
     return Sale(
       id: id,
       title: data['title'] as String,
@@ -128,14 +215,15 @@ class Sale {
       pinAlignment: Alignment(pinX, pinY),
       type: data['type'] as String? ?? 'Garage sale',
       status: data['status'] as String? ?? 'active',
-      startsAt: (data['startsAt'] as Timestamp).toDate(),
-      endsAt: (data['endsAt'] as Timestamp).toDate(),
+      startsAt: startsAt,
+      endsAt: endsAt,
       ownerId: data['ownerId'] as String?,
       latitude: (data['latitude'] as num?)?.toDouble(),
       longitude: (data['longitude'] as num?)?.toDouble(),
       photoUrls:
           (data['photoUrls'] as List?)?.whereType<String>().toList() ??
           const [],
+      schedule: schedule,
     );
   }
 
@@ -160,6 +248,9 @@ class Sale {
       'latitude': latitude,
       'longitude': longitude,
       'photoUrls': uploadedPhotoUrls ?? photoUrls,
+      'schedule': effectiveSchedule
+          .map((day) => day.toFirestore())
+          .toList(growable: false),
     };
     if (includeCreatedAt) data['createdAt'] = FieldValue.serverTimestamp();
     return data;
@@ -209,6 +300,7 @@ String? postingValidationMessage({
   required DateTime? startsAt,
   required DateTime? endsAt,
   required DateTime now,
+  List<SaleDayHours> schedule = const [],
 }) {
   if (step == 0 && photoCount == 0) {
     return 'Add a featured photo before continuing.';
@@ -242,6 +334,12 @@ String? postingValidationMessage({
   if (step == 3) {
     if (startsAt == null || endsAt == null) {
       return 'Choose the start and end date and time.';
+    }
+    for (final day in schedule) {
+      if (!day.endsAt.isAfter(day.startsAt)) {
+        return 'Closing time must be after opening time on '
+            '${formatSaleDate(day.startsAt, includeYear: false)}.';
+      }
     }
     if (!endsAt.isAfter(startsAt)) {
       return 'End time must be after the start time.';
@@ -1389,12 +1487,11 @@ class MyListingCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            Text(
-              sale.time,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.primary,
-                fontWeight: FontWeight.w700,
-              ),
+            DailyScheduleView(
+              schedule: sale.effectiveSchedule,
+              fallbackText: sale.time,
+              showIcon: false,
+              compact: true,
             ),
             const SizedBox(height: 5),
             Text(
@@ -1458,6 +1555,57 @@ class MyListingCard extends StatelessWidget {
   }
 }
 
+class DailyScheduleView extends StatelessWidget {
+  const DailyScheduleView({
+    super.key,
+    required this.schedule,
+    this.fallbackText,
+    this.showIcon = true,
+    this.compact = false,
+  });
+
+  final List<SaleDayHours> schedule;
+  final String? fallbackText;
+  final bool showIcon;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = schedule.isEmpty
+        ? [?fallbackText]
+        : schedule
+              .map(
+                (day) =>
+                    formatSaleDayHours(day, includeYear: schedule.length == 1),
+              )
+              .toList();
+    final textStyle = TextStyle(
+      color: Theme.of(context).colorScheme.primary,
+      fontWeight: FontWeight.w700,
+      fontSize: compact ? 13 : 16,
+      height: 1.35,
+    );
+    final scheduleText = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: lines.map((line) => Text(line, style: textStyle)).toList(),
+    );
+
+    if (!showIcon) return scheduleText;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          Icons.schedule,
+          color: Theme.of(context).colorScheme.primary,
+          size: 26,
+        ),
+        const SizedBox(width: 16),
+        Expanded(child: scheduleText),
+      ],
+    );
+  }
+}
+
 class SaleCard extends StatelessWidget {
   const SaleCard({super.key, required this.sale, required this.onTap});
 
@@ -1515,12 +1663,11 @@ class SaleCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 5),
-                    Text(
-                      sale.time,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    DailyScheduleView(
+                      schedule: sale.effectiveSchedule,
+                      fallbackText: sale.time,
+                      showIcon: false,
+                      compact: true,
                     ),
                     const SizedBox(height: 5),
                     Text(
@@ -1560,7 +1707,10 @@ class SaleDetailScreen extends StatelessWidget {
             style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 18),
-          DetailRow(icon: Icons.schedule, text: sale.time),
+          DailyScheduleView(
+            schedule: sale.effectiveSchedule,
+            fallbackText: sale.time,
+          ),
           const SizedBox(height: 12),
           DetailRow(icon: Icons.location_on_outlined, text: sale.address),
           const SizedBox(height: 20),
@@ -1791,9 +1941,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   final selectedCategories = <String>{};
   final customCategories = <String>{};
   DateTime? startDate;
-  TimeOfDay? startTime;
   DateTime? endDate;
-  TimeOfDay? endTime;
+  final dayHours = <DateTime, ({TimeOfDay opens, TimeOfDay closes})>{};
+  bool hasCustomizedDailyHours = false;
   LatLng? selectedLocation;
 
   bool get isEditing => widget.initialSale != null;
@@ -1832,21 +1982,26 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     descriptionController.text = sale.description;
     saleType = sale.type;
     selectedLocation = sale.hasLocation ? sale.location : null;
-    if (sale.startsAt != null) {
-      startDate = DateTime(
-        sale.startsAt!.year,
-        sale.startsAt!.month,
-        sale.startsAt!.day,
-      );
-      startTime = TimeOfDay.fromDateTime(sale.startsAt!);
-    }
-    if (sale.endsAt != null) {
-      endDate = DateTime(
-        sale.endsAt!.year,
-        sale.endsAt!.month,
-        sale.endsAt!.day,
-      );
-      endTime = TimeOfDay.fromDateTime(sale.endsAt!);
+    final schedule = sale.effectiveSchedule;
+    if (schedule.isNotEmpty) {
+      startDate = dateOnly(schedule.first.startsAt);
+      endDate = dateOnly(schedule.last.startsAt);
+      for (final day in schedule) {
+        dayHours[dateOnly(day.startsAt)] = (
+          opens: TimeOfDay.fromDateTime(day.startsAt),
+          closes: TimeOfDay.fromDateTime(day.endsAt),
+        );
+      }
+      final firstHours = schedule.first;
+      hasCustomizedDailyHours = schedule
+          .skip(1)
+          .any(
+            (day) =>
+                day.startsAt.hour != firstHours.startsAt.hour ||
+                day.startsAt.minute != firstHours.startsAt.minute ||
+                day.endsAt.hour != firstHours.endsAt.hour ||
+                day.endsAt.minute != firstHours.endsAt.minute,
+          );
     }
     for (final category in sale.categories) {
       if (categories.contains(category)) {
@@ -1872,7 +2027,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         ? (startDate ?? DateTime.now())
         : (endDate ?? startDate ?? DateTime.now());
     final today = DateTime.now();
-    final earliestDate =
+    var earliestDate =
         isEditing &&
             widget.initialSale!.startsAt != null &&
             widget.initialSale!.startsAt!.isBefore(today)
@@ -1882,38 +2037,76 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
             widget.initialSale!.startsAt!.day,
           )
         : today;
+    if (!isStart && startDate != null && startDate!.isAfter(earliestDate)) {
+      earliestDate = startDate!;
+    }
+    final latestAllowedDate = !isStart && startDate != null
+        ? startDate!.add(const Duration(days: 2))
+        : DateTime.now().add(const Duration(days: 365));
     final picked = await showDatePicker(
       context: context,
       initialDate: initialDate,
       firstDate: earliestDate,
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      lastDate: latestAllowedDate,
     );
     if (picked == null) return;
 
     setState(() {
       if (isStart) {
-        startDate = picked;
-        if (endDate != null && endDate!.isBefore(picked)) endDate = picked;
+        startDate = dateOnly(picked);
+        if (endDate == null ||
+            endDate!.isBefore(picked) ||
+            endDate!.isAfter(picked.add(const Duration(days: 2)))) {
+          endDate = dateOnly(picked);
+        }
       } else {
-        endDate = picked;
+        endDate = dateOnly(picked);
       }
+      syncDailyHours();
     });
   }
 
-  Future<void> pickTime({required bool isStart}) async {
+  void syncDailyHours() {
+    if (startDate == null || endDate == null) return;
+    const defaultHours = (
+      opens: TimeOfDay(hour: 8, minute: 0),
+      closes: TimeOfDay(hour: 14, minute: 0),
+    );
+    final sourceHours =
+        dayHours[startDate!] ??
+        (dayHours.isEmpty ? defaultHours : dayHours.values.first);
+    final nextHours = <DateTime, ({TimeOfDay opens, TimeOfDay closes})>{};
+    for (
+      var date = startDate!;
+      !date.isAfter(endDate!);
+      date = date.add(const Duration(days: 1))
+    ) {
+      nextHours[date] = dayHours[date] ?? sourceHours;
+    }
+    dayHours
+      ..clear()
+      ..addAll(nextHours);
+  }
+
+  Future<void> pickDayTime(DateTime date, {required bool isOpening}) async {
+    final hours = dayHours[date]!;
     final picked = await showTimePicker(
       context: context,
-      initialTime: isStart
-          ? (startTime ?? const TimeOfDay(hour: 8, minute: 0))
-          : (endTime ?? const TimeOfDay(hour: 14, minute: 0)),
+      initialTime: isOpening ? hours.opens : hours.closes,
     );
     if (picked == null) return;
 
     setState(() {
-      if (isStart) {
-        startTime = picked;
+      final updated = isOpening
+          ? (opens: picked, closes: hours.closes)
+          : (opens: hours.opens, closes: picked);
+      if (date == startDate && !hasCustomizedDailyHours) {
+        for (final day in dayHours.keys.toList()) {
+          dayHours[day] = updated;
+        }
       } else {
-        endTime = picked;
+        dayHours[date] = updated;
+        if (date != startDate) hasCustomizedDailyHours = true;
       }
     });
   }
@@ -1937,10 +2130,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
   }
 
-  String formatTime(TimeOfDay? time) {
-    if (time == null) return 'Choose time';
-    return time.format(context);
-  }
+  String formatTime(TimeOfDay time) => time.format(context);
 
   bool addCustomCategory() {
     final value = customCategoryController.text.trim();
@@ -2223,11 +2413,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   }
 
   String? validationMessageForStep(int step) {
-    final hasCompleteSchedule =
-        startDate != null &&
-        startTime != null &&
-        endDate != null &&
-        endTime != null;
+    final schedule = buildDailySchedule();
     return postingValidationMessage(
       step: step,
       photoCount: selectedPhotos.length,
@@ -2236,27 +2422,37 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       categoryCount: selectedCategories.length + customCategories.length,
       address: addressController.text,
       hasLocation: selectedLocation != null,
-      startsAt: hasCompleteSchedule ? buildStartDateTime() : null,
-      endsAt: hasCompleteSchedule ? buildEndDateTime() : null,
+      startsAt: schedule.isEmpty ? null : schedule.first.startsAt,
+      endsAt: schedule.isEmpty ? null : schedule.last.endsAt,
       now: DateTime.now(),
+      schedule: schedule,
     );
   }
 
-  DateTime buildStartDateTime() => DateTime(
-    startDate!.year,
-    startDate!.month,
-    startDate!.day,
-    startTime!.hour,
-    startTime!.minute,
-  );
+  DateTime combineDateAndTime(DateTime date, TimeOfDay time) =>
+      DateTime(date.year, date.month, date.day, time.hour, time.minute);
 
-  DateTime buildEndDateTime() => DateTime(
-    endDate!.year,
-    endDate!.month,
-    endDate!.day,
-    endTime!.hour,
-    endTime!.minute,
-  );
+  List<SaleDayHours> buildDailySchedule() {
+    if (startDate == null || endDate == null || dayHours.isEmpty) {
+      return const [];
+    }
+    final schedule = <SaleDayHours>[];
+    for (
+      var date = startDate!;
+      !date.isAfter(endDate!);
+      date = date.add(const Duration(days: 1))
+    ) {
+      final hours = dayHours[date];
+      if (hours == null) return const [];
+      schedule.add(
+        SaleDayHours(
+          startsAt: combineDateAndTime(date, hours.opens),
+          endsAt: combineDateAndTime(date, hours.closes),
+        ),
+      );
+    }
+    return schedule;
+  }
 
   void continueToNextStep() {
     final message = validationMessageForStep(currentStep);
@@ -2289,12 +2485,12 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     setState(() => posting = true);
     final title = titleController.text.trim();
     final titleLength = title.length;
+    final schedule = buildDailySchedule();
     final newSale = Sale(
       id: widget.initialSale?.id,
       title: title,
       address: addressController.text.trim(),
-      time:
-          '${formatDate(startDate)} · ${formatTime(startTime)}–${formatTime(endTime)}',
+      time: formatSaleScheduleSummary(schedule),
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
       color: const Color(0xFF6C4CF1),
@@ -2304,12 +2500,13 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       ),
       type: saleType,
       status: widget.initialSale?.status ?? 'active',
-      startsAt: buildStartDateTime(),
-      endsAt: buildEndDateTime(),
+      startsAt: schedule.first.startsAt,
+      endsAt: schedule.last.endsAt,
       ownerId: widget.initialSale?.ownerId,
       latitude: selectedLocation!.latitude,
       longitude: selectedLocation!.longitude,
       photoUrls: widget.initialSale?.photoUrls ?? const [],
+      schedule: schedule,
     );
 
     try {
@@ -2338,9 +2535,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         selectedCategories.clear();
         customCategories.clear();
         startDate = null;
-        startTime = null;
         endDate = null;
-        endTime = null;
+        dayHours.clear();
+        hasCustomizedDailyHours = false;
         selectedLocation = null;
         selectedPhotos.clear();
         posting = false;
@@ -2743,23 +2940,109 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
 
   Widget buildScheduleStep() {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        DateTimePickerRow(
-          label: 'Starts',
-          dateText: formatDate(startDate),
-          timeText: formatTime(startTime),
-          onDateTap: () => pickDate(isStart: true),
-          onTimeTap: () => pickTime(isStart: true),
+        const Text(
+          'Sale dates',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
         ),
-        const SizedBox(height: 14),
-        DateTimePickerRow(
-          label: 'Ends',
-          dateText: formatDate(endDate),
-          timeText: formatTime(endTime),
-          onDateTap: () => pickDate(isStart: false),
-          onTimeTap: () => pickTime(isStart: false),
+        const SizedBox(height: 4),
+        const Text(
+          'Choose one day or a date range up to three days.',
+          style: TextStyle(color: Color(0xFF686572)),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => pickDate(isStart: true),
+                icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                label: Text(
+                  startDate == null ? 'First day' : formatDate(startDate),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: startDate == null
+                    ? null
+                    : () => pickDate(isStart: false),
+                icon: const Icon(Icons.event_outlined, size: 18),
+                label: Text(
+                  endDate == null ? 'Last day' : formatDate(endDate),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (dayHours.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Daily hours',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...dayHours.entries.map((entry) {
+            final date = entry.key;
+            final hours = entry.value;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(color: const Color(0xFFE0DCE7)),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      formatSaleDate(date),
+                      style: const TextStyle(fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => pickDayTime(date, isOpening: true),
+                            child: Text('Opens ${formatTime(hours.opens)}'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () =>
+                                pickDayTime(date, isOpening: false),
+                            child: Text('Closes ${formatTime(hours.closes)}'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
+        const SizedBox(height: 8),
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -2773,7 +3056,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'The listing automatically disappears after the end time.',
+                  'All days use the first day\'s hours. If a day is different, '
+                  'change it below. The listing disappears after the final closing time.',
                 ),
               ),
             ],
@@ -2802,11 +3086,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
           ),
         ),
         const SizedBox(height: 18),
-        DetailRow(
-          icon: Icons.schedule,
-          text:
-              '${formatDate(startDate)} · ${formatTime(startTime)}–${formatTime(endTime)}',
-        ),
+        DailyScheduleView(schedule: buildDailySchedule()),
         const SizedBox(height: 12),
         DetailRow(
           icon: Icons.location_on_outlined,
@@ -3164,63 +3444,6 @@ class FormSectionTitle extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class DateTimePickerRow extends StatelessWidget {
-  const DateTimePickerRow({
-    super.key,
-    required this.label,
-    required this.dateText,
-    required this.timeText,
-    required this.onDateTap,
-    required this.onTimeTap,
-  });
-
-  final String label;
-  final String dateText;
-  final String timeText;
-  final VoidCallback onDateTap;
-  final VoidCallback onTimeTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 54,
-          child: Text(
-            label,
-            style: const TextStyle(fontWeight: FontWeight.w800),
-          ),
-        ),
-        Expanded(
-          flex: 3,
-          child: OutlinedButton.icon(
-            onPressed: onDateTap,
-            icon: const Icon(Icons.calendar_today_outlined, size: 18),
-            label: Text(dateText, overflow: TextOverflow.ellipsis),
-            style: OutlinedButton.styleFrom(
-              alignment: Alignment.centerLeft,
-              minimumSize: const Size.fromHeight(50),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          flex: 2,
-          child: OutlinedButton.icon(
-            onPressed: onTimeTap,
-            icon: const Icon(Icons.schedule, size: 18),
-            label: Text(timeText, overflow: TextOverflow.ellipsis),
-            style: OutlinedButton.styleFrom(
-              alignment: Alignment.centerLeft,
-              minimumSize: const Size.fromHeight(50),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

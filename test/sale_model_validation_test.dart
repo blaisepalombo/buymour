@@ -29,6 +29,7 @@ Sale sampleSale({
   String status = 'active',
   double? latitude = 40.7608,
   double? longitude = -111.8910,
+  List<SaleDayHours> schedule = const [],
 }) {
   return Sale(
     id: 'sale-1',
@@ -46,6 +47,7 @@ Sale sampleSale({
     status: status,
     ownerId: 'owner-1',
     photoUrls: const ['https://example.com/photo.jpg'],
+    schedule: schedule,
   );
 }
 
@@ -83,6 +85,27 @@ void main() {
       expect(sale.hasLocation, isFalse);
       expect(sale.photoUrls, isEmpty);
       expect(sale.pinAlignment, Alignment.center);
+      expect(sale.effectiveSchedule, hasLength(1));
+    });
+
+    test('fromMap reads daily hours for a multi-day sale', () {
+      final data = saleData(endsAt: DateTime(2026, 10, 11, 13))
+        ..['schedule'] = [
+          {
+            'startsAt': Timestamp.fromDate(DateTime(2026, 10, 10, 8)),
+            'endsAt': Timestamp.fromDate(DateTime(2026, 10, 10, 16)),
+          },
+          {
+            'startsAt': Timestamp.fromDate(DateTime(2026, 10, 11, 9)),
+            'endsAt': Timestamp.fromDate(DateTime(2026, 10, 11, 13)),
+          },
+        ];
+
+      final sale = Sale.fromMap(data);
+
+      expect(sale.effectiveSchedule, hasLength(2));
+      expect(sale.effectiveSchedule.last.startsAt, DateTime(2026, 10, 11, 9));
+      expect(sale.effectiveSchedule.last.endsAt, DateTime(2026, 10, 11, 13));
     });
 
     test(
@@ -98,6 +121,8 @@ void main() {
         expect(data['startsAt'], isA<Timestamp>());
         expect(data['endsAt'], isA<Timestamp>());
         expect(data['photoUrls'], ['https://example.com/new.jpg']);
+        expect(data['schedule'], hasLength(1));
+        expect((data['schedule'] as List).first['startsAt'], isA<Timestamp>());
         expect(data.containsKey('createdAt'), isFalse);
       },
     );
@@ -223,6 +248,36 @@ void main() {
         'The sale must end in the future.',
       );
       expect(validate(step: 3), isNull);
+    });
+
+    test('validates the opening and closing time for every day', () {
+      final schedule = [
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 11, 8),
+          endsAt: DateTime(2026, 10, 11, 14),
+        ),
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 12, 15),
+          endsAt: DateTime(2026, 10, 12, 9),
+        ),
+      ];
+
+      expect(
+        postingValidationMessage(
+          step: 3,
+          photoCount: 1,
+          title: 'Neighborhood sale',
+          description: 'Furniture, tools, and household items.',
+          categoryCount: 2,
+          address: '123 Main Street',
+          hasLocation: true,
+          startsAt: schedule.first.startsAt,
+          endsAt: schedule.last.endsAt,
+          now: now,
+          schedule: schedule,
+        ),
+        'Closing time must be after opening time on Mon, Oct 12.',
+      );
     });
   });
 }
