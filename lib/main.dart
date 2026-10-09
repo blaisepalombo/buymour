@@ -574,10 +574,13 @@ class _HomeScreenState extends State<HomeScreen> {
   final postSaleKey = GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
   bool draftLoaded = false;
+  late Stream<QuerySnapshot<Map<String, dynamic>>> salesStream;
+  bool hasReceivedServerSales = false;
 
   @override
   void initState() {
     super.initState();
+    salesStream = createSalesStream();
     loadDraft();
   }
 
@@ -641,13 +644,18 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> get salesStream {
+  Stream<QuerySnapshot<Map<String, dynamic>>> createSalesStream() {
     return FirebaseFirestore.instance
         .collection('sales')
         .snapshots(includeMetadataChanges: true);
   }
 
-  void retrySales() => setState(() {});
+  void retrySales() {
+    setState(() {
+      hasReceivedServerSales = false;
+      salesStream = createSalesStream();
+    });
+  }
 
   Future<void> saveSale(Sale sale, List<SelectedPhoto> photos) async {
     final user = FirebaseAuth.instance.currentUser;
@@ -811,8 +819,17 @@ class _HomeScreenState extends State<HomeScreen> {
         final isLoading =
             snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData;
-        final isOffline =
+        final isFromCache =
             snapshot.hasData && snapshot.data!.metadata.isFromCache;
+        if (snapshot.hasData && !isFromCache) {
+          hasReceivedServerSales = true;
+        }
+        final isOffline = shouldShowOfflineSales(
+          isFromCache: isFromCache,
+          hasReceivedServerData: hasReceivedServerSales,
+          hasPendingWrites:
+              snapshot.hasData && snapshot.data!.metadata.hasPendingWrites,
+        );
         final currentUserId = FirebaseAuth.instance.currentUser?.uid;
         final ownSales =
             allSales.where((sale) => sale.ownerId == currentUserId).toList()
@@ -2290,6 +2307,25 @@ class _SalePhotoGalleryState extends State<SalePhotoGallery> {
     );
   }
 
+  void openPhotoViewer(int index) {
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close photo viewer',
+      barrierColor: Colors.black.withValues(alpha: .92),
+      transitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (context, _, _) => SalePhotoViewer(
+        photoUrls: widget.photoUrls,
+        initialIndex: index,
+        fallbackColor: widget.fallbackColor,
+      ),
+      transitionBuilder: (context, animation, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        child: child,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasMultiple = widget.photoUrls.length > 1;
@@ -2305,21 +2341,28 @@ class _SalePhotoGalleryState extends State<SalePhotoGallery> {
               controller: controller,
               itemCount: widget.photoUrls.length,
               onPageChanged: (index) => setState(() => currentIndex = index),
-              itemBuilder: (context, index) => Image.network(
-                widget.photoUrls[index],
-                fit: BoxFit.cover,
-                webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-                errorBuilder: (_, error, _) {
-                  debugPrint('Could not display sale photo: $error');
-                  return ColoredBox(
-                    color: widget.fallbackColor.withValues(alpha: .18),
-                    child: Icon(
-                      Icons.broken_image_outlined,
-                      size: 64,
-                      color: widget.fallbackColor,
-                    ),
-                  );
-                },
+              itemBuilder: (context, index) => Material(
+                color: widget.fallbackColor.withValues(alpha: .08),
+                child: InkWell(
+                  key: ValueKey('sale-photo-$index'),
+                  onTap: () => openPhotoViewer(index),
+                  child: Image.network(
+                    widget.photoUrls[index],
+                    fit: BoxFit.contain,
+                    webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                    errorBuilder: (_, error, _) {
+                      debugPrint('Could not display sale photo: $error');
+                      return ColoredBox(
+                        color: widget.fallbackColor.withValues(alpha: .18),
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          size: 64,
+                          color: widget.fallbackColor,
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
             if (hasMultiple) ...[
@@ -2377,6 +2420,153 @@ class _SalePhotoGalleryState extends State<SalePhotoGallery> {
                   style: const TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+bool shouldShowOfflineSales({
+  required bool isFromCache,
+  required bool hasReceivedServerData,
+  required bool hasPendingWrites,
+}) {
+  return isFromCache && hasReceivedServerData && !hasPendingWrites;
+}
+
+class SalePhotoViewer extends StatefulWidget {
+  const SalePhotoViewer({
+    super.key,
+    required this.photoUrls,
+    required this.initialIndex,
+    required this.fallbackColor,
+  });
+
+  final List<String> photoUrls;
+  final int initialIndex;
+  final Color fallbackColor;
+
+  @override
+  State<SalePhotoViewer> createState() => _SalePhotoViewerState();
+}
+
+class _SalePhotoViewerState extends State<SalePhotoViewer> {
+  late final PageController controller;
+  late int currentIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    currentIndex = widget.initialIndex;
+    controller = PageController(initialPage: currentIndex);
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  void close() => Navigator.of(context).pop();
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: SafeArea(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                key: const Key('photo-viewer-backdrop'),
+                behavior: HitTestBehavior.opaque,
+                onTap: close,
+              ),
+            ),
+            Center(
+              child: SizedBox(
+                height: MediaQuery.sizeOf(context).height * .76,
+                child: PageView.builder(
+                  key: const Key('full-screen-photo-pages'),
+                  controller: controller,
+                  itemCount: widget.photoUrls.length,
+                  onPageChanged: (index) =>
+                      setState(() => currentIndex = index),
+                  itemBuilder: (context, index) => InteractiveViewer(
+                    minScale: 1,
+                    maxScale: 4,
+                    child: Center(
+                      child: Image.network(
+                        widget.photoUrls[index],
+                        key: ValueKey('full-screen-photo-$index'),
+                        fit: BoxFit.contain,
+                        webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                        loadingBuilder: (context, child, progress) {
+                          if (progress == null) return child;
+                          return const Center(
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                            ),
+                          );
+                        },
+                        errorBuilder: (_, error, _) {
+                          debugPrint(
+                            'Could not display full-screen sale photo: $error',
+                          );
+                          return Center(
+                            child: Icon(
+                              Icons.broken_image_outlined,
+                              size: 72,
+                              color: widget.fallbackColor,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton.filled(
+                key: const Key('close-photo-viewer'),
+                onPressed: close,
+                icon: const Icon(Icons.close),
+                tooltip: 'Close photos',
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0xCC201D27),
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 18,
+              child: Center(
+                child: Container(
+                  key: const Key('full-screen-photo-counter'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC201D27),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    '${currentIndex + 1}/${widget.photoUrls.length}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
