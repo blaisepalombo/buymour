@@ -8,6 +8,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -35,16 +36,20 @@ class PilotMeasurement {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Hive.initFlutter();
+  final draftBox = await Hive.openBox<dynamic>('saleDrafts');
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   if (FirebaseAuth.instance.currentUser == null) {
     await FirebaseAuth.instance.signInAnonymously();
   }
   unawaited(PilotMeasurement.instance.record('pilot_app_open'));
-  runApp(const BuymourApp());
+  runApp(BuymourApp(draftStore: HiveSaleDraftStore(draftBox)));
 }
 
 class BuymourApp extends StatelessWidget {
-  const BuymourApp({super.key});
+  const BuymourApp({super.key, required this.draftStore});
+
+  final SaleDraftStore draftStore;
 
   @override
   Widget build(BuildContext context) {
@@ -58,7 +63,7 @@ class BuymourApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFFF7F6FB),
         useMaterial3: true,
       ),
-      home: const HomeScreen(),
+      home: HomeScreen(draftStore: draftStore),
     );
   }
 }
@@ -270,6 +275,210 @@ class SelectedPhoto {
   bool get isExisting => existingUrl != null;
 }
 
+class SaleDraftPhoto {
+  const SaleDraftPhoto({
+    required this.name,
+    required this.mimeType,
+    required this.bytes,
+  });
+
+  final String name;
+  final String? mimeType;
+  final Uint8List bytes;
+
+  factory SaleDraftPhoto.fromMap(Map<dynamic, dynamic> data) {
+    final rawBytes = data['bytes'];
+    return SaleDraftPhoto(
+      name: data['name'] as String? ?? 'draft-photo.jpg',
+      mimeType: data['mimeType'] as String?,
+      bytes: rawBytes is Uint8List
+          ? rawBytes
+          : Uint8List.fromList(List<int>.from(rawBytes as List)),
+    );
+  }
+
+  factory SaleDraftPhoto.fromSelectedPhoto(SelectedPhoto photo) {
+    final file = photo.file!;
+    return SaleDraftPhoto(
+      name: file.name,
+      mimeType: file.mimeType,
+      bytes: photo.bytes!,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+    'name': name,
+    'mimeType': mimeType,
+    'bytes': bytes,
+  };
+
+  SelectedPhoto toSelectedPhoto() {
+    final file = XFile.fromData(bytes, name: name, mimeType: mimeType);
+    return SelectedPhoto.local(file: file, bytes: bytes);
+  }
+}
+
+class SaleDraft {
+  const SaleDraft({
+    required this.updatedAt,
+    required this.currentStep,
+    required this.title,
+    required this.address,
+    required this.description,
+    required this.saleType,
+    required this.selectedCategories,
+    required this.customCategories,
+    required this.photos,
+    required this.schedule,
+    required this.hasCustomizedDailyHours,
+    this.startDate,
+    this.endDate,
+    this.latitude,
+    this.longitude,
+  });
+
+  final DateTime updatedAt;
+  final int currentStep;
+  final String title;
+  final String address;
+  final String description;
+  final String saleType;
+  final List<String> selectedCategories;
+  final List<String> customCategories;
+  final List<SaleDraftPhoto> photos;
+  final DateTime? startDate;
+  final DateTime? endDate;
+  final List<SaleDayHours> schedule;
+  final bool hasCustomizedDailyHours;
+  final double? latitude;
+  final double? longitude;
+
+  String get displayTitle =>
+      title.trim().isEmpty ? 'Untitled sale' : title.trim();
+
+  bool get hasLocation => latitude != null && longitude != null;
+
+  bool get hasContent =>
+      photos.isNotEmpty ||
+      title.trim().isNotEmpty ||
+      address.trim().isNotEmpty ||
+      description.trim().isNotEmpty ||
+      selectedCategories.isNotEmpty ||
+      customCategories.isNotEmpty ||
+      startDate != null ||
+      endDate != null ||
+      hasLocation ||
+      saleType != 'Garage sale';
+
+  factory SaleDraft.fromMap(Map<dynamic, dynamic> data) {
+    DateTime? optionalDate(String key) {
+      final value = data[key];
+      return value is int ? DateTime.fromMillisecondsSinceEpoch(value) : null;
+    }
+
+    final rawSchedule = data['schedule'];
+    final schedule = rawSchedule is List
+        ? rawSchedule.whereType<Map>().map((entry) {
+            final startsAt = entry['startsAt'] as int;
+            final endsAt = entry['endsAt'] as int;
+            return SaleDayHours(
+              startsAt: DateTime.fromMillisecondsSinceEpoch(startsAt),
+              endsAt: DateTime.fromMillisecondsSinceEpoch(endsAt),
+            );
+          }).toList()
+        : <SaleDayHours>[];
+    final rawPhotos = data['photos'];
+    final photos = rawPhotos is List
+        ? rawPhotos
+              .whereType<Map>()
+              .map(SaleDraftPhoto.fromMap)
+              .toList(growable: false)
+        : <SaleDraftPhoto>[];
+
+    return SaleDraft(
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        data['updatedAt'] as int? ?? 0,
+      ),
+      currentStep: (data['currentStep'] as int? ?? 0).clamp(0, 4),
+      title: data['title'] as String? ?? '',
+      address: data['address'] as String? ?? '',
+      description: data['description'] as String? ?? '',
+      saleType: data['saleType'] as String? ?? 'Garage sale',
+      selectedCategories: List<String>.from(
+        data['selectedCategories'] as List? ?? const [],
+      ),
+      customCategories: List<String>.from(
+        data['customCategories'] as List? ?? const [],
+      ),
+      photos: photos,
+      startDate: optionalDate('startDate'),
+      endDate: optionalDate('endDate'),
+      schedule: schedule,
+      hasCustomizedDailyHours:
+          data['hasCustomizedDailyHours'] as bool? ?? false,
+      latitude: (data['latitude'] as num?)?.toDouble(),
+      longitude: (data['longitude'] as num?)?.toDouble(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+    'updatedAt': updatedAt.millisecondsSinceEpoch,
+    'currentStep': currentStep,
+    'title': title,
+    'address': address,
+    'description': description,
+    'saleType': saleType,
+    'selectedCategories': selectedCategories,
+    'customCategories': customCategories,
+    'photos': photos.map((photo) => photo.toMap()).toList(growable: false),
+    'startDate': startDate?.millisecondsSinceEpoch,
+    'endDate': endDate?.millisecondsSinceEpoch,
+    'schedule': schedule
+        .map(
+          (day) => {
+            'startsAt': day.startsAt.millisecondsSinceEpoch,
+            'endsAt': day.endsAt.millisecondsSinceEpoch,
+          },
+        )
+        .toList(growable: false),
+    'hasCustomizedDailyHours': hasCustomizedDailyHours,
+    'latitude': latitude,
+    'longitude': longitude,
+  };
+}
+
+abstract class SaleDraftStore {
+  Future<SaleDraft?> load();
+  Future<void> save(SaleDraft draft);
+  Future<void> clear();
+}
+
+class HiveSaleDraftStore implements SaleDraftStore {
+  HiveSaleDraftStore(this.box);
+
+  static const _draftKey = 'currentSale';
+  final Box<dynamic> box;
+
+  @override
+  Future<SaleDraft?> load() async {
+    final value = box.get(_draftKey);
+    if (value is! Map) return null;
+    try {
+      return SaleDraft.fromMap(value);
+    } catch (error) {
+      debugPrint('Could not restore saved sale draft: $error');
+      await clear();
+      return null;
+    }
+  }
+
+  @override
+  Future<void> save(SaleDraft draft) => box.put(_draftKey, draft.toMap());
+
+  @override
+  Future<void> clear() => box.delete(_draftKey);
+}
+
 Widget selectedPhotoImage(SelectedPhoto photo, {BoxFit fit = BoxFit.cover}) {
   if (photo.isExisting) {
     return Image.network(
@@ -351,7 +560,9 @@ String? postingValidationMessage({
 }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, required this.draftStore});
+
+  final SaleDraftStore draftStore;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -359,6 +570,76 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
+  bool isPosting = false;
+  final postSaleKey = GlobalKey<_PostSalePlaceholderState>();
+  SaleDraft? saleDraft;
+  bool draftLoaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    loadDraft();
+  }
+
+  Future<void> loadDraft() async {
+    final draft = await widget.draftStore.load();
+    if (!mounted) return;
+    setState(() {
+      saleDraft = draft;
+      draftLoaded = true;
+    });
+  }
+
+  Future<void> saveDraft(SaleDraft? draft) async {
+    if (draft == null || !draft.hasContent) {
+      await widget.draftStore.clear();
+      if (mounted && saleDraft != null) setState(() => saleDraft = null);
+      return;
+    }
+    await widget.draftStore.save(draft);
+    if (mounted) setState(() => saleDraft = draft);
+  }
+
+  Future<void> discardDraft() async {
+    await widget.draftStore.clear();
+    postSaleKey.currentState?.clearDraftForm();
+    if (mounted) setState(() => saleDraft = null);
+  }
+
+  void startPosting() {
+    setState(() {
+      selectedIndex = 2;
+      isPosting = true;
+    });
+  }
+
+  void saveDraftAndExit() {
+    setState(() {
+      selectedIndex = 2;
+      isPosting = false;
+    });
+  }
+
+  Future<void> discardDraftAndExit() async {
+    await discardDraft();
+    if (mounted) {
+      setState(() {
+        selectedIndex = 2;
+        isPosting = false;
+      });
+    }
+  }
+
+  void selectDestination(int index) {
+    if (isPosting) {
+      final postState = postSaleKey.currentState;
+      if (postState != null) unawaited(postState.saveDraftNow());
+    }
+    setState(() {
+      selectedIndex = index;
+      isPosting = false;
+    });
+  }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> get salesStream {
     return FirebaseFirestore.instance
@@ -442,7 +723,12 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    if (mounted) setState(() => selectedIndex = isEditing ? 3 : 0);
+    if (mounted) {
+      setState(() {
+        selectedIndex = 2;
+        isPosting = false;
+      });
+    }
   }
 
   Future<void> deleteStoredPhoto(String url) async {
@@ -491,6 +777,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (!draftLoaded) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: salesStream,
       builder: (context, snapshot) {
@@ -550,7 +839,6 @@ class _HomeScreenState extends State<HomeScreen> {
             error: snapshot.error,
             onRetry: retrySales,
           ),
-          PostSalePlaceholder(onSalePosted: saveSale),
           MyListingsScreen(
             sales: ownSales,
             isLoading: isLoading,
@@ -560,15 +848,29 @@ class _HomeScreenState extends State<HomeScreen> {
             onEdit: editSale,
             onEnd: endSale,
             onDelete: deleteSale,
+            onCreateSale: startPosting,
+            draft: saleDraft,
+            onOpenDraft: startPosting,
+            onDiscardDraft: discardDraft,
+          ),
+          PostSalePlaceholder(
+            key: postSaleKey,
+            onSalePosted: saveSale,
+            initialDraft: saleDraft,
+            onDraftChanged: saveDraft,
+            onSaveDraftAndExit: saveDraftAndExit,
+            onDiscardDraftAndExit: discardDraftAndExit,
           ),
         ];
 
         return Scaffold(
-          body: IndexedStack(index: selectedIndex, children: pages),
+          body: IndexedStack(
+            index: isPosting ? 3 : selectedIndex,
+            children: pages,
+          ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: selectedIndex,
-            onDestinationSelected: (index) =>
-                setState(() => selectedIndex = index),
+            onDestinationSelected: selectDestination,
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.view_list_outlined),
@@ -579,11 +881,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icon(Icons.map_outlined),
                 selectedIcon: Icon(Icons.map),
                 label: 'Map',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.add_circle_outline),
-                selectedIcon: Icon(Icons.add_circle),
-                label: 'Post',
               ),
               NavigationDestination(
                 icon: Icon(Icons.inventory_2_outlined),
@@ -1228,6 +1525,10 @@ class MyListingsScreen extends StatefulWidget {
     required this.onEdit,
     required this.onEnd,
     required this.onDelete,
+    required this.onCreateSale,
+    this.draft,
+    this.onOpenDraft,
+    this.onDiscardDraft,
   });
 
   final List<Sale> sales;
@@ -1238,6 +1539,10 @@ class MyListingsScreen extends StatefulWidget {
   final Future<void> Function(Sale) onEdit;
   final Future<void> Function(Sale) onEnd;
   final Future<void> Function(Sale) onDelete;
+  final VoidCallback onCreateSale;
+  final SaleDraft? draft;
+  final VoidCallback? onOpenDraft;
+  final Future<void> Function()? onDiscardDraft;
 
   @override
   State<MyListingsScreen> createState() => _MyListingsScreenState();
@@ -1245,6 +1550,7 @@ class MyListingsScreen extends StatefulWidget {
 
 class _MyListingsScreenState extends State<MyListingsScreen> {
   String? busySaleId;
+  bool discardingDraft = false;
 
   Future<bool> confirmAction({
     required String title,
@@ -1310,6 +1616,32 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
     );
   }
 
+  Future<void> discardDraft() async {
+    final confirmed = await confirmAction(
+      title: 'Discard this draft?',
+      message: 'The unfinished sale and its saved photos will be removed.',
+      actionLabel: 'Discard draft',
+      destructive: true,
+    );
+    if (!confirmed || !mounted || widget.onDiscardDraft == null) return;
+    setState(() => discardingDraft = true);
+    try {
+      await widget.onDiscardDraft!();
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Draft discarded.')));
+    } catch (error) {
+      debugPrint('Could not discard sale draft: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not discard the draft.')),
+      );
+    } finally {
+      if (mounted) setState(() => discardingDraft = false);
+    }
+  }
+
   Future<void> runAction(
     Sale sale, {
     required Future<void> Function(Sale) action,
@@ -1337,14 +1669,16 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
   @override
   Widget build(BuildContext context) {
     Widget body;
-    if (widget.isLoading) {
+    if (widget.isLoading && widget.draft == null) {
       body = const _SalesStateView(
         icon: Icons.cloud_download_outlined,
         title: 'Loading your sales…',
         message: 'Checking the listings created on this installation.',
         showProgress: true,
       );
-    } else if (widget.error != null && widget.sales.isEmpty) {
+    } else if (widget.error != null &&
+        widget.sales.isEmpty &&
+        widget.draft == null) {
       body = _SalesStateView(
         icon: Icons.cloud_off_outlined,
         title: 'Could not load your sales',
@@ -1352,7 +1686,9 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
         actionLabel: 'Try again',
         onAction: widget.onRetry,
       );
-    } else if (widget.isOffline && widget.sales.isEmpty) {
+    } else if (widget.isOffline &&
+        widget.sales.isEmpty &&
+        widget.draft == null) {
       body = _SalesStateView(
         icon: Icons.wifi_off_outlined,
         title: 'You appear to be offline',
@@ -1360,7 +1696,7 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
         actionLabel: 'Try again',
         onAction: widget.onRetry,
       );
-    } else if (widget.sales.isEmpty) {
+    } else if (widget.sales.isEmpty && widget.draft == null) {
       body = const _SalesStateView(
         icon: Icons.inventory_2_outlined,
         title: 'You have no listings yet',
@@ -1377,20 +1713,39 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
               onRetry: widget.onRetry,
             ),
           Expanded(
-            child: ListView.separated(
+            child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              itemCount: widget.sales.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                final sale = widget.sales[index];
-                return MyListingCard(
-                  sale: sale,
-                  busy: busySaleId == sale.id,
-                  onEdit: () => widget.onEdit(sale),
-                  onEnd: () => endSale(sale),
-                  onDelete: () => deleteSale(sale),
-                );
-              },
+              children: [
+                if (widget.draft case final draft?) ...[
+                  const _MySalesSectionTitle(title: 'Drafts'),
+                  const SizedBox(height: 8),
+                  SaleDraftCard(
+                    draft: draft,
+                    discarding: discardingDraft,
+                    onContinue: widget.onOpenDraft ?? () {},
+                    onDiscard: discardDraft,
+                  ),
+                  const SizedBox(height: 24),
+                ],
+                if (widget.sales.isNotEmpty) ...[
+                  const _MySalesSectionTitle(title: 'Published sales'),
+                  const SizedBox(height: 8),
+                  for (var index = 0; index < widget.sales.length; index++) ...[
+                    if (index > 0) const SizedBox(height: 12),
+                    MyListingCard(
+                      sale: widget.sales[index],
+                      busy: busySaleId == widget.sales[index].id,
+                      onEdit: () => widget.onEdit(widget.sales[index]),
+                      onEnd: () => endSale(widget.sales[index]),
+                      onDelete: () => deleteSale(widget.sales[index]),
+                    ),
+                  ],
+                ] else if (widget.draft != null)
+                  const Text(
+                    'No published sales yet.',
+                    style: TextStyle(color: Color(0xFF686572)),
+                  ),
+              ],
             ),
           ),
         ],
@@ -1406,6 +1761,150 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
         actions: const [BetaInfoButton()],
       ),
       body: body,
+      floatingActionButton: FloatingActionButton(
+        onPressed: widget.onCreateSale,
+        tooltip: 'Post a sale',
+        child: const Icon(Icons.add, size: 30),
+      ),
+    );
+  }
+}
+
+class _MySalesSectionTitle extends StatelessWidget {
+  const _MySalesSectionTitle({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      title,
+      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+    );
+  }
+}
+
+class SaleDraftCard extends StatelessWidget {
+  const SaleDraftCard({
+    super.key,
+    required this.draft,
+    required this.discarding,
+    required this.onContinue,
+    required this.onDiscard,
+  });
+
+  final SaleDraft draft;
+  final bool discarding;
+  final VoidCallback onContinue;
+  final VoidCallback onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    final savedTime = TimeOfDay.fromDateTime(draft.updatedAt).format(context);
+    final today = dateOnly(DateTime.now());
+    final savedDay = dateOnly(draft.updatedAt);
+    final savedLabel = savedDay == today
+        ? 'Saved today at $savedTime'
+        : 'Saved ${formatSaleDate(savedDay)} at $savedTime';
+    return Card(
+      margin: EdgeInsets.zero,
+      color: Colors.white,
+      elevation: 0,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (draft.photos.isNotEmpty) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.memory(
+                      draft.photos.first.bytes,
+                      width: 58,
+                      height: 58,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        draft.displayTitle,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        savedLabel,
+                        style: const TextStyle(color: Color(0xFF686572)),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.primary.withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    'Draft',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (draft.address.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                draft.address.trim(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFF686572)),
+              ),
+            ],
+            const SizedBox(height: 14),
+            if (discarding)
+              const LinearProgressIndicator()
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: onContinue,
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Continue draft'),
+                  ),
+                  TextButton.icon(
+                    onPressed: onDiscard,
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('Discard'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1917,16 +2416,25 @@ class PostSalePlaceholder extends StatefulWidget {
     super.key,
     required this.onSalePosted,
     this.initialSale,
+    this.initialDraft,
+    this.onDraftChanged,
+    this.onSaveDraftAndExit,
+    this.onDiscardDraftAndExit,
   });
 
   final Future<void> Function(Sale, List<SelectedPhoto>) onSalePosted;
   final Sale? initialSale;
+  final SaleDraft? initialDraft;
+  final Future<void> Function(SaleDraft? draft)? onDraftChanged;
+  final VoidCallback? onSaveDraftAndExit;
+  final Future<void> Function()? onDiscardDraftAndExit;
 
   @override
   State<PostSalePlaceholder> createState() => _PostSalePlaceholderState();
 }
 
-class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
+class _PostSalePlaceholderState extends State<PostSalePlaceholder>
+    with WidgetsBindingObserver {
   final formKey = GlobalKey<FormState>();
   final titleController = TextEditingController();
   final addressController = TextEditingController();
@@ -1945,6 +2453,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   final dayHours = <DateTime, ({TimeOfDay opens, TimeOfDay closes})>{};
   bool hasCustomizedDailyHours = false;
   LatLng? selectedLocation;
+  Timer? draftSaveTimer;
+  bool draftReady = false;
+  String draftStatus = '';
 
   bool get isEditing => widget.initialSale != null;
 
@@ -1974,35 +2485,27 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final sale = widget.initialSale;
-    if (sale == null) return;
+    if (sale != null) {
+      restoreSale(sale);
+    } else if (widget.initialDraft != null) {
+      restoreDraft(widget.initialDraft!);
+      draftStatus = 'Draft restored';
+    }
+    titleController.addListener(scheduleDraftSave);
+    addressController.addListener(scheduleDraftSave);
+    descriptionController.addListener(scheduleDraftSave);
+    draftReady = true;
+  }
 
+  void restoreSale(Sale sale) {
     titleController.text = sale.title;
     addressController.text = sale.address;
     descriptionController.text = sale.description;
     saleType = sale.type;
     selectedLocation = sale.hasLocation ? sale.location : null;
-    final schedule = sale.effectiveSchedule;
-    if (schedule.isNotEmpty) {
-      startDate = dateOnly(schedule.first.startsAt);
-      endDate = dateOnly(schedule.last.startsAt);
-      for (final day in schedule) {
-        dayHours[dateOnly(day.startsAt)] = (
-          opens: TimeOfDay.fromDateTime(day.startsAt),
-          closes: TimeOfDay.fromDateTime(day.endsAt),
-        );
-      }
-      final firstHours = schedule.first;
-      hasCustomizedDailyHours = schedule
-          .skip(1)
-          .any(
-            (day) =>
-                day.startsAt.hour != firstHours.startsAt.hour ||
-                day.startsAt.minute != firstHours.startsAt.minute ||
-                day.endsAt.hour != firstHours.endsAt.hour ||
-                day.endsAt.minute != firstHours.endsAt.minute,
-          );
-    }
+    restoreSchedule(sale.effectiveSchedule);
     for (final category in sale.categories) {
       if (categories.contains(category)) {
         selectedCategories.add(category);
@@ -2013,13 +2516,199 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     selectedPhotos.addAll(sale.photoUrls.map(SelectedPhoto.existing));
   }
 
+  void restoreDraft(SaleDraft draft) {
+    titleController.text = draft.title;
+    addressController.text = draft.address;
+    descriptionController.text = draft.description;
+    saleType = saleTypes.contains(draft.saleType)
+        ? draft.saleType
+        : 'Garage sale';
+    currentStep = draft.currentStep.clamp(0, 4);
+    selectedCategories.addAll(
+      draft.selectedCategories.where(categories.contains),
+    );
+    customCategories.addAll(draft.customCategories.take(3));
+    startDate = draft.startDate == null ? null : dateOnly(draft.startDate!);
+    endDate = draft.endDate == null ? null : dateOnly(draft.endDate!);
+    restoreSchedule(draft.schedule);
+    hasCustomizedDailyHours = draft.hasCustomizedDailyHours;
+    if (draft.hasLocation) {
+      selectedLocation = LatLng(draft.latitude!, draft.longitude!);
+    }
+    selectedPhotos.addAll(draft.photos.map((photo) => photo.toSelectedPhoto()));
+  }
+
+  void restoreSchedule(List<SaleDayHours> schedule) {
+    if (schedule.isEmpty) return;
+    startDate ??= dateOnly(schedule.first.startsAt);
+    endDate ??= dateOnly(schedule.last.startsAt);
+    for (final day in schedule) {
+      dayHours[dateOnly(day.startsAt)] = (
+        opens: TimeOfDay.fromDateTime(day.startsAt),
+        closes: TimeOfDay.fromDateTime(day.endsAt),
+      );
+    }
+    final firstHours = schedule.first;
+    hasCustomizedDailyHours = schedule
+        .skip(1)
+        .any(
+          (day) =>
+              day.startsAt.hour != firstHours.startsAt.hour ||
+              day.startsAt.minute != firstHours.startsAt.minute ||
+              day.endsAt.hour != firstHours.endsAt.hour ||
+              day.endsAt.minute != firstHours.endsAt.minute,
+        );
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    draftSaveTimer?.cancel();
+    if (!isEditing && draftReady) unawaited(saveDraftNow());
     titleController.dispose();
     addressController.dispose();
     descriptionController.dispose();
     customCategoryController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      unawaited(saveDraftNow());
+    }
+  }
+
+  SaleDraft buildDraft() {
+    return SaleDraft(
+      updatedAt: DateTime.now(),
+      currentStep: currentStep,
+      title: titleController.text,
+      address: addressController.text,
+      description: descriptionController.text,
+      saleType: saleType,
+      selectedCategories: selectedCategories.toList(growable: false),
+      customCategories: customCategories.toList(growable: false),
+      photos: selectedPhotos
+          .where((photo) => !photo.isExisting)
+          .map(SaleDraftPhoto.fromSelectedPhoto)
+          .toList(growable: false),
+      startDate: startDate,
+      endDate: endDate,
+      schedule: buildDailySchedule(),
+      hasCustomizedDailyHours: hasCustomizedDailyHours,
+      latitude: selectedLocation?.latitude,
+      longitude: selectedLocation?.longitude,
+    );
+  }
+
+  void scheduleDraftSave() {
+    if (!draftReady || isEditing || widget.onDraftChanged == null) return;
+    draftSaveTimer?.cancel();
+    if (mounted && draftStatus != 'Saving draft...') {
+      setState(() => draftStatus = 'Saving draft...');
+    }
+    draftSaveTimer = Timer(const Duration(milliseconds: 500), saveDraftNow);
+  }
+
+  Future<void> saveDraftNow() async {
+    if (!draftReady || isEditing || widget.onDraftChanged == null) return;
+    draftSaveTimer?.cancel();
+    final draft = buildDraft();
+    await widget.onDraftChanged!(draft.hasContent ? draft : null);
+    if (!mounted) return;
+    setState(() => draftStatus = draft.hasContent ? 'Draft saved' : '');
+  }
+
+  Future<void> showExitChoices() async {
+    if (!buildDraft().hasContent) {
+      await widget.onDiscardDraftAndExit?.call();
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Leave this listing?',
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'You can save your progress or discard this unfinished listing.',
+                style: TextStyle(color: Color(0xFF686572)),
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: () async {
+                  await saveDraftNow();
+                  if (!sheetContext.mounted) return;
+                  Navigator.pop(sheetContext);
+                  widget.onSaveDraftAndExit?.call();
+                },
+                icon: const Icon(Icons.drafts_outlined),
+                label: const Text('Save draft and exit'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(sheetContext);
+                  await widget.onDiscardDraftAndExit?.call();
+                },
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Discard listing'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                  minimumSize: const Size.fromHeight(52),
+                ),
+              ),
+              const SizedBox(height: 4),
+              TextButton(
+                onPressed: () => Navigator.pop(sheetContext),
+                child: const Text('Keep editing'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void clearDraftForm() {
+    draftSaveTimer?.cancel();
+    draftReady = false;
+    setState(() {
+      titleController.clear();
+      addressController.clear();
+      descriptionController.clear();
+      customCategoryController.clear();
+      saleType = 'Garage sale';
+      selectedCategories.clear();
+      customCategories.clear();
+      startDate = null;
+      endDate = null;
+      dayHours.clear();
+      hasCustomizedDailyHours = false;
+      selectedLocation = null;
+      selectedPhotos.clear();
+      posting = false;
+      currentStep = 0;
+      draftStatus = '';
+    });
+    draftReady = true;
   }
 
   Future<void> pickDate({required bool isStart}) async {
@@ -2064,6 +2753,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       }
       syncDailyHours();
     });
+    scheduleDraftSave();
   }
 
   void syncDailyHours() {
@@ -2109,6 +2799,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         if (date != startDate) hasCustomizedDailyHours = true;
       }
     });
+    scheduleDraftSave();
   }
 
   String formatDate(DateTime? date) {
@@ -2162,6 +2853,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       customCategories.add(value);
       customCategoryController.clear();
     });
+    scheduleDraftSave();
     return true;
   }
 
@@ -2239,6 +2931,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
 
     if (!mounted) return;
     setState(() => selectedPhotos.addAll(additions));
+    scheduleDraftSave();
 
     if (files.length > remaining || oversizedCount > 0 || unreadableCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2332,6 +3025,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
     );
     if (location != null) {
       setState(() => selectedLocation = location);
+      scheduleDraftSave();
     }
   }
 
@@ -2355,6 +3049,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         selectedPhotos[0] = featured;
       }
     });
+    scheduleDraftSave();
   }
 
   Future<void> pickFeaturedFromLibrary() async {
@@ -2463,10 +3158,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
       return;
     }
     setState(() => currentStep++);
+    scheduleDraftSave();
   }
 
   void returnToPreviousStep() {
-    if (currentStep > 0) setState(() => currentStep--);
+    if (currentStep > 0) {
+      setState(() => currentStep--);
+      scheduleDraftSave();
+    }
   }
 
   Future<void> submitSale() async {
@@ -2526,23 +3225,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
         Navigator.pop(context, true);
         return;
       }
-      setState(() {
-        titleController.clear();
-        addressController.clear();
-        descriptionController.clear();
-        customCategoryController.clear();
-        saleType = 'Garage sale';
-        selectedCategories.clear();
-        customCategories.clear();
-        startDate = null;
-        endDate = null;
-        dayHours.clear();
-        hasCustomizedDailyHours = false;
-        selectedLocation = null;
-        selectedPhotos.clear();
-        posting = false;
-        currentStep = 0;
-      });
+      await widget.onDraftChanged?.call(null);
+      if (!mounted) return;
+      clearDraftForm();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Sale posted successfully.')),
       );
@@ -2590,8 +3275,17 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
               ),
               const Spacer(),
               Text(
-                '${((currentStep + 1) * 20)}%',
-                style: const TextStyle(color: Color(0xFF686572)),
+                isEditing || draftStatus.isEmpty
+                    ? '${((currentStep + 1) * 20)}%'
+                    : draftStatus,
+                style: TextStyle(
+                  color: draftStatus == 'Saving draft...'
+                      ? const Color(0xFF686572)
+                      : Theme.of(context).colorScheme.primary,
+                  fontWeight: draftStatus.isEmpty
+                      ? FontWeight.normal
+                      : FontWeight.w700,
+                ),
               ),
             ],
           ),
@@ -2748,9 +3442,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                           child: Padding(
                             padding: const EdgeInsets.all(5),
                             child: IconButton.filled(
-                              onPressed: () => setState(
-                                () => selectedPhotos.removeAt(index),
-                              ),
+                              onPressed: () {
+                                setState(() => selectedPhotos.removeAt(index));
+                                scheduleDraftSave();
+                              },
                               icon: const Icon(Icons.close, size: 16),
                               style: IconButton.styleFrom(
                                 minimumSize: const Size(30, 30),
@@ -2765,10 +3460,13 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                         Align(
                           alignment: Alignment.bottomCenter,
                           child: TextButton(
-                            onPressed: () => setState(() {
-                              final selected = selectedPhotos.removeAt(index);
-                              selectedPhotos.insert(0, selected);
-                            }),
+                            onPressed: () {
+                              setState(() {
+                                final selected = selectedPhotos.removeAt(index);
+                                selectedPhotos.insert(0, selected);
+                              });
+                              scheduleDraftSave();
+                            },
                             style: TextButton.styleFrom(
                               backgroundColor: const Color(0xAA201D27),
                               foregroundColor: Colors.white,
@@ -2817,7 +3515,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
           items: saleTypes
               .map((type) => DropdownMenuItem(value: type, child: Text(type)))
               .toList(),
-          onChanged: (value) => setState(() => saleType = value!),
+          onChanged: (value) {
+            setState(() => saleType = value!);
+            scheduleDraftSave();
+          },
         ),
         const SizedBox(height: 22),
         const Text(
@@ -2847,6 +3548,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
                       selectedCategories.remove(category);
                     }
                   });
+                  scheduleDraftSave();
                 },
               );
             }),
@@ -2854,8 +3556,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
               (category) => InputChip(
                 label: Text(category),
                 selected: true,
-                onDeleted: () =>
-                    setState(() => customCategories.remove(category)),
+                onDeleted: () {
+                  setState(() => customCategories.remove(category));
+                  scheduleDraftSave();
+                },
               ),
             ),
             ActionChip(
@@ -3141,6 +3845,13 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder> {
 
     return Scaffold(
       appBar: AppBar(
+        leading: !isEditing && widget.onSaveDraftAndExit != null
+            ? IconButton(
+                tooltip: 'Close posting form',
+                onPressed: showExitChoices,
+                icon: const Icon(Icons.close),
+              )
+            : null,
         title: Text(
           isEditing ? 'Edit sale' : 'Post a sale',
           style: TextStyle(fontWeight: FontWeight.w800),
