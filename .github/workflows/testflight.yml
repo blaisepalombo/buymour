@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build-and-upload:
     name: Build and upload iPhone beta
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
