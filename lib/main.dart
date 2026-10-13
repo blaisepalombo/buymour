@@ -1219,6 +1219,7 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> {
   static const defaultCenter = LatLng(39.8283, -98.5795);
   GoogleMapController? mapController;
+  Sale? selectedSale;
 
   @override
   void dispose() {
@@ -1237,6 +1238,28 @@ class _MapScreenState extends State<MapScreen> {
         .map((sale) => '${sale.latitude},${sale.longitude}')
         .join('|');
     if (oldSignature != salesSignature) moveCameraToSales();
+
+    final currentSelection = selectedSale;
+    if (currentSelection != null) {
+      final selectionId = _saleMarkerId(currentSelection);
+      final matchingSales = widget.sales.where(
+        (sale) => _saleMarkerId(sale) == selectionId,
+      );
+      selectedSale = matchingSales.isEmpty ? null : matchingSales.first;
+    }
+  }
+
+  String _saleMarkerId(Sale sale) =>
+      sale.id ??
+      '${sale.title}-${sale.address}-${sale.latitude}-${sale.longitude}';
+
+  void selectSale(Sale sale) {
+    setState(() => selectedSale = sale);
+  }
+
+  void dismissSalePreview() {
+    if (selectedSale == null) return;
+    setState(() => selectedSale = null);
   }
 
   Future<void> moveCameraToSales() async {
@@ -1293,11 +1316,10 @@ class _MapScreenState extends State<MapScreen> {
   Widget build(BuildContext context) {
     final markers = widget.sales.map((sale) {
       return Marker(
-        markerId: MarkerId('${sale.title}-${sale.address}'),
+        markerId: MarkerId(_saleMarkerId(sale)),
         position: sale.location,
-        infoWindow: InfoWindow(title: sale.title, snippet: sale.time),
         icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueViolet),
-        onTap: () => openSale(context, sale),
+        onTap: () => selectSale(sale),
       );
     }).toSet();
 
@@ -1316,6 +1338,7 @@ class _MapScreenState extends State<MapScreen> {
               zoomControlsEnabled: false,
               compassEnabled: true,
               myLocationButtonEnabled: false,
+              onTap: (_) => dismissSalePreview(),
               onMapCreated: (controller) {
                 mapController = controller;
                 moveCameraToSales();
@@ -1363,35 +1386,160 @@ class _MapScreenState extends State<MapScreen> {
                 actionLabel: 'Retry',
                 onAction: widget.onRetry,
               ),
-            Positioned(
-              left: 16,
-              bottom: 20,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
+            if (selectedSale == null)
+              Positioned(
+                left: 16,
+                bottom: 20,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x22000000),
+                        blurRadius: 16,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    '${widget.sales.length} upcoming '
+                    '${widget.sales.length == 1 ? 'sale' : 'sales'}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x22000000),
-                      blurRadius: 16,
-                      offset: Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: Text(
-                  '${widget.sales.length} upcoming '
-                  '${widget.sales.length == 1 ? 'sale' : 'sales'}',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+              )
+            else
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 16,
+                child: _MapSalePreviewCard(
+                  sale: selectedSale!,
+                  onClose: dismissSalePreview,
+                  onOpen: () => openSale(context, selectedSale!),
                 ),
               ),
-            ),
           ],
           const Positioned(top: 12, right: 12, child: _MapInfoButton()),
         ],
+      ),
+    );
+  }
+}
+
+class _MapSalePreviewCard extends StatelessWidget {
+  const _MapSalePreviewCard({
+    required this.sale,
+    required this.onClose,
+    required this.onOpen,
+  });
+
+  final Sale sale;
+  final VoidCallback onClose;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: 'Open details for ${sale.title}',
+      child: Card(
+        key: const Key('map-sale-preview'),
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        elevation: 8,
+        color: Colors.white,
+        child: InkWell(
+          onTap: onOpen,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: SizedBox(
+                    width: 82,
+                    height: 82,
+                    child: sale.photoUrls.isEmpty
+                        ? ColoredBox(
+                            color: sale.color.withValues(alpha: .15),
+                            child: Icon(
+                              Icons.sell,
+                              color: sale.color,
+                              size: 34,
+                            ),
+                          )
+                        : Image.network(
+                            sale.photoUrls.first,
+                            fit: BoxFit.cover,
+                            webHtmlElementStrategy:
+                                WebHtmlElementStrategy.prefer,
+                            errorBuilder: (_, _, _) => ColoredBox(
+                              color: sale.color.withValues(alpha: .15),
+                              child: Icon(
+                                Icons.broken_image_outlined,
+                                color: sale.color,
+                                size: 32,
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        sale.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      DailyScheduleView(
+                        schedule: sale.effectiveSchedule,
+                        fallbackText: sale.time,
+                        showIcon: false,
+                        compact: true,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        sale.displayAddress,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Color(0xFF686572)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      key: const Key('close-map-sale-preview'),
+                      tooltip: 'Close sale preview',
+                      onPressed: onClose,
+                      icon: const Icon(Icons.close),
+                    ),
+                    Icon(Icons.chevron_right, color: colorScheme.primary),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
