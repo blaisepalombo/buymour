@@ -6,6 +6,7 @@ service cloud.firestore {
       return [
         'title',
         'address',
+        'unit',
         'timeLabel',
         'description',
         'categories',
@@ -112,27 +113,19 @@ service cloud.firestore {
     function validScheduleEntryAt(schedule, index) {
       return schedule.size() <= index
         || (schedule[index] is map
-          && schedule[index].keys().hasAll(['startsAt', 'endsAt'])
-          && schedule[index].keys().hasOnly(['startsAt', 'endsAt'])
           && schedule[index].startsAt is timestamp
           && schedule[index].endsAt is timestamp
           && schedule[index].endsAt > schedule[index].startsAt);
     }
 
-    function validScheduleOrderAt(schedule, index) {
-      return schedule.size() <= index
-        || schedule[index].startsAt > schedule[index - 1].endsAt;
-    }
-
     function validSchedule(schedule, startsAt, endsAt) {
       return schedule is list
         && schedule.size() >= 1
-        && schedule.size() <= 3
+        && schedule.size() <= 7
         && validScheduleEntryAt(schedule, 0)
-        && validScheduleEntryAt(schedule, 1)
-        && validScheduleEntryAt(schedule, 2)
-        && validScheduleOrderAt(schedule, 1)
-        && validScheduleOrderAt(schedule, 2)
+        && validScheduleEntryAt(schedule, schedule.size() - 1)
+        && (schedule.size() == 1
+          || schedule[schedule.size() - 1].startsAt > schedule[0].endsAt)
         && schedule[0].startsAt == startsAt
         && schedule[schedule.size() - 1].endsAt == endsAt;
     }
@@ -147,6 +140,8 @@ service cloud.firestore {
         && data.address is string
         && data.address.size() >= 6
         && data.address.size() <= 200
+        && (!('unit' in data)
+          || (data.unit is string && data.unit.size() <= 40))
         && data.timeLabel is string
         && data.timeLabel.size() >= 3
         && data.timeLabel.size() <= 100

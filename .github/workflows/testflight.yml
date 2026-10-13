@@ -121,6 +121,7 @@ jobs:
           flutter build ipa \
             --release \
             --build-number="$GITHUB_RUN_NUMBER" \
+            --dart-define="BUYMOUR_PLACES_API_KEY=$BUYMOUR_IOS_MAPS_API_KEY" \
             --export-options-plist=ios/ExportOptions.plist
 
       - name: Preserve signed IPA

@@ -30,11 +30,13 @@ Sale sampleSale({
   double? latitude = 40.7608,
   double? longitude = -111.8910,
   List<SaleDayHours> schedule = const [],
+  String unit = '',
 }) {
   return Sale(
     id: 'sale-1',
     title: 'Neighborhood sale',
     address: '123 Main Street',
+    unit: unit,
     time: 'Oct 10 · 8:00 AM–2:00 PM',
     description: 'Furniture, tools, and household items.',
     categories: const ['Furniture', 'Tools'],
@@ -108,6 +110,26 @@ void main() {
       expect(sale.effectiveSchedule.last.endsAt, DateTime(2026, 10, 11, 13));
     });
 
+    test('fromMap safely ignores a malformed schedule entry', () {
+      final data = saleData(endsAt: DateTime(2026, 10, 12, 13))
+        ..['schedule'] = [
+          {
+            'startsAt': Timestamp.fromDate(DateTime(2026, 10, 10, 8)),
+            'endsAt': Timestamp.fromDate(DateTime(2026, 10, 10, 16)),
+          },
+          {'startsAt': 'not a timestamp', 'endsAt': null},
+          {
+            'startsAt': Timestamp.fromDate(DateTime(2026, 10, 12, 9)),
+            'endsAt': Timestamp.fromDate(DateTime(2026, 10, 12, 13)),
+          },
+        ];
+
+      final sale = Sale.fromMap(data);
+
+      expect(sale.effectiveSchedule, hasLength(2));
+      expect(sale.effectiveSchedule.last.startsAt, DateTime(2026, 10, 12, 9));
+    });
+
     test(
       'toFirestore preserves editable data and omits creation time on edit',
       () {
@@ -126,6 +148,14 @@ void main() {
         expect(data.containsKey('createdAt'), isFalse);
       },
     );
+
+    test('displayAddress keeps apartment and unit details', () {
+      expect(sampleSale(unit: '4B').displayAddress, '123 Main Street, Unit 4B');
+      expect(
+        sampleSale(unit: 'Apt 4B').displayAddress,
+        '123 Main Street, Apt 4B',
+      );
+    });
   });
 
   group('Sale visibility and expiration', () {
@@ -145,6 +175,68 @@ void main() {
         sampleSale(latitude: null, longitude: null).isVisibleAt(now),
         isFalse,
       );
+    });
+  });
+
+  group('Schedule display', () {
+    test('collapses matching multi-day hours into one weekday range', () {
+      final schedule = [
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 13, 9),
+          endsAt: DateTime(2026, 10, 13, 17),
+        ),
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 14, 9),
+          endsAt: DateTime(2026, 10, 14, 17),
+        ),
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 15, 9),
+          endsAt: DateTime(2026, 10, 15, 17),
+        ),
+      ];
+
+      expect(formatSaleScheduleLines(schedule), [
+        'Tuesday–Thursday · 9:00 AM–5:00 PM',
+      ]);
+      expect(
+        formatSaleScheduleSummary(schedule),
+        'Tuesday–Thursday · 9:00 AM–5:00 PM',
+      );
+    });
+
+    test('changing one day leaves the other days unchanged', () {
+      final tuesday = DateTime(2026, 10, 13);
+      final wednesday = DateTime(2026, 10, 14);
+      const originalHours = (
+        opens: TimeOfDay(hour: 9, minute: 0),
+        closes: TimeOfDay(hour: 17, minute: 0),
+      );
+      final updated = updateOneSaleDayHours(
+        {tuesday: originalHours, wednesday: originalHours},
+        tuesday,
+        const (
+          opens: TimeOfDay(hour: 10, minute: 0),
+          closes: TimeOfDay(hour: 16, minute: 0),
+        ),
+      );
+
+      expect(updated[tuesday]!.opens, const TimeOfDay(hour: 10, minute: 0));
+      expect(updated[wednesday], originalHours);
+    });
+
+    test('keeps separate lines when a day has different hours', () {
+      final schedule = [
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 13, 9),
+          endsAt: DateTime(2026, 10, 13, 17),
+        ),
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 14, 10),
+          endsAt: DateTime(2026, 10, 14, 15),
+        ),
+      ];
+
+      expect(formatSaleScheduleLines(schedule), hasLength(2));
     });
   });
 
@@ -277,6 +369,33 @@ void main() {
           schedule: schedule,
         ),
         'Closing time must be after opening time on Mon, Oct 12.',
+      );
+    });
+
+    test('limits a sale to seven days', () {
+      final schedule = List.generate(8, (index) {
+        final date = DateTime(2026, 10, 11 + index);
+        return SaleDayHours(
+          startsAt: DateTime(date.year, date.month, date.day, 8),
+          endsAt: DateTime(date.year, date.month, date.day, 14),
+        );
+      });
+
+      expect(
+        postingValidationMessage(
+          step: 3,
+          photoCount: 1,
+          title: 'Neighborhood sale',
+          description: 'Furniture, tools, and household items.',
+          categoryCount: 2,
+          address: '123 Main Street',
+          hasLocation: true,
+          startsAt: schedule.first.startsAt,
+          endsAt: schedule.last.endsAt,
+          now: now,
+          schedule: schedule,
+        ),
+        'Keep the sale to seven days or fewer.',
       );
     });
   });

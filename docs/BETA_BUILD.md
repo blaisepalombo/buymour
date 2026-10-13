@@ -15,6 +15,12 @@ $env:BUYMOUR_ANDROID_KEY_PASSWORD = "<key password>"
 flutter build appbundle --release
 ```
 
+The same restricted mobile key is also passed to BuyMour as
+`BUYMOUR_PLACES_API_KEY` during release builds. In Google Cloud, allow both the
+platform's Maps SDK and **Places API (New)** on the Android and iOS keys. Keep
+the existing Android package/signing-certificate and iOS bundle-ID application
+restrictions in place.
+
 The signed Android App Bundle is written to
 `build/app/outputs/bundle/release/app-release.aab`. If any signing value is
 missing, the release build stops instead of silently producing a debug-signed
