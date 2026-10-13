@@ -2,6 +2,7 @@ import 'package:buymour2/main.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 Map<String, dynamic> saleData({DateTime? startsAt, DateTime? endsAt}) {
   return {
@@ -24,6 +25,9 @@ Map<String, dynamic> saleData({DateTime? startsAt, DateTime? endsAt}) {
 }
 
 Sale sampleSale({
+  String id = 'sale-1',
+  String type = 'Garage sale',
+  List<String> categories = const ['Furniture', 'Tools'],
   DateTime? startsAt,
   DateTime? endsAt,
   String status = 'active',
@@ -33,13 +37,13 @@ Sale sampleSale({
   String unit = '',
 }) {
   return Sale(
-    id: 'sale-1',
+    id: id,
     title: 'Neighborhood sale',
     address: '123 Main Street',
     unit: unit,
     time: 'Oct 10 · 8:00 AM–2:00 PM',
     description: 'Furniture, tools, and household items.',
-    categories: const ['Furniture', 'Tools'],
+    categories: categories,
     color: const Color(0xFF6C4CF1),
     pinAlignment: const Alignment(0.25, -0.5),
     latitude: latitude,
@@ -47,6 +51,7 @@ Sale sampleSale({
     startsAt: startsAt ?? DateTime(2026, 10, 10, 8),
     endsAt: endsAt ?? DateTime(2026, 10, 10, 14),
     status: status,
+    type: type,
     ownerId: 'owner-1',
     photoUrls: const ['https://example.com/photo.jpg'],
     schedule: schedule,
@@ -54,6 +59,105 @@ Sale sampleSale({
 }
 
 void main() {
+  group('Shopper filters', () {
+    final now = DateTime(2026, 10, 13, 10);
+    final localGarageSale = sampleSale(
+      startsAt: DateTime(2026, 10, 13, 8),
+      endsAt: DateTime(2026, 10, 13, 14),
+    );
+    final weekendEstateSale = sampleSale(
+      id: 'sale-2',
+      type: 'Estate sale',
+      categories: const ['Clothing'],
+      latitude: 43.8231,
+      longitude: -111.7924,
+      startsAt: DateTime(2026, 10, 17, 9),
+      endsAt: DateTime(2026, 10, 18, 15),
+      schedule: [
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 17, 9),
+          endsAt: DateTime(2026, 10, 17, 15),
+        ),
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 18, 9),
+          endsAt: DateTime(2026, 10, 18, 15),
+        ),
+      ],
+    );
+    final sales = [localGarageSale, weekendEstateSale];
+
+    test('filters by sale type and item category', () {
+      expect(
+        filterSales(
+          sales,
+          const ShopperFilters(saleTypes: {'Estate sale'}),
+          now: now,
+        ).map((sale) => sale.id),
+        ['sale-2'],
+      );
+      expect(
+        filterSales(
+          sales,
+          const ShopperFilters(categories: {'Furniture'}),
+          now: now,
+        ).map((sale) => sale.id),
+        ['sale-1'],
+      );
+    });
+
+    test('filters today and this weekend using the daily schedule', () {
+      expect(
+        filterSales(
+          sales,
+          const ShopperFilters(date: SaleDateFilter.today),
+          now: now,
+        ).map((sale) => sale.id),
+        ['sale-1'],
+      );
+      expect(
+        filterSales(
+          sales,
+          const ShopperFilters(date: SaleDateFilter.thisWeekend),
+          now: now,
+        ).map((sale) => sale.id),
+        ['sale-2'],
+      );
+    });
+
+    test('distance filter requires location and uses miles', () {
+      const saltLakeCity = LatLng(40.7608, -111.8910);
+      expect(
+        filterSales(
+          sales,
+          const ShopperFilters(maxDistanceMiles: 10),
+          now: now,
+        ),
+        isEmpty,
+      );
+      expect(
+        filterSales(
+          sales,
+          const ShopperFilters(maxDistanceMiles: 10),
+          now: now,
+          shopperLocation: saltLakeCity,
+        ).map((sale) => sale.id),
+        ['sale-1'],
+      );
+    });
+
+    test('active filter count reflects each selected value', () {
+      const filters = ShopperFilters(
+        saleTypes: {'Garage sale', 'Estate sale'},
+        categories: {'Furniture'},
+        date: SaleDateFilter.tomorrow,
+        maxDistanceMiles: 25,
+      );
+
+      expect(filters.activeCount, 5);
+      expect(filters.withoutDistance().activeCount, 4);
+    });
+  });
+
   group('Sale serialization', () {
     test('fromMap converts Firestore values into a Sale', () {
       final sale = Sale.fromMap(saleData(), id: 'sale-1');

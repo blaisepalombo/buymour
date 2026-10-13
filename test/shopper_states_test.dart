@@ -23,6 +23,11 @@ Sale detailSale({List<String> photoUrls = const []}) {
 
 Widget listApp({
   List<Sale> sales = const [],
+  bool hasUpcomingSales = false,
+  ShopperFilters filters = const ShopperFilters(),
+  VoidCallback? onOpenFilters,
+  VoidCallback? onClearFilters,
+  ValueChanged<ShopperFilters>? onFiltersChanged,
   bool isLoading = false,
   bool isOffline = false,
   Object? error,
@@ -31,6 +36,11 @@ Widget listApp({
   return MaterialApp(
     home: SalesListScreen(
       sales: sales,
+      hasUpcomingSales: hasUpcomingSales,
+      filters: filters,
+      onOpenFilters: onOpenFilters,
+      onClearFilters: onClearFilters,
+      onFiltersChanged: onFiltersChanged,
       isLoading: isLoading,
       isOffline: isOffline,
       error: error,
@@ -87,6 +97,51 @@ void main() {
       find.text('Connect to the internet to find current sales.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('filtered empty state is distinct and can be cleared', (
+    tester,
+  ) async {
+    var clearCount = 0;
+    await tester.pumpWidget(
+      listApp(
+        hasUpcomingSales: true,
+        filters: const ShopperFilters(date: SaleDateFilter.today),
+        onClearFilters: () => clearCount++,
+      ),
+    );
+
+    expect(find.text('No sales match these filters'), findsOneWidget);
+    expect(find.text('No upcoming sales yet'), findsNothing);
+    await tester.tap(find.text('Clear filters'));
+    expect(clearCount, 1);
+  });
+
+  testWidgets('active filters are visible and individually removable', (
+    tester,
+  ) async {
+    ShopperFilters? updatedFilters;
+    await tester.pumpWidget(
+      listApp(
+        sales: [detailSale()],
+        hasUpcomingSales: true,
+        filters: const ShopperFilters(
+          categories: {'Furniture'},
+          date: SaleDateFilter.thisWeekend,
+        ),
+        onFiltersChanged: (filters) => updatedFilters = filters,
+      ),
+    );
+
+    expect(find.byKey(const Key('active-filter-chips')), findsOneWidget);
+    expect(find.text('Furniture'), findsOneWidget);
+    expect(find.text('This weekend'), findsOneWidget);
+
+    tester.widget<InputChip>(find.byType(InputChip).first).onDeleted!();
+    await tester.pump();
+    expect(updatedFilters, isNotNull);
+    expect(updatedFilters!.categories, isEmpty);
+    expect(updatedFilters!.date, SaleDateFilter.thisWeekend);
   });
 
   testWidgets('map marker opens a preview before sale details', (tester) async {
