@@ -1,6 +1,7 @@
 import 'package:buymour2/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 Sale detailSale({List<String> photoUrls = const []}) {
   return Sale(
@@ -34,6 +35,20 @@ Widget listApp({
       isOffline: isOffline,
       error: error,
       onRetry: onRetry ?? () {},
+    ),
+  );
+}
+
+Widget mapApp(Sale sale) {
+  return MaterialApp(
+    home: Scaffold(
+      body: MapScreen(
+        sales: [sale],
+        isLoading: false,
+        isOffline: false,
+        error: null,
+        onRetry: () {},
+      ),
     ),
   );
 }
@@ -72,6 +87,56 @@ void main() {
       find.text('Connect to the internet to find current sales.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('map marker opens a preview before sale details', (tester) async {
+    final sale = detailSale();
+    await tester.pumpWidget(mapApp(sale));
+
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    map.markers.single.onTap!();
+    await tester.pump();
+
+    expect(find.byKey(const Key('map-sale-preview')), findsOneWidget);
+    expect(find.text('Neighborhood sale'), findsOneWidget);
+    expect(find.text('123 Main Street'), findsOneWidget);
+    expect(find.text('About this sale'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('map-sale-preview')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('About this sale'), findsOneWidget);
+  });
+
+  testWidgets('tapping elsewhere on the map dismisses the sale preview', (
+    tester,
+  ) async {
+    await tester.pumpWidget(mapApp(detailSale()));
+
+    var map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    map.markers.single.onTap!();
+    await tester.pump();
+    expect(find.byKey(const Key('map-sale-preview')), findsOneWidget);
+
+    map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    map.onTap!(const LatLng(40.7609, -111.8911));
+    await tester.pump();
+
+    expect(find.byKey(const Key('map-sale-preview')), findsNothing);
+    expect(find.text('1 upcoming sale'), findsOneWidget);
+  });
+
+  testWidgets('map sale preview has an explicit close action', (tester) async {
+    await tester.pumpWidget(mapApp(detailSale()));
+
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    map.markers.single.onTap!();
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('close-map-sale-preview')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('map-sale-preview')), findsNothing);
   });
 
   testWidgets('sale detail shows shopper-critical information', (tester) async {
