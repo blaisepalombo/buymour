@@ -31,6 +31,7 @@ function validSale(ownerId, overrides = {}) {
   return {
     title: 'Neighborhood garage sale',
     address: '123 Main Street',
+    unit: 'Apt 4B',
     timeLabel: 'Oct 10, 2026 · 8:00 AM–2:00 PM',
     description: 'Furniture, tools, clothing, and household items.',
     categories: ['Furniture', 'Tools'],
@@ -51,6 +52,13 @@ function validSale(ownerId, overrides = {}) {
     createdAt: serverTimestamp(),
     ...overrides,
   };
+}
+
+function dailySchedule(dayCount) {
+  return Array.from({ length: dayCount }, (_, index) => ({
+    startsAt: Timestamp.fromDate(new Date(Date.UTC(2026, 9, 10 + index, 14))),
+    endsAt: Timestamp.fromDate(new Date(Date.UTC(2026, 9, 10 + index, 20))),
+  }));
 }
 
 function ownerFirestore(ownerId = 'owner-1') {
@@ -111,6 +119,29 @@ test('an authenticated owner can create a multi-day sale', async () => {
           endsAt: finalClose,
         },
       ],
+    }),
+  ));
+});
+
+test('an authenticated owner can create up to seven sale days', async () => {
+  const db = ownerFirestore();
+  const sevenDays = dailySchedule(7);
+  await assertSucceeds(setDoc(
+    doc(db, 'sales', 'seven-day'),
+    validSale('owner-1', {
+      startsAt: sevenDays[0].startsAt,
+      endsAt: sevenDays[6].endsAt,
+      schedule: sevenDays,
+    }),
+  ));
+
+  const eightDays = dailySchedule(8);
+  await assertFails(setDoc(
+    doc(db, 'sales', 'eight-day'),
+    validSale('owner-1', {
+      startsAt: eightDays[0].startsAt,
+      endsAt: eightDays[7].endsAt,
+      schedule: eightDays,
     }),
   ));
 });

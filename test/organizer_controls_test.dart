@@ -204,7 +204,7 @@ void main() {
     expect(find.text('Sale dates'), findsOneWidget);
     expect(find.text('Daily hours'), findsOneWidget);
     expect(
-      find.textContaining("All days use the first day's hours"),
+      find.textContaining('New days start with the same hours'),
       findsOneWidget,
     );
     expect(find.textContaining('Opens '), findsNWidgets(2));

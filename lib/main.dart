@@ -8,11 +8,14 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:google_places_sdk_plus/google_places_sdk_plus.dart' as places;
 import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
+
+const buymourPlacesApiKey = String.fromEnvironment('BUYMOUR_PLACES_API_KEY');
 
 class PilotMeasurement {
   PilotMeasurement._();
@@ -87,6 +90,14 @@ class SaleDayHours {
   };
 }
 
+typedef EditableSaleDayHours = ({TimeOfDay opens, TimeOfDay closes});
+
+Map<DateTime, EditableSaleDayHours> updateOneSaleDayHours(
+  Map<DateTime, EditableSaleDayHours> current,
+  DateTime date,
+  EditableSaleDayHours updated,
+) => {...current, date: updated};
+
 DateTime dateOnly(DateTime value) =>
     DateTime(value.year, value.month, value.day);
 
@@ -106,6 +117,15 @@ const _monthNames = [
 ];
 
 const _weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _fullWeekdayNames = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
 
 String formatSaleDate(DateTime value, {bool includeYear = true}) {
   final date = dateOnly(value);
@@ -126,9 +146,45 @@ String formatSaleDayHours(SaleDayHours day, {bool includeYear = true}) {
       '${formatSaleTime(day.startsAt)}–${formatSaleTime(day.endsAt)}';
 }
 
+bool saleScheduleUsesSameHours(List<SaleDayHours> schedule) {
+  if (schedule.isEmpty) return false;
+  final first = schedule.first;
+  return schedule.every(
+    (day) =>
+        day.startsAt.hour == first.startsAt.hour &&
+        day.startsAt.minute == first.startsAt.minute &&
+        day.endsAt.hour == first.endsAt.hour &&
+        day.endsAt.minute == first.endsAt.minute,
+  );
+}
+
+String formatSameHoursSchedule(List<SaleDayHours> schedule) {
+  final first = schedule.first;
+  final last = schedule.last;
+  final dayLabel = schedule.length == 1
+      ? _fullWeekdayNames[first.startsAt.weekday - 1]
+      : '${_fullWeekdayNames[first.startsAt.weekday - 1]}–'
+            '${_fullWeekdayNames[last.startsAt.weekday - 1]}';
+  return '$dayLabel · ${formatSaleTime(first.startsAt)}–'
+      '${formatSaleTime(first.endsAt)}';
+}
+
+List<String> formatSaleScheduleLines(List<SaleDayHours> schedule) {
+  if (schedule.isEmpty) return const [];
+  if (schedule.length > 1 && saleScheduleUsesSameHours(schedule)) {
+    return [formatSameHoursSchedule(schedule)];
+  }
+  return schedule
+      .map((day) => formatSaleDayHours(day, includeYear: schedule.length == 1))
+      .toList(growable: false);
+}
+
 String formatSaleScheduleSummary(List<SaleDayHours> schedule) {
   if (schedule.isEmpty) return '';
   if (schedule.length == 1) return formatSaleDayHours(schedule.first);
+  if (saleScheduleUsesSameHours(schedule)) {
+    return formatSameHoursSchedule(schedule);
+  }
   final first = schedule.first.startsAt;
   final last = schedule.last.startsAt;
   return '${_monthNames[first.month - 1]} ${first.day}–'
@@ -140,6 +196,7 @@ class Sale {
     this.id,
     required this.title,
     required this.address,
+    this.unit = '',
     required this.time,
     required this.description,
     required this.categories,
@@ -159,6 +216,7 @@ class Sale {
   final String? id;
   final String title;
   final String address;
+  final String unit;
   final String time;
   final String description;
   final List<String> categories;
@@ -182,6 +240,16 @@ class Sale {
 
   bool get hasLocation => latitude != null && longitude != null;
 
+  String get displayAddress {
+    final detail = unit.trim();
+    if (detail.isEmpty) return address;
+    final alreadyLabeled = RegExp(
+      r'^(apt|apartment|unit|suite|ste|#)',
+      caseSensitive: false,
+    ).hasMatch(detail);
+    return '$address, ${alreadyLabeled ? detail : 'Unit $detail'}';
+  }
+
   bool isVisibleAt(DateTime now) {
     return hasLocation &&
         status != 'ended' &&
@@ -200,19 +268,23 @@ class Sale {
     final startsAt = (data['startsAt'] as Timestamp).toDate();
     final endsAt = (data['endsAt'] as Timestamp).toDate();
     final rawSchedule = data['schedule'];
-    final schedule = rawSchedule is List
-        ? rawSchedule
-              .whereType<Map>()
-              .map(
-                (entry) =>
-                    SaleDayHours.fromMap(Map<String, dynamic>.from(entry)),
-              )
-              .toList()
-        : <SaleDayHours>[];
+    final schedule = <SaleDayHours>[];
+    if (rawSchedule is List) {
+      for (final rawEntry in rawSchedule.whereType<Map>()) {
+        final entry = Map<String, dynamic>.from(rawEntry);
+        final entryStart = entry['startsAt'];
+        final entryEnd = entry['endsAt'];
+        if (entryStart is! Timestamp || entryEnd is! Timestamp) continue;
+        final day = SaleDayHours.fromMap(entry);
+        if (day.endsAt.isAfter(day.startsAt)) schedule.add(day);
+      }
+      schedule.sort((left, right) => left.startsAt.compareTo(right.startsAt));
+    }
     return Sale(
       id: id,
       title: data['title'] as String,
       address: data['address'] as String,
+      unit: data['unit'] as String? ?? '',
       time: data['timeLabel'] as String,
       description: data['description'] as String,
       categories: List<String>.from(data['categories'] as List),
@@ -240,6 +312,7 @@ class Sale {
     final data = <String, dynamic>{
       'title': title,
       'address': address,
+      'unit': unit,
       'timeLabel': time,
       'description': description,
       'categories': categories,
@@ -324,6 +397,7 @@ class SaleDraft {
     required this.currentStep,
     required this.title,
     required this.address,
+    this.unit = '',
     required this.description,
     required this.saleType,
     required this.selectedCategories,
@@ -341,6 +415,7 @@ class SaleDraft {
   final int currentStep;
   final String title;
   final String address;
+  final String unit;
   final String description;
   final String saleType;
   final List<String> selectedCategories;
@@ -362,6 +437,7 @@ class SaleDraft {
       photos.isNotEmpty ||
       title.trim().isNotEmpty ||
       address.trim().isNotEmpty ||
+      unit.trim().isNotEmpty ||
       description.trim().isNotEmpty ||
       selectedCategories.isNotEmpty ||
       customCategories.isNotEmpty ||
@@ -402,6 +478,7 @@ class SaleDraft {
       currentStep: (data['currentStep'] as int? ?? 0).clamp(0, 4),
       title: data['title'] as String? ?? '',
       address: data['address'] as String? ?? '',
+      unit: data['unit'] as String? ?? '',
       description: data['description'] as String? ?? '',
       saleType: data['saleType'] as String? ?? 'Garage sale',
       selectedCategories: List<String>.from(
@@ -426,6 +503,7 @@ class SaleDraft {
     'currentStep': currentStep,
     'title': title,
     'address': address,
+    'unit': unit,
     'description': description,
     'saleType': saleType,
     'selectedCategories': selectedCategories,
@@ -451,12 +529,22 @@ abstract class SaleDraftStore {
   Future<SaleDraft?> load();
   Future<void> save(SaleDraft draft);
   Future<void> clear();
+  Future<AppShellState> loadShellState() async => const AppShellState();
+  Future<void> saveShellState(AppShellState state) async {}
+}
+
+class AppShellState {
+  const AppShellState({this.selectedIndex = 0, this.isPosting = false});
+
+  final int selectedIndex;
+  final bool isPosting;
 }
 
 class HiveSaleDraftStore implements SaleDraftStore {
   HiveSaleDraftStore(this.box);
 
   static const _draftKey = 'currentSale';
+  static const _shellStateKey = 'appShellState';
   final Box<dynamic> box;
 
   @override
@@ -477,6 +565,22 @@ class HiveSaleDraftStore implements SaleDraftStore {
 
   @override
   Future<void> clear() => box.delete(_draftKey);
+
+  @override
+  Future<AppShellState> loadShellState() async {
+    final value = box.get(_shellStateKey);
+    if (value is! Map) return const AppShellState();
+    return AppShellState(
+      selectedIndex: (value['selectedIndex'] as int? ?? 0).clamp(0, 2),
+      isPosting: value['isPosting'] as bool? ?? false,
+    );
+  }
+
+  @override
+  Future<void> saveShellState(AppShellState state) => box.put(_shellStateKey, {
+    'selectedIndex': state.selectedIndex,
+    'isPosting': state.isPosting,
+  });
 }
 
 Widget selectedPhotoImage(SelectedPhoto photo, {BoxFit fit = BoxFit.cover}) {
@@ -544,6 +648,9 @@ String? postingValidationMessage({
     if (startsAt == null || endsAt == null) {
       return 'Choose the start and end date and time.';
     }
+    if (schedule.length > 7) {
+      return 'Keep the sale to seven days or fewer.';
+    }
     for (final day in schedule) {
       if (!day.endsAt.isAfter(day.startsAt)) {
         return 'Closing time must be after opening time on '
@@ -581,16 +688,27 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     salesStream = createSalesStream();
-    loadDraft();
+    loadSavedState();
   }
 
-  Future<void> loadDraft() async {
+  Future<void> loadSavedState() async {
     final draft = await widget.draftStore.load();
+    final shellState = await widget.draftStore.loadShellState();
     if (!mounted) return;
     setState(() {
       saleDraft = draft;
+      selectedIndex = shellState.selectedIndex;
+      isPosting = shellState.isPosting;
       draftLoaded = true;
     });
+  }
+
+  void saveShellState() {
+    unawaited(
+      widget.draftStore.saveShellState(
+        AppShellState(selectedIndex: selectedIndex, isPosting: isPosting),
+      ),
+    );
   }
 
   Future<void> saveDraft(SaleDraft? draft) async {
@@ -614,6 +732,7 @@ class _HomeScreenState extends State<HomeScreen> {
       selectedIndex = 2;
       isPosting = true;
     });
+    saveShellState();
   }
 
   void saveDraftAndExit() {
@@ -621,6 +740,7 @@ class _HomeScreenState extends State<HomeScreen> {
       selectedIndex = 2;
       isPosting = false;
     });
+    saveShellState();
   }
 
   Future<void> discardDraftAndExit() async {
@@ -630,6 +750,7 @@ class _HomeScreenState extends State<HomeScreen> {
         selectedIndex = 2;
         isPosting = false;
       });
+      saveShellState();
     }
   }
 
@@ -642,6 +763,7 @@ class _HomeScreenState extends State<HomeScreen> {
       selectedIndex = index;
       isPosting = false;
     });
+    saveShellState();
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> createSalesStream() {
@@ -736,6 +858,7 @@ class _HomeScreenState extends State<HomeScreen> {
         selectedIndex = 2;
         isPosting = false;
       });
+      saveShellState();
     }
   }
 
@@ -2011,7 +2134,7 @@ class MyListingCard extends StatelessWidget {
             ),
             const SizedBox(height: 5),
             Text(
-              sale.address,
+              sale.displayAddress,
               style: const TextStyle(color: Color(0xFF686572)),
             ),
             if (!sale.hasLocation) ...[
@@ -2089,12 +2212,7 @@ class DailyScheduleView extends StatelessWidget {
   Widget build(BuildContext context) {
     final lines = schedule.isEmpty
         ? [?fallbackText]
-        : schedule
-              .map(
-                (day) =>
-                    formatSaleDayHours(day, includeYear: schedule.length == 1),
-              )
-              .toList();
+        : formatSaleScheduleLines(schedule);
     final textStyle = TextStyle(
       color: Theme.of(context).colorScheme.primary,
       fontWeight: FontWeight.w700,
@@ -2187,7 +2305,7 @@ class SaleCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      sale.address,
+                      sale.displayAddress,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Color(0xFF686572)),
@@ -2228,7 +2346,10 @@ class SaleDetailScreen extends StatelessWidget {
             fallbackText: sale.time,
           ),
           const SizedBox(height: 12),
-          DetailRow(icon: Icons.location_on_outlined, text: sale.address),
+          DetailRow(
+            icon: Icons.location_on_outlined,
+            text: sale.displayAddress,
+          ),
           const SizedBox(height: 20),
           Wrap(
             spacing: 8,
@@ -2706,6 +2827,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   final formKey = GlobalKey<FormState>();
   final titleController = TextEditingController();
   final addressController = TextEditingController();
+  final unitController = TextEditingController();
+  late final places.FlutterGooglePlacesSdk? placesClient;
   final descriptionController = TextEditingController();
   final customCategoryController = TextEditingController();
   final imagePicker = ImagePicker();
@@ -2718,10 +2841,19 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   final customCategories = <String>{};
   DateTime? startDate;
   DateTime? endDate;
-  final dayHours = <DateTime, ({TimeOfDay opens, TimeOfDay closes})>{};
+  final dayHours = <DateTime, EditableSaleDayHours>{};
   bool hasCustomizedDailyHours = false;
   LatLng? selectedLocation;
+  String locatedAddress = '';
   Timer? draftSaveTimer;
+  Timer? addressSearchTimer;
+  List<places.AutocompletePrediction> addressSuggestions = const [];
+  bool searchingAddresses = false;
+  bool applyingSuggestedAddress = false;
+  bool startNewPlacesSession = true;
+  bool pinWasAutomatic = false;
+  int addressSearchGeneration = 0;
+  String addressLookupError = '';
   bool draftReady = false;
   String draftStatus = '';
 
@@ -2754,6 +2886,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    placesClient = buymourPlacesApiKey.isEmpty
+        ? null
+        : places.FlutterGooglePlacesSdk(buymourPlacesApiKey);
     final sale = widget.initialSale;
     if (sale != null) {
       restoreSale(sale);
@@ -2762,7 +2897,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       draftStatus = 'Draft restored';
     }
     titleController.addListener(scheduleDraftSave);
-    addressController.addListener(scheduleDraftSave);
+    addressController.addListener(handleAddressChanged);
+    unitController.addListener(scheduleDraftSave);
     descriptionController.addListener(scheduleDraftSave);
     draftReady = true;
   }
@@ -2770,9 +2906,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   void restoreSale(Sale sale) {
     titleController.text = sale.title;
     addressController.text = sale.address;
+    unitController.text = sale.unit;
     descriptionController.text = sale.description;
     saleType = sale.type;
     selectedLocation = sale.hasLocation ? sale.location : null;
+    locatedAddress = sale.hasLocation ? sale.address.trim() : '';
     restoreSchedule(sale.effectiveSchedule);
     for (final category in sale.categories) {
       if (categories.contains(category)) {
@@ -2787,6 +2925,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   void restoreDraft(SaleDraft draft) {
     titleController.text = draft.title;
     addressController.text = draft.address;
+    unitController.text = draft.unit;
     descriptionController.text = draft.description;
     saleType = saleTypes.contains(draft.saleType)
         ? draft.saleType
@@ -2802,6 +2941,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     hasCustomizedDailyHours = draft.hasCustomizedDailyHours;
     if (draft.hasLocation) {
       selectedLocation = LatLng(draft.latitude!, draft.longitude!);
+      locatedAddress = draft.address.trim();
     }
     selectedPhotos.addAll(draft.photos.map((photo) => photo.toSelectedPhoto()));
   }
@@ -2832,9 +2972,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     draftSaveTimer?.cancel();
+    addressSearchTimer?.cancel();
     if (!isEditing && draftReady) unawaited(saveDraftNow());
     titleController.dispose();
     addressController.dispose();
+    unitController.dispose();
     descriptionController.dispose();
     customCategoryController.dispose();
     super.dispose();
@@ -2856,6 +2998,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       currentStep: currentStep,
       title: titleController.text,
       address: addressController.text,
+      unit: unitController.text,
       description: descriptionController.text,
       saleType: saleType,
       selectedCategories: selectedCategories.toList(growable: false),
@@ -2880,6 +3023,143 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       setState(() => draftStatus = 'Saving draft...');
     }
     draftSaveTimer = Timer(const Duration(milliseconds: 500), saveDraftNow);
+  }
+
+  void handleAddressChanged() {
+    final address = addressController.text.trim();
+    if (applyingSuggestedAddress) return;
+    addressSearchTimer?.cancel();
+    final searchGeneration = ++addressSearchGeneration;
+    final addressChangedAfterPinning =
+        selectedLocation != null && address != locatedAddress;
+    if (mounted) {
+      setState(() {
+        if (addressChangedAfterPinning) {
+          selectedLocation = null;
+          locatedAddress = '';
+        }
+        addressLookupError = '';
+        addressSuggestions = const [];
+        searchingAddresses = address.length >= 3 && placesClient != null;
+      });
+    }
+    if (address.length >= 3 && placesClient != null) {
+      addressSearchTimer = Timer(
+        const Duration(milliseconds: 350),
+        () => searchForAddresses(address, searchGeneration),
+      );
+    }
+    scheduleDraftSave();
+  }
+
+  bool isCompleteAddress(String address) =>
+      address.length >= 10 &&
+      RegExp(r'\d').hasMatch(address) &&
+      RegExp(r'[A-Za-z]').hasMatch(address);
+
+  String? unitFromTypedAddress(String address) {
+    final match = RegExp(
+      r'(?:,\s*)?((?:(?:apt(?:artment)?|unit|suite|ste)\.?\s*#?\s*|#\s*)[A-Za-z0-9-]+)\s*$',
+      caseSensitive: false,
+    ).firstMatch(address);
+    return match?.group(1)?.trim();
+  }
+
+  Future<void> searchForAddresses(String query, int generation) async {
+    final client = placesClient;
+    if (client == null) return;
+    try {
+      final response = await client.findAutocompletePredictions(
+        query,
+        countries: const ['US'],
+        newSessionToken: startNewPlacesSession,
+        locationBias: const places.LatLngBounds(
+          southwest: places.LatLng(lat: 42.0, lng: -114.5),
+          northeast: places.LatLng(lat: 45.5, lng: -109.0),
+        ),
+      );
+      if (!mounted || generation != addressSearchGeneration) return;
+      startNewPlacesSession = false;
+      setState(() {
+        searchingAddresses = false;
+        addressSuggestions = response.predictions.take(5).toList();
+        if (addressSuggestions.isEmpty && query.length >= 6) {
+          addressLookupError =
+              'No matching address found. Check the spelling or place the pin manually.';
+        }
+      });
+    } catch (error) {
+      debugPrint('Could not suggest sale addresses: $error');
+      if (!mounted || generation != addressSearchGeneration) return;
+      setState(() {
+        searchingAddresses = false;
+        addressSuggestions = const [];
+        addressLookupError =
+            'Address suggestions are unavailable. You can place the pin manually.';
+      });
+    }
+  }
+
+  Future<void> selectSuggestedAddress(
+    places.AutocompletePrediction prediction,
+  ) async {
+    final client = placesClient;
+    final placeId = prediction.placeId;
+    if (client == null || placeId == null) return;
+    addressSearchTimer?.cancel();
+    ++addressSearchGeneration;
+    setState(() {
+      searchingAddresses = true;
+      addressSuggestions = const [];
+      addressLookupError = '';
+    });
+    try {
+      final typedUnit = unitFromTypedAddress(addressController.text);
+      final response = await client.fetchPlace(
+        placeId,
+        fields: const [
+          places.PlaceField.FormattedAddress,
+          places.PlaceField.Location,
+        ],
+        regionCode: 'US',
+      );
+      final place = response.place;
+      final location = place?.latLng;
+      if (location == null) {
+        throw StateError('The selected address did not include coordinates.');
+      }
+      final address = place?.address?.trim().isNotEmpty == true
+          ? place!.address!.trim()
+          : (prediction.fullText ?? prediction.primaryText ?? '').trim();
+      applyingSuggestedAddress = true;
+      if (unitController.text.trim().isEmpty && typedUnit != null) {
+        unitController.text = typedUnit;
+      }
+      addressController.value = TextEditingValue(
+        text: address,
+        selection: TextSelection.collapsed(offset: address.length),
+      );
+      applyingSuggestedAddress = false;
+      if (!mounted) return;
+      setState(() {
+        selectedLocation = LatLng(location.lat, location.lng);
+        locatedAddress = address;
+        pinWasAutomatic = true;
+        searchingAddresses = false;
+        addressLookupError = '';
+        startNewPlacesSession = true;
+      });
+      scheduleDraftSave();
+    } catch (error) {
+      applyingSuggestedAddress = false;
+      debugPrint('Could not locate selected sale address: $error');
+      if (!mounted) return;
+      setState(() {
+        searchingAddresses = false;
+        addressLookupError =
+            'We couldn\'t place this address. You can place the pin manually.';
+      });
+    }
   }
 
   Future<void> saveDraftNow() async {
@@ -2961,6 +3241,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     setState(() {
       titleController.clear();
       addressController.clear();
+      unitController.clear();
       descriptionController.clear();
       customCategoryController.clear();
       saleType = 'Garage sale';
@@ -2998,7 +3279,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       earliestDate = startDate!;
     }
     final latestAllowedDate = !isStart && startDate != null
-        ? startDate!.add(const Duration(days: 2))
+        ? startDate!.add(const Duration(days: 6))
         : DateTime.now().add(const Duration(days: 365));
     final picked = await showDatePicker(
       context: context,
@@ -3013,7 +3294,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         startDate = dateOnly(picked);
         if (endDate == null ||
             endDate!.isBefore(picked) ||
-            endDate!.isAfter(picked.add(const Duration(days: 2)))) {
+            endDate!.isAfter(picked.add(const Duration(days: 6)))) {
           endDate = dateOnly(picked);
         }
       } else {
@@ -3058,14 +3339,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       final updated = isOpening
           ? (opens: picked, closes: hours.closes)
           : (opens: hours.opens, closes: picked);
-      if (date == startDate && !hasCustomizedDailyHours) {
-        for (final day in dayHours.keys.toList()) {
-          dayHours[day] = updated;
-        }
-      } else {
-        dayHours[date] = updated;
-        if (date != startDate) hasCustomizedDailyHours = true;
-      }
+      final nextHours = updateOneSaleDayHours(dayHours, date, updated);
+      dayHours
+        ..clear()
+        ..addAll(nextHours);
+      hasCustomizedDailyHours = true;
     });
     scheduleDraftSave();
   }
@@ -3292,7 +3570,12 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       ),
     );
     if (location != null) {
-      setState(() => selectedLocation = location);
+      setState(() {
+        selectedLocation = location;
+        locatedAddress = addressController.text.trim();
+        pinWasAutomatic = false;
+        addressLookupError = '';
+      });
       scheduleDraftSave();
     }
   }
@@ -3457,6 +3740,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       id: widget.initialSale?.id,
       title: title,
       address: addressController.text.trim(),
+      unit: unitController.text.trim(),
       time: formatSaleScheduleSummary(schedule),
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
@@ -3856,55 +4140,175 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   Widget buildLocationStep() {
+    final hasUsableAddress = isCompleteAddress(addressController.text.trim());
+    final hasPin = selectedLocation != null;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextFormField(
           controller: addressController,
           textCapitalization: TextCapitalization.words,
           keyboardType: TextInputType.streetAddress,
+          autofillHints: const [AutofillHints.fullStreetAddress],
+          decoration: InputDecoration(
+            labelText: 'Sale address',
+            hintText: 'Start typing an address',
+            prefixIcon: const Icon(Icons.location_on_outlined),
+            suffixIcon: searchingAddresses
+                ? const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : hasPin || (placesClient == null && hasUsableAddress)
+                ? IconButton(
+                    onPressed: pickMapLocation,
+                    tooltip: hasPin ? 'Adjust map pin' : 'Place map pin',
+                    icon: Icon(
+                      hasPin
+                          ? Icons.location_on
+                          : Icons.add_location_alt_outlined,
+                      color: hasPin ? const Color(0xFF247A45) : null,
+                    ),
+                  )
+                : null,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        if (addressSuggestions.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Material(
+            color: Theme.of(context).colorScheme.surface,
+            elevation: 3,
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (
+                  var index = 0;
+                  index < addressSuggestions.length;
+                  index++
+                ) ...[
+                  ListTile(
+                    leading: const Icon(Icons.location_on_outlined),
+                    title: Text(
+                      addressSuggestions[index].primaryText ??
+                          addressSuggestions[index].fullText ??
+                          'Suggested address',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle:
+                        addressSuggestions[index].secondaryText?.isNotEmpty ==
+                            true
+                        ? Text(
+                            addressSuggestions[index].secondaryText!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : null,
+                    onTap: () =>
+                        selectSuggestedAddress(addressSuggestions[index]),
+                  ),
+                  if (index < addressSuggestions.length - 1)
+                    const Divider(height: 1, indent: 56),
+                ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Image(
+                      image: places
+                          .FlutterGooglePlacesSdk
+                          .assetPoweredByGoogleOnWhite,
+                      height: 14,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        TextFormField(
+          controller: unitController,
+          textCapitalization: TextCapitalization.words,
+          maxLength: 40,
           decoration: const InputDecoration(
-            labelText: 'Address',
-            hintText: 'Street address, city, state',
-            prefixIcon: Icon(Icons.location_on_outlined),
+            labelText: 'Apartment, suite, or unit (optional)',
+            hintText: 'Example: Apt 4B',
+            prefixIcon: Icon(Icons.meeting_room_outlined),
             border: OutlineInputBorder(),
           ),
         ),
-        const SizedBox(height: 14),
-        OutlinedButton.icon(
-          onPressed: pickMapLocation,
-          icon: Icon(
-            selectedLocation == null
-                ? Icons.add_location_alt_outlined
-                : Icons.check_circle,
-          ),
-          label: Text(
-            selectedLocation == null
-                ? 'Set exact map location'
-                : 'Map location selected',
-          ),
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(56),
-          ),
-        ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color(0xFFEAE5FF),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: const Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.info_outline, color: Color(0xFF6C4CF1)),
-              SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'The exact pin makes sure shoppers see the sale in the right place on the map.',
+        const SizedBox(height: 6),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          child: hasPin
+              ? Row(
+                  key: const ValueKey('pin-placed'),
+                  children: [
+                    const Icon(
+                      Icons.check_circle,
+                      size: 18,
+                      color: Color(0xFF247A45),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        pinWasAutomatic
+                            ? 'Pin placed automatically'
+                            : 'Pin location confirmed',
+                        style: const TextStyle(
+                          color: Color(0xFF247A45),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: pickMapLocation,
+                      child: const Text('Adjust'),
+                    ),
+                  ],
+                )
+              : addressLookupError.isNotEmpty
+              ? Row(
+                  key: const ValueKey('pin-error'),
+                  children: [
+                    const Icon(
+                      Icons.location_off_outlined,
+                      size: 18,
+                      color: Color(0xFF686572),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        addressLookupError,
+                        style: const TextStyle(color: Color(0xFF686572)),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: pickMapLocation,
+                      child: const Text('Place manually'),
+                    ),
+                  ],
+                )
+              : Padding(
+                  key: const ValueKey('pin-help'),
+                  padding: const EdgeInsets.only(left: 4, top: 4),
+                  child: Text(
+                    placesClient != null
+                        ? 'Choose a suggested address to place the pin automatically.'
+                        : hasUsableAddress
+                        ? 'Tap the pin to confirm the exact location.'
+                        : 'Enter the full address so shoppers can find the sale.',
+                    style: const TextStyle(color: Color(0xFF686572)),
+                  ),
                 ),
-              ),
-            ],
-          ),
         ),
       ],
     );
@@ -3920,7 +4324,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         ),
         const SizedBox(height: 4),
         const Text(
-          'Choose one day or a date range up to three days.',
+          'Choose one day or a date range up to seven days.',
           style: TextStyle(color: Color(0xFF686572)),
         ),
         const SizedBox(height: 12),
@@ -4028,8 +4432,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'All days use the first day\'s hours. If a day is different, '
-                  'change it below. The listing disappears after the final closing time.',
+                  'New days start with the same hours. Adjust any day below without '
+                  'changing the others. The listing disappears after the final closing time.',
                 ),
               ),
             ],

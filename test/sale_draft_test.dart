@@ -20,6 +20,7 @@ SaleDraft buildDraft({int currentStep = 1, String title = 'Weekend sale'}) {
     currentStep: currentStep,
     title: title,
     address: '50 W Main St, Rexburg, ID 83440',
+    unit: 'Apt 4B',
     description: 'Furniture, tools, and household items for sale.',
     saleType: 'Moving sale',
     selectedCategories: const ['Furniture'],
@@ -121,6 +122,7 @@ void main() {
     expect(restored!.title, original.title);
     expect(restored.currentStep, original.currentStep);
     expect(restored.address, original.address);
+    expect(restored.unit, original.unit);
     expect(restored.selectedCategories, original.selectedCategories);
     expect(restored.customCategories, original.customCategories);
     expect(
@@ -129,6 +131,13 @@ void main() {
     );
     expect(restored.photos.single.name, 'featured.png');
     expect(restored.photos.single.bytes, orderedEquals(_testPhotoBytes));
+
+    await store.saveShellState(
+      const AppShellState(selectedIndex: 2, isPosting: true),
+    );
+    final shellState = await store.loadShellState();
+    expect(shellState.selectedIndex, 2);
+    expect(shellState.isPosting, isTrue);
 
     await store.clear();
     expect(await store.load(), isNull);
@@ -148,6 +157,16 @@ void main() {
     expect(find.text('Moving sale'), findsOneWidget);
     expect(find.text('Furniture'), findsOneWidget);
     expect(find.text('Camping'), findsOneWidget);
+  });
+
+  testWidgets('location step restores apartment or unit details', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildPostForm(draft: buildDraft(currentStep: 2)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Location'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Apt 4B'), findsOneWidget);
   });
 
   testWidgets('field changes autosave after a short pause', (tester) async {

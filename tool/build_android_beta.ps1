@@ -33,7 +33,8 @@ try {
 
     Write-Host ''
     Write-Host 'Building signed BuyMour beta 1.0.0 (2)...'
-    flutter build apk --release
+    flutter build apk --release `
+        --dart-define="BUYMOUR_PLACES_API_KEY=$env:BUYMOUR_ANDROID_MAPS_API_KEY"
     if ($LASTEXITCODE -ne 0) {
         throw 'Flutter release build failed.'
     }
