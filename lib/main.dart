@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:google_places_sdk_plus/google_places_sdk_plus.dart' as places;
+import 'package:geolocator/geolocator.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -334,6 +336,113 @@ class Sale {
     return data;
   }
 }
+
+enum SaleDateFilter { any, today, tomorrow, thisWeekend }
+
+class ShopperFilters {
+  const ShopperFilters({
+    this.saleTypes = const {},
+    this.categories = const {},
+    this.date = SaleDateFilter.any,
+    this.maxDistanceMiles,
+  });
+
+  final Set<String> saleTypes;
+  final Set<String> categories;
+  final SaleDateFilter date;
+  final double? maxDistanceMiles;
+
+  bool get isEmpty => activeCount == 0;
+
+  int get activeCount =>
+      saleTypes.length +
+      categories.length +
+      (date == SaleDateFilter.any ? 0 : 1) +
+      (maxDistanceMiles == null ? 0 : 1);
+
+  ShopperFilters withoutDistance() =>
+      ShopperFilters(saleTypes: saleTypes, categories: categories, date: date);
+}
+
+List<Sale> filterSales(
+  List<Sale> sales,
+  ShopperFilters filters, {
+  required DateTime now,
+  LatLng? shopperLocation,
+}) {
+  return sales
+      .where((sale) {
+        if (filters.saleTypes.isNotEmpty &&
+            !filters.saleTypes.contains(sale.type)) {
+          return false;
+        }
+        if (filters.categories.isNotEmpty &&
+            !sale.categories.any(filters.categories.contains)) {
+          return false;
+        }
+        if (!_saleMatchesDate(sale, filters.date, now)) return false;
+
+        final maxDistance = filters.maxDistanceMiles;
+        if (maxDistance != null) {
+          if (shopperLocation == null || !sale.hasLocation) return false;
+          if (_distanceMiles(shopperLocation, sale.location) > maxDistance) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .toList(growable: false);
+}
+
+bool _saleMatchesDate(Sale sale, SaleDateFilter filter, DateTime now) {
+  if (filter == SaleDateFilter.any) return true;
+  final today = dateOnly(now);
+  late final DateTime rangeStart;
+  late final DateTime rangeEnd;
+  switch (filter) {
+    case SaleDateFilter.any:
+      return true;
+    case SaleDateFilter.today:
+      rangeStart = today;
+      rangeEnd = today;
+    case SaleDateFilter.tomorrow:
+      rangeStart = today.add(const Duration(days: 1));
+      rangeEnd = rangeStart;
+    case SaleDateFilter.thisWeekend:
+      if (today.weekday == DateTime.sunday) {
+        rangeStart = today.subtract(const Duration(days: 1));
+      } else {
+        rangeStart = today.add(
+          Duration(days: (DateTime.saturday - today.weekday) % 7),
+        );
+      }
+      rangeEnd = rangeStart.add(const Duration(days: 1));
+  }
+
+  return sale.effectiveSchedule.any((day) {
+    final saleDay = dateOnly(day.startsAt);
+    return !saleDay.isBefore(rangeStart) && !saleDay.isAfter(rangeEnd);
+  });
+}
+
+double _distanceMiles(LatLng from, LatLng to) {
+  const earthRadiusMiles = 3958.8;
+  final latitudeDelta = _degreesToRadians(to.latitude - from.latitude);
+  final longitudeDelta = _degreesToRadians(to.longitude - from.longitude);
+  final fromLatitude = _degreesToRadians(from.latitude);
+  final toLatitude = _degreesToRadians(to.latitude);
+  final haversine =
+      math.sin(latitudeDelta / 2) * math.sin(latitudeDelta / 2) +
+      math.cos(fromLatitude) *
+          math.cos(toLatitude) *
+          math.sin(longitudeDelta / 2) *
+          math.sin(longitudeDelta / 2);
+  return earthRadiusMiles *
+      2 *
+      math.atan2(math.sqrt(haversine), math.sqrt(1 - haversine));
+}
+
+double _degreesToRadians(double degrees) => degrees * math.pi / 180;
 
 class SelectedPhoto {
   const SelectedPhoto.local({required this.file, required this.bytes})
@@ -678,6 +787,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
   bool isPosting = false;
+  ShopperFilters shopperFilters = const ShopperFilters();
+  LatLng? shopperLocation;
   final postSaleKey = GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
   bool draftLoaded = false;
@@ -777,6 +888,72 @@ class _HomeScreenState extends State<HomeScreen> {
       hasReceivedServerSales = false;
       salesStream = createSalesStream();
     });
+  }
+
+  Future<void> openShopperFilters(List<Sale> availableSales) async {
+    final saleTypes = availableSales.map((sale) => sale.type).toSet().toList()
+      ..sort();
+    final categories =
+        availableSales.expand((sale) => sale.categories).toSet().toList()
+          ..sort();
+    final nextFilters = await showModalBottomSheet<ShopperFilters>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => ShopperFilterSheet(
+        initialFilters: shopperFilters,
+        saleTypes: saleTypes,
+        categories: categories,
+      ),
+    );
+    if (nextFilters == null || !mounted) return;
+
+    var appliedFilters = nextFilters;
+    if (nextFilters.maxDistanceMiles != null && shopperLocation == null) {
+      final location = await getShopperLocation();
+      if (!mounted) return;
+      if (location == null) {
+        appliedFilters = nextFilters.withoutDistance();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Distance was not applied. Allow location access to filter nearby sales.',
+            ),
+          ),
+        );
+      } else {
+        shopperLocation = location;
+      }
+    }
+
+    setState(() => shopperFilters = appliedFilters);
+  }
+
+  Future<LatLng?> getShopperLocation() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return null;
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return null;
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.low,
+        ),
+      );
+      return LatLng(position.latitude, position.longitude);
+    } catch (error) {
+      debugPrint('Could not get shopper location: $error');
+      return null;
+    }
+  }
+
+  void clearShopperFilters() {
+    setState(() => shopperFilters = const ShopperFilters());
   }
 
   Future<void> saveSale(Sale sale, List<SelectedPhoto> photos) async {
@@ -938,6 +1115,12 @@ class _HomeScreenState extends State<HomeScreen> {
           final bStart = b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
           return aStart.compareTo(bStart);
         });
+        final filteredSales = filterSales(
+          visibleSales,
+          shopperFilters,
+          now: now,
+          shopperLocation: shopperLocation,
+        );
 
         final isLoading =
             snapshot.connectionState == ConnectionState.waiting &&
@@ -966,14 +1149,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
         final pages = [
           SalesListScreen(
-            sales: visibleSales,
+            sales: filteredSales,
+            hasUpcomingSales: visibleSales.isNotEmpty,
+            filters: shopperFilters,
+            onOpenFilters: () => openShopperFilters(visibleSales),
+            onClearFilters: clearShopperFilters,
+            onFiltersChanged: (filters) =>
+                setState(() => shopperFilters = filters),
             isLoading: isLoading,
             isOffline: isOffline,
             error: snapshot.error,
             onRetry: retrySales,
           ),
           MapScreen(
-            sales: visibleSales,
+            sales: filteredSales,
+            hasUpcomingSales: visibleSales.isNotEmpty,
+            filters: shopperFilters,
+            onOpenFilters: () => openShopperFilters(visibleSales),
+            onClearFilters: clearShopperFilters,
             isLoading: isLoading,
             isOffline: isOffline,
             error: snapshot.error,
@@ -1129,6 +1322,12 @@ class FeedbackPrivacyScreen extends StatelessWidget {
                 'Listings are stored in Firebase. Uploaded photos are stored with the listing and are removed when you permanently delete that listing.',
           ),
           const _PrivacyItem(
+            icon: Icons.near_me_outlined,
+            title: 'Nearby sales',
+            text:
+                'BuyMour asks for your device location only if you choose a distance filter. Your current location is used on your device to compare distances and is not added to your listing or stored in Firebase.',
+          ),
+          const _PrivacyItem(
             icon: Icons.analytics_outlined,
             title: 'Beta measurement',
             text:
@@ -1200,6 +1399,10 @@ class MapScreen extends StatefulWidget {
   const MapScreen({
     super.key,
     required this.sales,
+    this.hasUpcomingSales = false,
+    this.filters = const ShopperFilters(),
+    this.onOpenFilters,
+    this.onClearFilters,
     required this.isLoading,
     required this.isOffline,
     required this.error,
@@ -1207,6 +1410,10 @@ class MapScreen extends StatefulWidget {
   });
 
   final List<Sale> sales;
+  final bool hasUpcomingSales;
+  final ShopperFilters filters;
+  final VoidCallback? onOpenFilters;
+  final VoidCallback? onClearFilters;
   final bool isLoading;
   final bool isOffline;
   final Object? error;
@@ -1368,10 +1575,23 @@ class _MapScreenState extends State<MapScreen> {
               onAction: widget.onRetry,
             )
           else if (widget.sales.isEmpty)
-            const _MapStatusCard(
-              icon: Icons.location_off_outlined,
-              title: 'No upcoming sales yet',
-              message: 'Newly posted sales will appear here.',
+            _MapStatusCard(
+              top: 72,
+              icon: widget.filters.isEmpty || !widget.hasUpcomingSales
+                  ? Icons.location_off_outlined
+                  : Icons.filter_alt_off_outlined,
+              title: widget.filters.isEmpty || !widget.hasUpcomingSales
+                  ? 'No upcoming sales yet'
+                  : 'No sales match these filters',
+              message: widget.filters.isEmpty || !widget.hasUpcomingSales
+                  ? 'Newly posted sales will appear here.'
+                  : 'Try changing or clearing your filters.',
+              actionLabel: widget.filters.isEmpty || !widget.hasUpcomingSales
+                  ? null
+                  : 'Clear filters',
+              onAction: widget.filters.isEmpty || !widget.hasUpcomingSales
+                  ? null
+                  : widget.onClearFilters,
             )
           else ...[
             if (widget.isOffline || widget.error != null)
@@ -1425,6 +1645,15 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
           ],
+          Positioned(
+            top: 12,
+            left: 12,
+            child: _FilterButton(
+              activeCount: widget.filters.activeCount,
+              onPressed: widget.onOpenFilters,
+              compact: true,
+            ),
+          ),
           const Positioned(top: 12, right: 12, child: _MapInfoButton()),
         ],
       ),
@@ -1567,6 +1796,7 @@ class _MapStatusCard extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.showProgress = false,
+    this.top = 72,
   });
 
   final IconData icon;
@@ -1575,13 +1805,14 @@ class _MapStatusCard extends StatelessWidget {
   final String? actionLabel;
   final VoidCallback? onAction;
   final bool showProgress;
+  final double top;
 
   @override
   Widget build(BuildContext context) {
     return Positioned(
       left: 16,
       right: 16,
-      top: 16,
+      top: top,
       child: Card(
         elevation: 4,
         child: Padding(
@@ -1625,10 +1856,313 @@ class _MapStatusCard extends StatelessWidget {
   }
 }
 
+class _FilterButton extends StatelessWidget {
+  const _FilterButton({
+    required this.activeCount,
+    required this.onPressed,
+    this.compact = false,
+  });
+
+  final int activeCount;
+  final VoidCallback? onPressed;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final button = compact
+        ? Material(
+            color: Colors.white,
+            elevation: 3,
+            shape: const CircleBorder(),
+            child: IconButton(
+              key: const Key('map-filter-button'),
+              tooltip: 'Filter sales',
+              onPressed: onPressed,
+              icon: const Icon(Icons.tune),
+            ),
+          )
+        : TextButton.icon(
+            key: const Key('sales-filter-button'),
+            onPressed: onPressed,
+            icon: const Icon(Icons.tune),
+            label: const Text('Filters'),
+          );
+    return Badge.count(
+      count: activeCount,
+      isLabelVisible: activeCount > 0,
+      child: button,
+    );
+  }
+}
+
+String saleDateFilterLabel(SaleDateFilter filter) => switch (filter) {
+  SaleDateFilter.any => 'Any date',
+  SaleDateFilter.today => 'Today',
+  SaleDateFilter.tomorrow => 'Tomorrow',
+  SaleDateFilter.thisWeekend => 'This weekend',
+};
+
+class _ActiveFilterChips extends StatelessWidget {
+  const _ActiveFilterChips({
+    required this.filters,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final ShopperFilters filters;
+  final ValueChanged<ShopperFilters> onChanged;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final chips = <Widget>[
+      for (final type in filters.saleTypes)
+        InputChip(
+          label: Text(type),
+          onDeleted: () => onChanged(
+            ShopperFilters(
+              saleTypes: {...filters.saleTypes}..remove(type),
+              categories: filters.categories,
+              date: filters.date,
+              maxDistanceMiles: filters.maxDistanceMiles,
+            ),
+          ),
+        ),
+      for (final category in filters.categories)
+        InputChip(
+          label: Text(category),
+          onDeleted: () => onChanged(
+            ShopperFilters(
+              saleTypes: filters.saleTypes,
+              categories: {...filters.categories}..remove(category),
+              date: filters.date,
+              maxDistanceMiles: filters.maxDistanceMiles,
+            ),
+          ),
+        ),
+      if (filters.date != SaleDateFilter.any)
+        InputChip(
+          label: Text(saleDateFilterLabel(filters.date)),
+          onDeleted: () => onChanged(
+            ShopperFilters(
+              saleTypes: filters.saleTypes,
+              categories: filters.categories,
+              maxDistanceMiles: filters.maxDistanceMiles,
+            ),
+          ),
+        ),
+      if (filters.maxDistanceMiles != null)
+        InputChip(
+          label: Text('${filters.maxDistanceMiles!.round()} miles'),
+          onDeleted: () => onChanged(filters.withoutDistance()),
+        ),
+    ];
+
+    return SizedBox(
+      height: 52,
+      child: ListView.separated(
+        key: const Key('active-filter-chips'),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        scrollDirection: Axis.horizontal,
+        itemCount: chips.length + 1,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) => index == chips.length
+            ? TextButton(onPressed: onClear, child: const Text('Clear all'))
+            : chips[index],
+      ),
+    );
+  }
+}
+
+class ShopperFilterSheet extends StatefulWidget {
+  const ShopperFilterSheet({
+    super.key,
+    required this.initialFilters,
+    required this.saleTypes,
+    required this.categories,
+  });
+
+  final ShopperFilters initialFilters;
+  final List<String> saleTypes;
+  final List<String> categories;
+
+  @override
+  State<ShopperFilterSheet> createState() => _ShopperFilterSheetState();
+}
+
+class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
+  late Set<String> saleTypes;
+  late Set<String> categories;
+  late SaleDateFilter date;
+  double? maxDistanceMiles;
+
+  @override
+  void initState() {
+    super.initState();
+    saleTypes = {...widget.initialFilters.saleTypes};
+    categories = {...widget.initialFilters.categories};
+    date = widget.initialFilters.date;
+    maxDistanceMiles = widget.initialFilters.maxDistanceMiles;
+  }
+
+  ShopperFilters get currentFilters => ShopperFilters(
+    saleTypes: saleTypes,
+    categories: categories,
+    date: date,
+    maxDistanceMiles: maxDistanceMiles,
+  );
+
+  void toggle(Set<String> values, String value, bool selected) {
+    setState(() => selected ? values.add(value) : values.remove(value));
+  }
+
+  void reset() {
+    setState(() {
+      saleTypes.clear();
+      categories.clear();
+      date = SaleDateFilter.any;
+      maxDistanceMiles = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Filter sales',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                ),
+              ),
+              TextButton(onPressed: reset, child: const Text('Reset')),
+              IconButton(
+                tooltip: 'Close filters',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _FilterSectionTitle('When'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final option in SaleDateFilter.values)
+                        ChoiceChip(
+                          label: Text(saleDateFilterLabel(option)),
+                          selected: date == option,
+                          onSelected: (_) => setState(() => date = option),
+                        ),
+                    ],
+                  ),
+                  if (widget.saleTypes.isNotEmpty) ...[
+                    const _FilterSectionTitle('Sale type'),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final type in widget.saleTypes)
+                          FilterChip(
+                            label: Text(type),
+                            selected: saleTypes.contains(type),
+                            onSelected: (selected) =>
+                                toggle(saleTypes, type, selected),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (widget.categories.isNotEmpty) ...[
+                    const _FilterSectionTitle('Items'),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final category in widget.categories)
+                          FilterChip(
+                            label: Text(category),
+                            selected: categories.contains(category),
+                            onSelected: (selected) =>
+                                toggle(categories, category, selected),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const _FilterSectionTitle('Distance'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final miles in <double?>[null, 5, 10, 25, 50])
+                        ChoiceChip(
+                          label: Text(
+                            miles == null
+                                ? 'Any distance'
+                                : '${miles.round()} mi',
+                          ),
+                          selected: maxDistanceMiles == miles,
+                          onSelected: (_) =>
+                              setState(() => maxDistanceMiles = miles),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'BuyMour asks for your location only when you apply a distance filter.',
+                    style: TextStyle(color: Color(0xFF686572)),
+                  ),
+                  const SizedBox(height: 22),
+                ],
+              ),
+            ),
+          ),
+          FilledButton(
+            key: const Key('apply-sale-filters'),
+            onPressed: () => Navigator.pop(context, currentFilters),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+            child: const Text('Show results'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FilterSectionTitle extends StatelessWidget {
+  const _FilterSectionTitle(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 20, bottom: 8),
+      child: Text(
+        text,
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+      ),
+    );
+  }
+}
+
 class SalesListScreen extends StatelessWidget {
   const SalesListScreen({
     super.key,
     required this.sales,
+    this.hasUpcomingSales = false,
+    this.filters = const ShopperFilters(),
+    this.onOpenFilters,
+    this.onClearFilters,
+    this.onFiltersChanged,
     required this.isLoading,
     required this.isOffline,
     required this.error,
@@ -1636,6 +2170,11 @@ class SalesListScreen extends StatelessWidget {
   });
 
   final List<Sale> sales;
+  final bool hasUpcomingSales;
+  final ShopperFilters filters;
+  final VoidCallback? onOpenFilters;
+  final VoidCallback? onClearFilters;
+  final ValueChanged<ShopperFilters>? onFiltersChanged;
   final bool isLoading;
   final bool isOffline;
   final Object? error;
@@ -1668,10 +2207,20 @@ class SalesListScreen extends StatelessWidget {
         onAction: onRetry,
       );
     } else if (sales.isEmpty) {
-      body = const _SalesStateView(
-        icon: Icons.storefront_outlined,
-        title: 'No upcoming sales yet',
-        message: 'Newly posted sales will appear here.',
+      body = _SalesStateView(
+        icon: filters.isEmpty || !hasUpcomingSales
+            ? Icons.storefront_outlined
+            : Icons.filter_alt_off_outlined,
+        title: filters.isEmpty || !hasUpcomingSales
+            ? 'No upcoming sales yet'
+            : 'No sales match these filters',
+        message: filters.isEmpty || !hasUpcomingSales
+            ? 'Newly posted sales will appear here.'
+            : 'Try changing or clearing your filters.',
+        actionLabel: filters.isEmpty || !hasUpcomingSales
+            ? null
+            : 'Clear filters',
+        onAction: filters.isEmpty || !hasUpcomingSales ? null : onClearFilters,
       );
     } else {
       body = Column(
@@ -1707,9 +2256,25 @@ class SalesListScreen extends StatelessWidget {
           'Upcoming sales',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
-        actions: const [BetaInfoButton()],
+        actions: [
+          _FilterButton(
+            activeCount: filters.activeCount,
+            onPressed: onOpenFilters,
+          ),
+          const BetaInfoButton(),
+        ],
       ),
-      body: body,
+      body: Column(
+        children: [
+          if (!filters.isEmpty && onFiltersChanged != null)
+            _ActiveFilterChips(
+              filters: filters,
+              onChanged: onFiltersChanged!,
+              onClear: onClearFilters,
+            ),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }

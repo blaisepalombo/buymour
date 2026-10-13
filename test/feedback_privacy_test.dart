@@ -14,6 +14,17 @@ void main() {
     expect(find.text('Public sale information'), findsOneWidget);
 
     await tester.scrollUntilVisible(
+      find.text('Nearby sales'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Nearby sales'), findsOneWidget);
+    expect(
+      find.textContaining('only if you choose a distance filter'),
+      findsOneWidget,
+    );
+
+    await tester.scrollUntilVisible(
       find.text('Beta measurement'),
       300,
       scrollable: find.byType(Scrollable).first,
