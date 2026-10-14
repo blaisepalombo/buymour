@@ -201,8 +201,6 @@ void main() {
       BitmapDescriptor.hueYellow,
     );
     expect(mapPinSaleType('Something new'), 'Other');
-    expect(mapMarkerIconForSaleType('Community sale'), Icons.groups_outlined);
-    expect(mapMarkerIconForSaleType('Something new'), Icons.sell_outlined);
   });
 
   testWidgets('map pin legend explains colors used by visible sales', (
@@ -274,9 +272,34 @@ void main() {
     expect(find.text('Sat, Oct 10, 2026 · 8:00 AM–2:00 PM'), findsOneWidget);
     expect(find.text('123 Main Street'), findsOneWidget);
     expect(find.text('Garage sale'), findsOneWidget);
+    expect(
+      find.byKey(const Key('sale-type-symbol-Garage sale')),
+      findsOneWidget,
+    );
     expect(find.text('Furniture'), findsOneWidget);
     expect(find.text('About this sale'), findsOneWidget);
     expect(find.text('Get directions'), findsOneWidget);
+  });
+
+  testWidgets('sales cards label the sale type with its custom symbol', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SaleCard(
+            sale: detailSale(type: 'Moving sale'),
+            onTap: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Moving sale'), findsOneWidget);
+    expect(
+      find.byKey(const Key('sale-type-symbol-Moving sale')),
+      findsNWidgets(2),
+    );
   });
 
   test('directions links target the selected service', () {

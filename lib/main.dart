@@ -1862,16 +1862,216 @@ Color mapMarkerColorForSaleType(String saleType) {
   };
 }
 
-IconData mapMarkerIconForSaleType(String saleType) {
-  return switch (mapPinSaleType(saleType)) {
-    'Garage sale' => Icons.garage_outlined,
-    'Yard sale' => Icons.grass,
-    'Estate sale' => Icons.home_work_outlined,
-    'Community sale' => Icons.groups_outlined,
-    'Moving sale' => Icons.local_shipping_outlined,
-    'Church sale' => Icons.church_outlined,
-    _ => Icons.sell_outlined,
-  };
+class SaleTypeSymbol extends StatelessWidget {
+  const SaleTypeSymbol({
+    super.key,
+    required this.saleType,
+    required this.color,
+    this.size = 24,
+  });
+
+  final String saleType;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      key: Key('sale-type-symbol-${mapPinSaleType(saleType)}'),
+      dimension: size,
+      child: CustomPaint(
+        painter: _SaleTypeSymbolPainter(saleType: saleType, color: color),
+      ),
+    );
+  }
+}
+
+class _SaleTypeSymbolPainter extends CustomPainter {
+  const _SaleTypeSymbolPainter({required this.saleType, required this.color});
+
+  final String saleType;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _paintSaleTypeSymbol(canvas, Offset.zero & size, saleType, color);
+  }
+
+  @override
+  bool shouldRepaint(_SaleTypeSymbolPainter oldDelegate) =>
+      saleType != oldDelegate.saleType || color != oldDelegate.color;
+}
+
+void _paintSaleTypeSymbol(
+  Canvas canvas,
+  Rect bounds,
+  String saleType,
+  Color color,
+) {
+  final scale = math.min(bounds.width, bounds.height) / 24;
+  final origin = Offset(
+    bounds.left + (bounds.width - 24 * scale) / 2,
+    bounds.top + (bounds.height - 24 * scale) / 2,
+  );
+  canvas.save();
+  canvas.translate(origin.dx, origin.dy);
+  canvas.scale(scale);
+
+  final stroke = Paint()
+    ..color = color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.9
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..isAntiAlias = true;
+  final fill = Paint()
+    ..color = color
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+
+  switch (mapPinSaleType(saleType)) {
+    case 'Garage sale':
+      canvas.drawPath(
+        Path()
+          ..moveTo(3, 8)
+          ..lineTo(12, 3)
+          ..lineTo(21, 8),
+        stroke,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(5, 8, 19, 21),
+          const Radius.circular(1.5),
+        ),
+        stroke,
+      );
+      canvas.drawRect(const Rect.fromLTRB(7.5, 11, 16.5, 21), stroke);
+      canvas.drawLine(
+        const Offset(7.5, 14.3),
+        const Offset(16.5, 14.3),
+        stroke,
+      );
+      canvas.drawLine(
+        const Offset(7.5, 17.6),
+        const Offset(16.5, 17.6),
+        stroke,
+      );
+    case 'Yard sale':
+      canvas.drawPath(
+        Path()
+          ..moveTo(12, 21)
+          ..cubicTo(12, 16, 12, 11, 12, 5),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(12, 10)
+          ..cubicTo(8, 10, 5, 8, 4, 5)
+          ..cubicTo(8, 4, 11, 6, 12, 10)
+          ..close(),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(12, 14)
+          ..cubicTo(16, 14, 19, 11, 20, 8)
+          ..cubicTo(16, 8, 13, 10, 12, 14)
+          ..close(),
+        stroke,
+      );
+      canvas.drawLine(const Offset(6, 21), const Offset(18, 21), stroke);
+    case 'Estate sale':
+      canvas.drawPath(
+        Path()
+          ..moveTo(3, 10)
+          ..lineTo(12, 3)
+          ..lineTo(21, 10),
+        stroke,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(5, 9, 19, 21),
+          const Radius.circular(1),
+        ),
+        stroke,
+      );
+      canvas.drawRect(const Rect.fromLTRB(10, 15, 14, 21), stroke);
+      canvas.drawRect(const Rect.fromLTRB(7, 12, 10, 15), stroke);
+      canvas.drawRect(const Rect.fromLTRB(14, 12, 17, 15), stroke);
+    case 'Community sale':
+      canvas.drawCircle(const Offset(12, 7), 2.5, stroke);
+      canvas.drawCircle(const Offset(5.5, 9.5), 2, stroke);
+      canvas.drawCircle(const Offset(18.5, 9.5), 2, stroke);
+      canvas.drawPath(
+        Path()
+          ..moveTo(7, 20)
+          ..cubicTo(7.5, 15.5, 9.2, 13.5, 12, 13.5)
+          ..cubicTo(14.8, 13.5, 16.5, 15.5, 17, 20),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(2.5, 19)
+          ..cubicTo(2.8, 15.5, 4, 14, 6, 14),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(21.5, 19)
+          ..cubicTo(21.2, 15.5, 20, 14, 18, 14),
+        stroke,
+      );
+    case 'Moving sale':
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(2.5, 7, 14, 17.5),
+          const Radius.circular(1.2),
+        ),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(14, 10)
+          ..lineTo(18.5, 10)
+          ..lineTo(21.5, 14)
+          ..lineTo(21.5, 17.5)
+          ..lineTo(14, 17.5)
+          ..close(),
+        stroke,
+      );
+      canvas.drawLine(const Offset(17, 10.5), const Offset(17, 14), stroke);
+      canvas.drawLine(const Offset(17, 14), const Offset(21, 14), stroke);
+      canvas.drawCircle(const Offset(7, 19), 2, fill);
+      canvas.drawCircle(const Offset(18, 19), 2, fill);
+    case 'Church sale':
+      canvas.drawPath(
+        Path()
+          ..moveTo(5, 21)
+          ..lineTo(5, 10)
+          ..lineTo(12, 5)
+          ..lineTo(19, 10)
+          ..lineTo(19, 21)
+          ..close(),
+        stroke,
+      );
+      canvas.drawRect(const Rect.fromLTRB(10, 15, 14, 21), stroke);
+      canvas.drawLine(const Offset(12, 1.5), const Offset(12, 7), stroke);
+      canvas.drawLine(const Offset(9.5, 3.5), const Offset(14.5, 3.5), stroke);
+    default:
+      canvas.drawPath(
+        Path()
+          ..moveTo(3, 6)
+          ..lineTo(13.5, 3)
+          ..lineTo(21, 10.5)
+          ..lineTo(11, 20.5)
+          ..lineTo(3.5, 13)
+          ..close(),
+        stroke,
+      );
+      canvas.drawCircle(const Offset(8, 8), 1.4, fill);
+  }
+
+  canvas.restore();
 }
 
 Future<BitmapDescriptor> createMapMarkerIcon(
@@ -1914,21 +2114,12 @@ Future<BitmapDescriptor> createMapMarkerIcon(
       ..strokeWidth = selected ? 5 : 3,
   );
 
-  final markerIcon = mapMarkerIconForSaleType(saleType);
-  final painter = TextPainter(
-    text: TextSpan(
-      text: String.fromCharCode(markerIcon.codePoint),
-      style: TextStyle(
-        color: Colors.white,
-        fontSize: 31,
-        fontWeight: FontWeight.w900,
-        fontFamily: markerIcon.fontFamily,
-        package: markerIcon.fontPackage,
-      ),
-    ),
-    textDirection: TextDirection.ltr,
-  )..layout();
-  painter.paint(canvas, Offset((width - painter.width) / 2, 22));
+  _paintSaleTypeSymbol(
+    canvas,
+    const Rect.fromLTWH(25, 22, 34, 34),
+    saleType,
+    Colors.white,
+  );
 
   final image = await recorder.endRecording().toImage(
     width.toInt(),
@@ -2004,7 +2195,7 @@ class _MapPinLegend extends StatelessWidget {
                     _MapPinLegendRow(
                       label: type,
                       color: mapMarkerColorForSaleType(type),
-                      icon: mapMarkerIconForSaleType(type),
+                      saleType: type,
                     ),
                   if (hasSelection)
                     const _MapPinLegendRow(
@@ -2026,12 +2217,14 @@ class _MapPinLegendRow extends StatelessWidget {
   const _MapPinLegendRow({
     required this.label,
     required this.color,
-    required this.icon,
-  });
+    this.saleType,
+    this.icon,
+  }) : assert(saleType != null || icon != null);
 
   final String label;
   final Color color;
-  final IconData icon;
+  final String? saleType;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -2044,7 +2237,13 @@ class _MapPinLegendRow extends StatelessWidget {
             height: 20,
             alignment: Alignment.center,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            child: Icon(icon, color: Colors.white, size: 13),
+            child: saleType == null
+                ? Icon(icon, color: Colors.white, size: 13)
+                : SaleTypeSymbol(
+                    saleType: saleType!,
+                    color: Colors.white,
+                    size: 13,
+                  ),
           ),
           const SizedBox(width: 7),
           Flexible(child: Text(label)),
@@ -2128,7 +2327,9 @@ class _MapSalePreviewCard extends StatelessWidget {
                           fontWeight: FontWeight.w900,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 3),
+                      SaleTypeLabel(saleType: sale.type),
+                      const SizedBox(height: 3),
                       DailyScheduleView(
                         schedule: sale.effectiveSchedule,
                         fallbackText: sale.time,
@@ -3373,7 +3574,13 @@ class SaleCard extends StatelessWidget {
                   child: sale.photoUrls.isEmpty
                       ? ColoredBox(
                           color: sale.color.withValues(alpha: .15),
-                          child: Icon(Icons.sell, color: sale.color, size: 34),
+                          child: Center(
+                            child: SaleTypeSymbol(
+                              saleType: sale.type,
+                              color: mapMarkerColorForSaleType(sale.type),
+                              size: 38,
+                            ),
+                          ),
                         )
                       : Image.network(
                           sale.photoUrls.first,
@@ -3402,7 +3609,9 @@ class SaleCard extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 3),
+                    SaleTypeLabel(saleType: sale.type),
+                    const SizedBox(height: 3),
                     DailyScheduleView(
                       schedule: sale.effectiveSchedule,
                       fallbackText: sale.time,
@@ -3424,6 +3633,41 @@ class SaleCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class SaleTypeLabel extends StatelessWidget {
+  const SaleTypeLabel({super.key, required this.saleType, this.compact = true});
+
+  final String saleType;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = mapMarkerColorForSaleType(saleType);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SaleTypeSymbol(
+          saleType: saleType,
+          color: color,
+          size: compact ? 15 : 18,
+        ),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            mapPinSaleType(saleType),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: color,
+              fontSize: compact ? 12 : 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -3464,7 +3708,13 @@ class SaleDetailScreen extends StatelessWidget {
             text: sale.displayAddress,
           ),
           const SizedBox(height: 12),
-          DetailRow(icon: mapMarkerIconForSaleType(sale.type), text: sale.type),
+          DetailRow(
+            leading: SaleTypeSymbol(
+              saleType: sale.type,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            text: sale.type,
+          ),
           const SizedBox(height: 20),
           Wrap(
             spacing: 8,
@@ -3899,16 +4149,18 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
 }
 
 class DetailRow extends StatelessWidget {
-  const DetailRow({super.key, required this.icon, required this.text});
+  const DetailRow({super.key, this.icon, this.leading, required this.text})
+    : assert(icon != null || leading != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final Widget? leading;
   final String text;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, color: Theme.of(context).colorScheme.primary),
+        leading ?? Icon(icon, color: Theme.of(context).colorScheme.primary),
         const SizedBox(width: 12),
         Expanded(
           child: Text(
