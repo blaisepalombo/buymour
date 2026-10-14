@@ -8,9 +8,16 @@ void main() {
   ) async {
     await tester.pumpWidget(const MaterialApp(home: FeedbackPrivacyScreen()));
 
-    expect(find.text('Feedback & privacy'), findsOneWidget);
+    expect(find.text('Settings & privacy'), findsOneWidget);
+    expect(find.text('Directions app'), findsOneWidget);
     expect(find.text('Help shape BuyMour'), findsOneWidget);
     expect(find.text('Account'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Public sale information'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Public sale information'), findsOneWidget);
 
     await tester.scrollUntilVisible(
@@ -76,9 +83,9 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byTooltip('Feedback and privacy'));
+    await tester.tap(find.byTooltip('Settings and privacy'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Feedback & privacy'), findsOneWidget);
+    expect(find.text('Settings & privacy'), findsOneWidget);
   });
 }

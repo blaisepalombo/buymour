@@ -3,7 +3,35 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
-Sale detailSale({List<String> photoUrls = const []}) {
+class MemoryPreferenceStore extends SaleDraftStore {
+  final providers = <String, DirectionsProvider>{};
+
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<SaleDraft?> load() async => null;
+
+  @override
+  Future<void> save(SaleDraft draft) async {}
+
+  @override
+  Future<DirectionsProvider?> loadDirectionsProvider(String accountId) async =>
+      providers[accountId];
+
+  @override
+  Future<void> saveDirectionsProvider(
+    String accountId,
+    DirectionsProvider provider,
+  ) async {
+    providers[accountId] = provider;
+  }
+}
+
+Sale detailSale({
+  List<String> photoUrls = const [],
+  String type = 'Garage sale',
+}) {
   return Sale(
     id: 'sale-1',
     title: 'Neighborhood sale',
@@ -13,6 +41,7 @@ Sale detailSale({List<String> photoUrls = const []}) {
     categories: const ['Furniture', 'Tools'],
     color: const Color(0xFF6C4CF1),
     pinAlignment: Alignment.center,
+    type: type,
     latitude: 40.7608,
     longitude: -111.8910,
     startsAt: DateTime(2026, 10, 10, 8),
@@ -163,6 +192,57 @@ void main() {
     expect(find.text('About this sale'), findsOneWidget);
   });
 
+  test('map pin colors are stable and unknown types use the fallback', () {
+    expect(mapMarkerHueForSaleType('Garage sale'), BitmapDescriptor.hueViolet);
+    expect(mapMarkerHueForSaleType('Yard sale'), BitmapDescriptor.hueGreen);
+    expect(mapMarkerHueForSaleType('Estate sale'), BitmapDescriptor.hueOrange);
+    expect(
+      mapMarkerHueForSaleType('Something new'),
+      BitmapDescriptor.hueYellow,
+    );
+    expect(mapPinSaleType('Something new'), 'Other');
+  });
+
+  test('sale type labels capitalize Sale without changing stored values', () {
+    expect(saleTypeDisplayLabel('Garage sale'), 'Garage Sale');
+    expect(saleTypeDisplayLabel('Yard sale'), 'Yard Sale');
+    expect(saleTypeDisplayLabel('Estate sale'), 'Estate Sale');
+    expect(saleTypeDisplayLabel('Community sale'), 'Community Sale');
+    expect(saleTypeDisplayLabel('Moving sale'), 'Moving Sale');
+    expect(saleTypeDisplayLabel('Church sale'), 'Church Sale');
+    expect(saleTypeDisplayLabel('Other'), 'Other');
+    expect(mapPinSaleType('Garage sale'), 'Garage sale');
+  });
+
+  testWidgets('map pin legend explains colors used by visible sales', (
+    tester,
+  ) async {
+    await tester.pumpWidget(mapApp(detailSale(type: 'Estate sale')));
+
+    expect(find.text('Pin colors'), findsOneWidget);
+    expect(find.text('Estate Sale'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('map-pin-legend')));
+    await tester.pump();
+
+    expect(find.text('Estate Sale'), findsOneWidget);
+    expect(find.text('Garage Sale'), findsNothing);
+  });
+
+  testWidgets('selected map pin is identified in the legend', (tester) async {
+    await tester.pumpWidget(mapApp(detailSale()));
+
+    var map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    map.markers.single.onTap!();
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('map-pin-legend')));
+    await tester.pump();
+
+    expect(find.text('Outline = selected'), findsOneWidget);
+    map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    expect(map.markers.single.zIndexInt, 1);
+  });
+
   testWidgets('tapping elsewhere on the map dismisses the sale preview', (
     tester,
   ) async {
@@ -194,17 +274,127 @@ void main() {
     expect(find.byKey(const Key('map-sale-preview')), findsNothing);
   });
 
+  testWidgets('map sale preview loads the featured photo', (tester) async {
+    const featuredPhoto = 'https://example.com/featured.jpg';
+    await tester.pumpWidget(
+      mapApp(detailSale(photoUrls: const [featuredPhoto])),
+    );
+
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    map.markers.single.onTap!();
+    await tester.pump();
+
+    final image = tester.widget<Image>(
+      find.byKey(const Key('map-sale-featured-photo')),
+    );
+    expect((image.image as NetworkImage).url, featuredPhoto);
+  });
+
   testWidgets('sale detail shows shopper-critical information', (tester) async {
     await tester.pumpWidget(
       MaterialApp(home: SaleDetailScreen(sale: detailSale())),
     );
 
-    expect(find.text('Neighborhood sale'), findsNWidgets(2));
+    expect(find.text('Neighborhood sale'), findsOneWidget);
     expect(find.text('Sat, Oct 10, 2026 · 8:00 AM–2:00 PM'), findsOneWidget);
     expect(find.text('123 Main Street'), findsOneWidget);
+    expect(find.text('Garage Sale'), findsOneWidget);
+    expect(
+      find.byKey(const Key('sale-type-symbol-Garage sale')),
+      findsOneWidget,
+    );
     expect(find.text('Furniture'), findsOneWidget);
     expect(find.text('About this sale'), findsOneWidget);
     expect(find.text('Get directions'), findsOneWidget);
+  });
+
+  testWidgets('sales cards label the sale type with its custom symbol', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SaleCard(
+            sale: detailSale(type: 'Moving sale'),
+            onTap: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Moving Sale'), findsOneWidget);
+    expect(
+      find.byKey(const Key('sale-type-symbol-Moving sale')),
+      findsNWidgets(2),
+    );
+  });
+
+  test('directions links target the selected service', () {
+    final sale = detailSale();
+    expect(
+      directionsUriForProvider(DirectionsProvider.appleMaps, sale).host,
+      'maps.apple.com',
+    );
+    expect(
+      directionsUriForProvider(DirectionsProvider.googleMaps, sale).host,
+      'www.google.com',
+    );
+    expect(
+      directionsUriForProvider(DirectionsProvider.waze, sale).host,
+      'www.waze.com',
+    );
+  });
+
+  test('directions preference is remembered for each profile', () async {
+    final store = MemoryPreferenceStore();
+    final firstSession = DirectionsPreferences();
+    await firstSession.initialize(store, 'emily');
+    await firstSession.setProvider(DirectionsProvider.appleMaps);
+
+    final laterSession = DirectionsPreferences();
+    await laterSession.initialize(store, 'emily');
+    expect(laterSession.provider, DirectionsProvider.appleMaps);
+
+    final otherProfile = DirectionsPreferences();
+    await otherProfile.initialize(store, 'blaise');
+    expect(otherProfile.provider, isNull);
+  });
+
+  testWidgets('first directions tap asks and later taps use the saved choice', (
+    tester,
+  ) async {
+    final preferences = DirectionsPreferences();
+    Uri? launchedUri;
+    var launchCount = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SaleDetailScreen(
+          sale: detailSale(),
+          directionsPreferences: preferences,
+          directionsLauncher: (uri) async {
+            launchedUri = uri;
+            launchCount++;
+            return true;
+          },
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.text('Get directions'));
+    await tester.tap(find.text('Get directions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose directions app'), findsOneWidget);
+
+    await tester.tap(find.text('Apple Maps'));
+    await tester.pumpAndSettle();
+    expect(preferences.provider, DirectionsProvider.appleMaps);
+    expect(launchedUri?.host, 'maps.apple.com');
+    expect(launchCount, 1);
+
+    await tester.tap(find.text('Get directions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose directions app'), findsNothing);
+    expect(launchCount, 2);
   });
 
   testWidgets('sale detail shows the hours for every sale day', (tester) async {

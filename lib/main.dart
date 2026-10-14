@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
@@ -43,12 +44,17 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
   final draftBox = await Hive.openBox<dynamic>('saleDrafts');
+  final appStore = HiveSaleDraftStore(draftBox);
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   if (FirebaseAuth.instance.currentUser == null) {
     await FirebaseAuth.instance.signInAnonymously();
   }
+  await DirectionsPreferences.instance.initialize(
+    appStore,
+    FirebaseAuth.instance.currentUser!.uid,
+  );
   unawaited(PilotMeasurement.instance.record('pilot_app_open'));
-  runApp(BuymourApp(draftStore: HiveSaleDraftStore(draftBox)));
+  runApp(BuymourApp(draftStore: appStore));
 }
 
 class BuymourApp extends StatelessWidget {
@@ -151,13 +157,21 @@ String formatSaleDayHours(SaleDayHours day, {bool includeYear = true}) {
 bool saleScheduleUsesSameHours(List<SaleDayHours> schedule) {
   if (schedule.isEmpty) return false;
   final first = schedule.first;
-  return schedule.every(
-    (day) =>
-        day.startsAt.hour == first.startsAt.hour &&
-        day.startsAt.minute == first.startsAt.minute &&
-        day.endsAt.hour == first.endsAt.hour &&
-        day.endsAt.minute == first.endsAt.minute,
-  );
+  return schedule.every((day) => saleDaysUseSameHours(first, day));
+}
+
+bool saleDaysUseSameHours(SaleDayHours first, SaleDayHours second) {
+  return second.startsAt.hour == first.startsAt.hour &&
+      second.startsAt.minute == first.startsAt.minute &&
+      second.endsAt.hour == first.endsAt.hour &&
+      second.endsAt.minute == first.endsAt.minute;
+}
+
+bool saleDaysAreConsecutive(SaleDayHours first, SaleDayHours second) {
+  return dateOnly(
+        second.startsAt,
+      ).difference(dateOnly(first.startsAt)).inDays ==
+      1;
 }
 
 String formatSameHoursSchedule(List<SaleDayHours> schedule) {
@@ -173,11 +187,31 @@ String formatSameHoursSchedule(List<SaleDayHours> schedule) {
 
 List<String> formatSaleScheduleLines(List<SaleDayHours> schedule) {
   if (schedule.isEmpty) return const [];
-  if (schedule.length > 1 && saleScheduleUsesSameHours(schedule)) {
-    return [formatSameHoursSchedule(schedule)];
+  final ordered = [...schedule]
+    ..sort((first, second) => first.startsAt.compareTo(second.startsAt));
+  final groups = <List<SaleDayHours>>[];
+  var currentGroup = <SaleDayHours>[ordered.first];
+  for (final day in ordered.skip(1)) {
+    final previous = currentGroup.last;
+    if (saleDaysAreConsecutive(previous, day) &&
+        saleDaysUseSameHours(previous, day)) {
+      currentGroup.add(day);
+    } else {
+      groups.add(currentGroup);
+      currentGroup = [day];
+    }
   }
-  return schedule
-      .map((day) => formatSaleDayHours(day, includeYear: schedule.length == 1))
+  groups.add(currentGroup);
+
+  return groups
+      .map(
+        (group) => group.length > 1
+            ? formatSameHoursSchedule(group)
+            : formatSaleDayHours(
+                group.single,
+                includeYear: ordered.length == 1,
+              ),
+      )
       .toList(growable: false);
 }
 
@@ -640,6 +674,12 @@ abstract class SaleDraftStore {
   Future<void> clear();
   Future<AppShellState> loadShellState() async => const AppShellState();
   Future<void> saveShellState(AppShellState state) async {}
+  Future<DirectionsProvider?> loadDirectionsProvider(String accountId) async =>
+      null;
+  Future<void> saveDirectionsProvider(
+    String accountId,
+    DirectionsProvider provider,
+  ) async {}
 }
 
 class AppShellState {
@@ -690,6 +730,65 @@ class HiveSaleDraftStore implements SaleDraftStore {
     'selectedIndex': state.selectedIndex,
     'isPosting': state.isPosting,
   });
+
+  @override
+  Future<DirectionsProvider?> loadDirectionsProvider(String accountId) async {
+    final value = box.get('directionsProvider:$accountId');
+    return DirectionsProvider.values
+        .where((item) => item.name == value)
+        .firstOrNull;
+  }
+
+  @override
+  Future<void> saveDirectionsProvider(
+    String accountId,
+    DirectionsProvider provider,
+  ) => box.put('directionsProvider:$accountId', provider.name);
+}
+
+enum DirectionsProvider { appleMaps, googleMaps, waze }
+
+String directionsProviderLabel(DirectionsProvider provider) =>
+    switch (provider) {
+      DirectionsProvider.appleMaps => 'Apple Maps',
+      DirectionsProvider.googleMaps => 'Google Maps',
+      DirectionsProvider.waze => 'Waze',
+    };
+
+IconData directionsProviderIcon(DirectionsProvider provider) =>
+    switch (provider) {
+      DirectionsProvider.appleMaps => Icons.map_outlined,
+      DirectionsProvider.googleMaps => Icons.pin_drop_outlined,
+      DirectionsProvider.waze => Icons.directions_car_outlined,
+    };
+
+class DirectionsPreferences extends ChangeNotifier {
+  DirectionsPreferences();
+
+  static final instance = DirectionsPreferences();
+
+  SaleDraftStore? _store;
+  String? _accountId;
+  DirectionsProvider? _provider;
+
+  DirectionsProvider? get provider => _provider;
+
+  Future<void> initialize(SaleDraftStore store, String accountId) async {
+    _store = store;
+    _accountId = accountId;
+    _provider = await store.loadDirectionsProvider(accountId);
+    notifyListeners();
+  }
+
+  Future<void> setProvider(DirectionsProvider provider) async {
+    _provider = provider;
+    notifyListeners();
+    final store = _store;
+    final accountId = _accountId;
+    if (store != null && accountId != null) {
+      await store.saveDirectionsProvider(accountId, provider);
+    }
+  }
 }
 
 Widget selectedPhotoImage(SelectedPhoto photo, {BoxFit fit = BoxFit.cover}) {
@@ -756,9 +855,6 @@ String? postingValidationMessage({
   if (step == 3) {
     if (startsAt == null || endsAt == null) {
       return 'Choose the start and end date and time.';
-    }
-    if (schedule.length > 7) {
-      return 'Keep the sale to seven days or fewer.';
     }
     for (final day in schedule) {
       if (!day.endsAt.isAfter(day.startsAt)) {
@@ -1240,9 +1336,9 @@ class BetaInfoButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      tooltip: 'Feedback and privacy',
+      tooltip: 'Settings and privacy',
       onPressed: () => openFeedbackAndPrivacy(context),
-      icon: const Icon(Icons.info_outline),
+      icon: const Icon(Icons.settings_outlined),
     );
   }
 }
@@ -1273,81 +1369,117 @@ class FeedbackPrivacyScreen extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Feedback & privacy')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-        children: [
-          Icon(Icons.forum_outlined, size: 48, color: colorScheme.primary),
-          const SizedBox(height: 14),
-          const Text(
-            'Help shape BuyMour',
-            style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Found a bug or have an idea? Send it directly to the BuyMour beta team.',
-            style: TextStyle(fontSize: 16, height: 1.45),
-          ),
-          const SizedBox(height: 18),
-          FilledButton.icon(
-            onPressed: () => sendFeedback(context),
-            icon: const Icon(Icons.email_outlined),
-            label: const Text('Send beta feedback'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
+      appBar: AppBar(title: const Text('Settings & privacy')),
+      body: AnimatedBuilder(
+        animation: DirectionsPreferences.instance,
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          children: [
+            const Text(
+              'Preferences',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
             ),
-          ),
-          const SizedBox(height: 30),
-          const Text(
-            'Your privacy during the beta',
-            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 14),
-          const _PrivacyItem(
-            icon: Icons.person_outline,
-            title: 'Account',
-            text:
-                'BuyMour creates an anonymous Firebase account for this app installation. You do not need to provide a name, email address, or password to browse or post.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.public_outlined,
-            title: 'Public sale information',
-            text:
-                'Anything you add to a sale listing—including its title, description, categories, schedule, address, map location, and photos—is visible to other BuyMour users.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.photo_library_outlined,
-            title: 'Photos and listings',
-            text:
-                'Listings are stored in Firebase. Uploaded photos are stored with the listing and are removed when you permanently delete that listing.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.near_me_outlined,
-            title: 'Nearby sales',
-            text:
-                'BuyMour asks for your device location only if you choose a distance filter. Your current location is used on your device to compare distances and is not added to your listing or stored in Firebase.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.analytics_outlined,
-            title: 'Beta measurement',
-            text:
-                'BuyMour uses Firebase Analytics to record app opens, sale-detail opens, directions taps, and successful new listings. Firebase also supplies basic app, device, operating-system, session, and general-region information. Advertising identifiers and ad personalization are disabled. Analytics does not include listing titles, addresses, descriptions, photos, or confirmation that anyone attended a sale.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.email_outlined,
-            title: 'Feedback email',
-            text:
-                'The feedback button opens your email app. You choose what to send, and the email address you send from will be visible to beta@buymour.com.',
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Questions? Email beta@buymour.com',
-            style: TextStyle(
-              color: colorScheme.primary,
-              fontWeight: FontWeight.w700,
+            const SizedBox(height: 10),
+            Card(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                leading: const Icon(Icons.directions_outlined),
+                title: const Text(
+                  'Directions app',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  DirectionsPreferences.instance.provider == null
+                      ? 'Choose when you first get directions'
+                      : directionsProviderLabel(
+                          DirectionsPreferences.instance.provider!,
+                        ),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final provider = await showDirectionsProviderPicker(
+                    context,
+                    selected: DirectionsPreferences.instance.provider,
+                  );
+                  if (provider != null) {
+                    await DirectionsPreferences.instance.setProvider(provider);
+                  }
+                },
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 30),
+            Icon(Icons.forum_outlined, size: 48, color: colorScheme.primary),
+            const SizedBox(height: 14),
+            const Text(
+              'Help shape BuyMour',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Found a bug or have an idea? Send it directly to the BuyMour beta team.',
+              style: TextStyle(fontSize: 16, height: 1.45),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () => sendFeedback(context),
+              icon: const Icon(Icons.email_outlined),
+              label: const Text('Send beta feedback'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+            ),
+            const SizedBox(height: 30),
+            const Text(
+              'Your privacy during the beta',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 14),
+            const _PrivacyItem(
+              icon: Icons.person_outline,
+              title: 'Account',
+              text:
+                  'BuyMour creates an anonymous Firebase account for this app installation. You do not need to provide a name, email address, or password to browse or post.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.public_outlined,
+              title: 'Public sale information',
+              text:
+                  'Anything you add to a sale listing—including its title, description, categories, schedule, address, map location, and photos—is visible to other BuyMour users.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.photo_library_outlined,
+              title: 'Photos and listings',
+              text:
+                  'Listings are stored in Firebase. Uploaded photos are stored with the listing and are removed when you permanently delete that listing.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.near_me_outlined,
+              title: 'Nearby sales',
+              text:
+                  'BuyMour asks for your device location only if you choose a distance filter. Your current location is used on your device to compare distances and is not added to your listing or stored in Firebase.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.analytics_outlined,
+              title: 'Beta measurement',
+              text:
+                  'BuyMour uses Firebase Analytics to record app opens, sale-detail opens, directions taps, and successful new listings. Firebase also supplies basic app, device, operating-system, session, and general-region information. Advertising identifiers and ad personalization are disabled. Analytics does not include listing titles, addresses, descriptions, photos, or confirmation that anyone attended a sale.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.email_outlined,
+              title: 'Feedback email',
+              text:
+                  'The feedback button opens your email app. You choose what to send, and the email address you send from will be visible to beta@buymour.com.',
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Questions? Email beta@buymour.com',
+              style: TextStyle(
+                color: colorScheme.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1427,6 +1559,15 @@ class _MapScreenState extends State<MapScreen> {
   static const defaultCenter = LatLng(39.8283, -98.5795);
   GoogleMapController? mapController;
   Sale? selectedSale;
+  bool showPinLegend = false;
+  Map<String, BitmapDescriptor> markerIcons = const {};
+  Map<String, BitmapDescriptor> selectedMarkerIcons = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    loadMarkerIcons();
+  }
 
   @override
   void dispose() {
@@ -1467,6 +1608,20 @@ class _MapScreenState extends State<MapScreen> {
   void dismissSalePreview() {
     if (selectedSale == null) return;
     setState(() => selectedSale = null);
+  }
+
+  Future<void> loadMarkerIcons() async {
+    final normal = <String, BitmapDescriptor>{};
+    final selected = <String, BitmapDescriptor>{};
+    for (final type in _mapPinSaleTypes) {
+      normal[type] = await createMapMarkerIcon(type);
+      selected[type] = await createMapMarkerIcon(type, selected: true);
+    }
+    if (!mounted) return;
+    setState(() {
+      markerIcons = normal;
+      selectedMarkerIcons = selected;
+    });
   }
 
   Future<void> moveCameraToSales() async {
@@ -1522,10 +1677,19 @@ class _MapScreenState extends State<MapScreen> {
   @override
   Widget build(BuildContext context) {
     final markers = widget.sales.map((sale) {
+      final type = mapPinSaleType(sale.type);
+      final isSelected =
+          selectedSale != null &&
+          _saleMarkerId(selectedSale!) == _saleMarkerId(sale);
       return Marker(
         markerId: MarkerId(_saleMarkerId(sale)),
         position: sale.location,
-        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueViolet),
+        icon:
+            (isSelected ? selectedMarkerIcons[type] : markerIcons[type]) ??
+            BitmapDescriptor.defaultMarkerWithHue(
+              mapMarkerHueForSaleType(type),
+            ),
+        zIndexInt: isSelected ? 1 : 0,
         onTap: () => selectSale(sale),
       );
     }).toSet();
@@ -1540,6 +1704,7 @@ class _MapScreenState extends State<MapScreen> {
                 target: defaultCenter,
                 zoom: 3.5,
               ),
+              style: shopperMapStyle,
               markers: markers,
               mapToolbarEnabled: false,
               zoomControlsEnabled: false,
@@ -1596,6 +1761,7 @@ class _MapScreenState extends State<MapScreen> {
           else ...[
             if (widget.isOffline || widget.error != null)
               _MapStatusCard(
+                top: 116,
                 icon: Icons.wifi_off_outlined,
                 title: widget.error != null
                     ? 'Could not refresh sales'
@@ -1654,7 +1820,469 @@ class _MapScreenState extends State<MapScreen> {
               compact: true,
             ),
           ),
+          if (widget.sales.isNotEmpty)
+            Positioned(
+              top: 64,
+              left: 12,
+              child: _MapPinLegend(
+                sales: widget.sales,
+                expanded: showPinLegend,
+                hasSelection: selectedSale != null,
+                onToggle: () => setState(() => showPinLegend = !showPinLegend),
+              ),
+            ),
           const Positioned(top: 12, right: 12, child: _MapInfoButton()),
+        ],
+      ),
+    );
+  }
+}
+
+const _mapPinSaleTypes = [
+  'Garage sale',
+  'Yard sale',
+  'Estate sale',
+  'Community sale',
+  'Moving sale',
+  'Church sale',
+  'Other',
+];
+
+const shopperMapStyle = '''
+[
+  {"featureType":"poi","elementType":"all","stylers":[{"visibility":"off"}]},
+  {"featureType":"transit.station","elementType":"all","stylers":[{"visibility":"off"}]}
+]
+''';
+
+String mapPinSaleType(String saleType) {
+  final normalized = saleType.trim().toLowerCase();
+  return _mapPinSaleTypes.firstWhere(
+    (type) => type.toLowerCase() == normalized,
+    orElse: () => 'Other',
+  );
+}
+
+String saleTypeDisplayLabel(String saleType) {
+  final normalized = mapPinSaleType(saleType);
+  if (!normalized.endsWith(' sale')) return normalized;
+  return '${normalized.substring(0, normalized.length - 5)} Sale';
+}
+
+double mapMarkerHueForSaleType(String saleType) {
+  return switch (mapPinSaleType(saleType)) {
+    'Garage sale' => BitmapDescriptor.hueViolet,
+    'Yard sale' => BitmapDescriptor.hueGreen,
+    'Estate sale' => BitmapDescriptor.hueOrange,
+    'Community sale' => BitmapDescriptor.hueAzure,
+    'Moving sale' => BitmapDescriptor.hueRose,
+    'Church sale' => BitmapDescriptor.hueCyan,
+    _ => BitmapDescriptor.hueYellow,
+  };
+}
+
+Color mapMarkerColorForSaleType(String saleType) {
+  return switch (mapPinSaleType(saleType)) {
+    'Garage sale' => const Color(0xFF7B45C7),
+    'Yard sale' => const Color(0xFF32A852),
+    'Estate sale' => const Color(0xFFF28C28),
+    'Community sale' => const Color(0xFF2389DA),
+    'Moving sale' => const Color(0xFFE64A8B),
+    'Church sale' => const Color(0xFF19A7AE),
+    _ => const Color(0xFFE0B51B),
+  };
+}
+
+class SaleTypeSymbol extends StatelessWidget {
+  const SaleTypeSymbol({
+    super.key,
+    required this.saleType,
+    required this.color,
+    this.size = 24,
+  });
+
+  final String saleType;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      key: Key('sale-type-symbol-${mapPinSaleType(saleType)}'),
+      dimension: size,
+      child: CustomPaint(
+        painter: _SaleTypeSymbolPainter(saleType: saleType, color: color),
+      ),
+    );
+  }
+}
+
+class _SaleTypeSymbolPainter extends CustomPainter {
+  const _SaleTypeSymbolPainter({required this.saleType, required this.color});
+
+  final String saleType;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _paintSaleTypeSymbol(canvas, Offset.zero & size, saleType, color);
+  }
+
+  @override
+  bool shouldRepaint(_SaleTypeSymbolPainter oldDelegate) =>
+      saleType != oldDelegate.saleType || color != oldDelegate.color;
+}
+
+void _paintSaleTypeSymbol(
+  Canvas canvas,
+  Rect bounds,
+  String saleType,
+  Color color,
+) {
+  final scale = math.min(bounds.width, bounds.height) / 24;
+  final origin = Offset(
+    bounds.left + (bounds.width - 24 * scale) / 2,
+    bounds.top + (bounds.height - 24 * scale) / 2,
+  );
+  canvas.save();
+  canvas.translate(origin.dx, origin.dy);
+  canvas.scale(scale);
+
+  final stroke = Paint()
+    ..color = color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.9
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..isAntiAlias = true;
+  final fill = Paint()
+    ..color = color
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+
+  switch (mapPinSaleType(saleType)) {
+    case 'Garage sale':
+      canvas.drawPath(
+        Path()
+          ..moveTo(3, 8)
+          ..lineTo(12, 3)
+          ..lineTo(21, 8),
+        stroke,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(5, 8, 19, 21),
+          const Radius.circular(1.5),
+        ),
+        stroke,
+      );
+      canvas.drawRect(const Rect.fromLTRB(7.5, 11, 16.5, 21), stroke);
+      canvas.drawLine(
+        const Offset(7.5, 14.3),
+        const Offset(16.5, 14.3),
+        stroke,
+      );
+      canvas.drawLine(
+        const Offset(7.5, 17.6),
+        const Offset(16.5, 17.6),
+        stroke,
+      );
+    case 'Yard sale':
+      canvas.drawPath(
+        Path()
+          ..moveTo(12, 21)
+          ..cubicTo(12, 16, 12, 11, 12, 5),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(12, 10)
+          ..cubicTo(8, 10, 5, 8, 4, 5)
+          ..cubicTo(8, 4, 11, 6, 12, 10)
+          ..close(),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(12, 14)
+          ..cubicTo(16, 14, 19, 11, 20, 8)
+          ..cubicTo(16, 8, 13, 10, 12, 14)
+          ..close(),
+        stroke,
+      );
+      canvas.drawLine(const Offset(6, 21), const Offset(18, 21), stroke);
+    case 'Estate sale':
+      canvas.drawPath(
+        Path()
+          ..moveTo(3, 10)
+          ..lineTo(12, 3)
+          ..lineTo(21, 10),
+        stroke,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(5, 9, 19, 21),
+          const Radius.circular(1),
+        ),
+        stroke,
+      );
+      canvas.drawRect(const Rect.fromLTRB(10, 15, 14, 21), stroke);
+      canvas.drawRect(const Rect.fromLTRB(7, 12, 10, 15), stroke);
+      canvas.drawRect(const Rect.fromLTRB(14, 12, 17, 15), stroke);
+    case 'Community sale':
+      canvas.drawCircle(const Offset(12, 7), 2.5, stroke);
+      canvas.drawCircle(const Offset(5.5, 9.5), 2, stroke);
+      canvas.drawCircle(const Offset(18.5, 9.5), 2, stroke);
+      canvas.drawPath(
+        Path()
+          ..moveTo(7, 20)
+          ..cubicTo(7.5, 15.5, 9.2, 13.5, 12, 13.5)
+          ..cubicTo(14.8, 13.5, 16.5, 15.5, 17, 20),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(2.5, 19)
+          ..cubicTo(2.8, 15.5, 4, 14, 6, 14),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(21.5, 19)
+          ..cubicTo(21.2, 15.5, 20, 14, 18, 14),
+        stroke,
+      );
+    case 'Moving sale':
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(2.5, 7, 14, 17.5),
+          const Radius.circular(1.2),
+        ),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(14, 10)
+          ..lineTo(18.5, 10)
+          ..lineTo(21.5, 14)
+          ..lineTo(21.5, 17.5)
+          ..lineTo(14, 17.5)
+          ..close(),
+        stroke,
+      );
+      canvas.drawLine(const Offset(17, 10.5), const Offset(17, 14), stroke);
+      canvas.drawLine(const Offset(17, 14), const Offset(21, 14), stroke);
+      canvas.drawCircle(const Offset(7, 19), 2, fill);
+      canvas.drawCircle(const Offset(18, 19), 2, fill);
+    case 'Church sale':
+      canvas.drawPath(
+        Path()
+          ..moveTo(5, 21)
+          ..lineTo(5, 10)
+          ..lineTo(12, 5)
+          ..lineTo(19, 10)
+          ..lineTo(19, 21)
+          ..close(),
+        stroke,
+      );
+      canvas.drawRect(const Rect.fromLTRB(10, 15, 14, 21), stroke);
+      canvas.drawLine(const Offset(12, 1.5), const Offset(12, 7), stroke);
+      canvas.drawLine(const Offset(9.5, 3.5), const Offset(14.5, 3.5), stroke);
+    default:
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(4, 8, 20, 21),
+          const Radius.circular(2),
+        ),
+        stroke,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(8, 10)
+          ..cubicTo(8, 5, 9.5, 3, 12, 3)
+          ..cubicTo(14.5, 3, 16, 5, 16, 10),
+        stroke,
+      );
+      canvas.drawCircle(const Offset(8, 10), 1, fill);
+      canvas.drawCircle(const Offset(16, 10), 1, fill);
+  }
+
+  canvas.restore();
+}
+
+Future<BitmapDescriptor> createMapMarkerIcon(
+  String saleType, {
+  bool selected = false,
+}) async {
+  const width = 84.0;
+  const height = 100.0;
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  final path = Path()
+    ..moveTo(42, 96)
+    ..cubicTo(38, 82, 12, 65, 12, 40)
+    ..cubicTo(12, 18, 25, 6, 42, 6)
+    ..cubicTo(59, 6, 72, 18, 72, 40)
+    ..cubicTo(72, 65, 46, 82, 42, 96)
+    ..close();
+
+  canvas.drawShadow(path, const Color(0x55000000), 5, true);
+  canvas.drawPath(
+    path,
+    Paint()
+      ..color = mapMarkerColorForSaleType(saleType)
+      ..style = PaintingStyle.fill,
+  );
+  if (selected) {
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF241F2B)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 9,
+    );
+  }
+  canvas.drawPath(
+    path,
+    Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = selected ? 5 : 3,
+  );
+
+  _paintSaleTypeSymbol(
+    canvas,
+    const Rect.fromLTWH(25, 22, 34, 34),
+    saleType,
+    Colors.white,
+  );
+
+  final image = await recorder.endRecording().toImage(
+    width.toInt(),
+    height.toInt(),
+  );
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  return BitmapDescriptor.bytes(
+    data!.buffer.asUint8List(),
+    width: 42,
+    height: 50,
+  );
+}
+
+class _MapPinLegend extends StatelessWidget {
+  const _MapPinLegend({
+    required this.sales,
+    required this.expanded,
+    required this.hasSelection,
+    required this.onToggle,
+  });
+
+  final List<Sale> sales;
+  final bool expanded;
+  final bool hasSelection;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final availableTypes = sales
+        .map((sale) => mapPinSaleType(sale.type))
+        .toSet();
+    final visibleTypes = _mapPinSaleTypes
+        .where(availableTypes.contains)
+        .toList(growable: false);
+
+    return Material(
+      key: const Key('map-pin-legend'),
+      color: Colors.white,
+      elevation: 3,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onToggle,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(12, 9, 10, expanded ? 11 : 9),
+          child: SizedBox(
+            width: expanded ? 204 : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.location_on_outlined, size: 19),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'Pin colors',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 20,
+                    ),
+                  ],
+                ),
+                if (expanded) ...[
+                  const SizedBox(height: 8),
+                  const Divider(height: 1),
+                  const SizedBox(height: 8),
+                  for (final type in visibleTypes)
+                    _MapPinLegendRow(
+                      label: saleTypeDisplayLabel(type),
+                      color: mapMarkerColorForSaleType(type),
+                      saleType: type,
+                    ),
+                  if (hasSelection)
+                    const _MapPinLegendRow(
+                      label: 'Outline = selected',
+                      color: Color(0xFF241F2B),
+                      icon: Icons.radio_button_checked,
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MapPinLegendRow extends StatelessWidget {
+  const _MapPinLegendRow({
+    required this.label,
+    required this.color,
+    this.saleType,
+    this.icon,
+  }) : assert(saleType != null || icon != null);
+
+  final String label;
+  final Color color;
+  final String? saleType;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Container(
+            width: 20,
+            height: 20,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            child: saleType == null
+                ? Icon(icon, color: Colors.white, size: 13)
+                : SaleTypeSymbol(
+                    saleType: saleType!,
+                    color: Colors.white,
+                    size: 13,
+                  ),
+          ),
+          const SizedBox(width: 7),
+          Flexible(child: Text(label)),
         ],
       ),
     );
@@ -1706,9 +2334,10 @@ class _MapSalePreviewCard extends StatelessWidget {
                           )
                         : Image.network(
                             sale.photoUrls.first,
+                            key: const Key('map-sale-featured-photo'),
                             fit: BoxFit.cover,
                             webHtmlElementStrategy:
-                                WebHtmlElementStrategy.prefer,
+                                WebHtmlElementStrategy.fallback,
                             errorBuilder: (_, _, _) => ColoredBox(
                               color: sale.color.withValues(alpha: .15),
                               child: Icon(
@@ -1735,7 +2364,9 @@ class _MapSalePreviewCard extends StatelessWidget {
                           fontWeight: FontWeight.w900,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 3),
+                      SaleTypeLabel(saleType: sale.type),
+                      const SizedBox(height: 3),
                       DailyScheduleView(
                         schedule: sale.effectiveSchedule,
                         fallbackText: sale.time,
@@ -1918,7 +2549,7 @@ class _ActiveFilterChips extends StatelessWidget {
     final chips = <Widget>[
       for (final type in filters.saleTypes)
         InputChip(
-          label: Text(type),
+          label: Text(saleTypeDisplayLabel(type)),
           onDeleted: () => onChanged(
             ShopperFilters(
               saleTypes: {...filters.saleTypes}..remove(type),
@@ -2073,7 +2704,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                       children: [
                         for (final type in widget.saleTypes)
                           FilterChip(
-                            label: Text(type),
+                            label: Text(saleTypeDisplayLabel(type)),
                             selected: saleTypes.contains(type),
                             onSelected: (selected) =>
                                 toggle(saleTypes, type, selected),
@@ -2934,7 +3565,23 @@ class DailyScheduleView extends StatelessWidget {
     );
     final scheduleText = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: lines.map((line) => Text(line, style: textStyle)).toList(),
+      children: lines
+          .map(
+            (line) => SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  line,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: textStyle,
+                ),
+              ),
+            ),
+          )
+          .toList(),
     );
 
     if (!showIcon) return scheduleText;
@@ -2980,7 +3627,13 @@ class SaleCard extends StatelessWidget {
                   child: sale.photoUrls.isEmpty
                       ? ColoredBox(
                           color: sale.color.withValues(alpha: .15),
-                          child: Icon(Icons.sell, color: sale.color, size: 34),
+                          child: Center(
+                            child: SaleTypeSymbol(
+                              saleType: sale.type,
+                              color: mapMarkerColorForSaleType(sale.type),
+                              size: 38,
+                            ),
+                          ),
                         )
                       : Image.network(
                           sale.photoUrls.first,
@@ -3009,7 +3662,9 @@ class SaleCard extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 3),
+                    SaleTypeLabel(saleType: sale.type),
+                    const SizedBox(height: 3),
                     DailyScheduleView(
                       schedule: sale.effectiveSchedule,
                       fallbackText: sale.time,
@@ -3035,17 +3690,57 @@ class SaleCard extends StatelessWidget {
   }
 }
 
+class SaleTypeLabel extends StatelessWidget {
+  const SaleTypeLabel({super.key, required this.saleType, this.compact = true});
+
+  final String saleType;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = mapMarkerColorForSaleType(saleType);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SaleTypeSymbol(
+          saleType: saleType,
+          color: color,
+          size: compact ? 15 : 18,
+        ),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            saleTypeDisplayLabel(saleType),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: color,
+              fontSize: compact ? 12 : 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class SaleDetailScreen extends StatelessWidget {
-  const SaleDetailScreen({super.key, required this.sale});
+  const SaleDetailScreen({
+    super.key,
+    required this.sale,
+    this.directionsPreferences,
+    this.directionsLauncher,
+  });
 
   final Sale sale;
+  final DirectionsPreferences? directionsPreferences;
+  final Future<bool> Function(Uri uri)? directionsLauncher;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(sale.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
+      appBar: AppBar(title: const SizedBox.shrink()),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
         children: [
@@ -3062,6 +3757,14 @@ class SaleDetailScreen extends StatelessWidget {
           DetailRow(
             icon: Icons.location_on_outlined,
             text: sale.displayAddress,
+          ),
+          const SizedBox(height: 12),
+          DetailRow(
+            leading: SaleTypeSymbol(
+              saleType: sale.type,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            text: saleTypeDisplayLabel(sale.type),
           ),
           const SizedBox(height: 20),
           Wrap(
@@ -3095,7 +3798,13 @@ class SaleDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 32),
           FilledButton.icon(
-            onPressed: () => openDirections(context, sale),
+            onPressed: () => openDirections(
+              context,
+              sale,
+              preferences:
+                  directionsPreferences ?? DirectionsPreferences.instance,
+              launcher: directionsLauncher,
+            ),
             icon: const Icon(Icons.directions),
             label: const Text('Get directions'),
             style: FilledButton.styleFrom(
@@ -3491,16 +4200,18 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
 }
 
 class DetailRow extends StatelessWidget {
-  const DetailRow({super.key, required this.icon, required this.text});
+  const DetailRow({super.key, this.icon, this.leading, required this.text})
+    : assert(icon != null || leading != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final Widget? leading;
   final String text;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, color: Theme.of(context).colorScheme.primary),
+        leading ?? Icon(icon, color: Theme.of(context).colorScheme.primary),
         const SizedBox(width: 12),
         Expanded(
           child: Text(
@@ -3547,7 +4258,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   final imagePicker = ImagePicker();
   final selectedPhotos = <SelectedPhoto>[];
 
-  String saleType = 'Garage sale';
+  String? saleType;
   bool posting = false;
   int currentStep = 0;
   final selectedCategories = <String>{};
@@ -3640,9 +4351,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     addressController.text = draft.address;
     unitController.text = draft.unit;
     descriptionController.text = draft.description;
-    saleType = saleTypes.contains(draft.saleType)
-        ? draft.saleType
-        : 'Garage sale';
+    saleType = saleTypes.contains(draft.saleType) ? draft.saleType : null;
     currentStep = draft.currentStep.clamp(0, 4);
     selectedCategories.addAll(
       draft.selectedCategories.where(categories.contains),
@@ -3713,7 +4422,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       address: addressController.text,
       unit: unitController.text,
       description: descriptionController.text,
-      saleType: saleType,
+      saleType: saleType ?? '',
       selectedCategories: selectedCategories.toList(growable: false),
       customCategories: customCategories.toList(growable: false),
       photos: selectedPhotos
@@ -3957,7 +4666,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       unitController.clear();
       descriptionController.clear();
       customCategoryController.clear();
-      saleType = 'Garage sale';
+      saleType = null;
       selectedCategories.clear();
       customCategories.clear();
       startDate = null;
@@ -3991,9 +4700,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     if (!isStart && startDate != null && startDate!.isAfter(earliestDate)) {
       earliestDate = startDate!;
     }
-    final latestAllowedDate = !isStart && startDate != null
-        ? startDate!.add(const Duration(days: 6))
-        : DateTime.now().add(const Duration(days: 365));
+    final latestAllowedDate = DateTime(9999, 12, 31);
     final picked = await showDatePicker(
       context: context,
       initialDate: initialDate,
@@ -4005,9 +4712,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     setState(() {
       if (isStart) {
         startDate = dateOnly(picked);
-        if (endDate == null ||
-            endDate!.isBefore(picked) ||
-            endDate!.isAfter(picked.add(const Duration(days: 6)))) {
+        if (endDate == null || endDate!.isBefore(picked)) {
           endDate = dateOnly(picked);
         }
       } else {
@@ -4372,6 +5077,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   String? validationMessageForStep(int step) {
+    if (step == 1 && saleType == null) return 'Choose a sale type.';
     final schedule = buildDailySchedule();
     return postingValidationMessage(
       step: step,
@@ -4462,7 +5168,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         ((titleLength % 7) - 3) / 4,
         ((titleLength % 5) - 2) / 3,
       ),
-      type: saleType,
+      type: saleType!,
       status: widget.initialSale?.status ?? 'active',
       startsAt: schedule.first.startsAt,
       endsAt: schedule.last.endsAt,
@@ -4770,20 +5476,72 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           ),
         ),
         const SizedBox(height: 14),
-        DropdownButtonFormField<String>(
-          initialValue: saleType,
-          decoration: const InputDecoration(
-            labelText: 'Sale type',
-            prefixIcon: Icon(Icons.storefront_outlined),
-            border: OutlineInputBorder(),
+        LayoutBuilder(
+          builder: (context, constraints) => PopupMenuButton<String>(
+            key: const Key('sale-type-dropdown'),
+            position: PopupMenuPosition.under,
+            constraints: BoxConstraints.tightFor(width: constraints.maxWidth),
+            tooltip: 'Choose a sale type',
+            onSelected: (value) {
+              setState(() => saleType = value);
+              scheduleDraftSave();
+            },
+            itemBuilder: (context) => saleTypes
+                .map(
+                  (type) => PopupMenuItem<String>(
+                    value: type,
+                    child: Row(
+                      children: [
+                        SaleTypeSymbol(
+                          saleType: type,
+                          color: mapMarkerColorForSaleType(type),
+                          size: 20,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(saleTypeDisplayLabel(type))),
+                        if (saleType == type)
+                          Icon(
+                            Icons.check,
+                            color: Theme.of(context).colorScheme.primary,
+                            size: 20,
+                          ),
+                      ],
+                    ),
+                  ),
+                )
+                .toList(),
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Sale type',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+                border: OutlineInputBorder(),
+              ),
+              child: Row(
+                children: [
+                  if (saleType != null) ...[
+                    SaleTypeSymbol(
+                      saleType: saleType!,
+                      color: mapMarkerColorForSaleType(saleType!),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Text(
+                      saleType == null
+                          ? 'Choose a sale type'
+                          : saleTypeDisplayLabel(saleType!),
+                      style: TextStyle(
+                        color: saleType == null
+                            ? const Color(0xFF686572)
+                            : null,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.arrow_drop_down),
+                ],
+              ),
+            ),
           ),
-          items: saleTypes
-              .map((type) => DropdownMenuItem(value: type, child: Text(type)))
-              .toList(),
-          onChanged: (value) {
-            setState(() => saleType = value!);
-            scheduleDraftSave();
-          },
         ),
         const SizedBox(height: 22),
         const Text(
@@ -5037,7 +5795,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         ),
         const SizedBox(height: 4),
         const Text(
-          'Choose one day or a date range up to seven days.',
+          'Choose one day or set the first and last day.',
           style: TextStyle(color: Color(0xFF686572)),
         ),
         const SizedBox(height: 12),
@@ -5167,13 +5925,16 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 4),
-        Text(
-          saleType,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.primary,
-            fontWeight: FontWeight.w700,
+        if (saleType != null)
+          SaleTypeLabel(saleType: saleType!, compact: false)
+        else
+          Text(
+            'Sale type not selected',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.error,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
         const SizedBox(height: 18),
         DailyScheduleView(schedule: buildDailySchedule()),
         const SizedBox(height: 12),
@@ -5551,26 +6312,104 @@ void openSale(BuildContext context, Sale sale) {
   ).push(MaterialPageRoute(builder: (_) => SaleDetailScreen(sale: sale)));
 }
 
-Future<void> openDirections(BuildContext context, Sale sale) async {
+Uri directionsUriForProvider(DirectionsProvider provider, Sale sale) {
+  final destination = '${sale.latitude},${sale.longitude}';
+  return switch (provider) {
+    DirectionsProvider.appleMaps => Uri.https('maps.apple.com', '/', {
+      'daddr': destination,
+      'dirflg': 'd',
+    }),
+    DirectionsProvider.googleMaps => Uri.https('www.google.com', '/maps/dir/', {
+      'api': '1',
+      'destination': destination,
+    }),
+    DirectionsProvider.waze => Uri.https('www.waze.com', '/ul', {
+      'll': destination,
+      'navigate': 'yes',
+    }),
+  };
+}
+
+Future<DirectionsProvider?> showDirectionsProviderPicker(
+  BuildContext context, {
+  DirectionsProvider? selected,
+}) {
+  return showModalBottomSheet<DirectionsProvider>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => SingleChildScrollView(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: Text(
+                'Choose directions app',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+              ),
+            ),
+            for (final provider in DirectionsProvider.values)
+              ListTile(
+                leading: Icon(directionsProviderIcon(provider)),
+                title: Text(directionsProviderLabel(provider)),
+                subtitle: provider == selected
+                    ? const Text('Current choice')
+                    : null,
+                trailing: provider == selected
+                    ? const Icon(Icons.check_circle)
+                    : const Icon(Icons.chevron_right),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                onTap: () => Navigator.pop(context, provider),
+              ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Text(
+                'BuyMour will remember this choice. You can change it later in Settings & privacy.',
+                style: TextStyle(color: Color(0xFF686572), height: 1.35),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> openDirections(
+  BuildContext context,
+  Sale sale, {
+  DirectionsPreferences? preferences,
+  Future<bool> Function(Uri uri)? launcher,
+}) async {
   if (!sale.hasLocation) return;
   unawaited(PilotMeasurement.instance.record('directions_request'));
-  final destination = '${sale.latitude},${sale.longitude}';
-  final directionsUri = Uri.https('www.google.com', '/maps/dir/', {
-    'api': '1',
-    'destination': destination,
-  });
+  final userPreferences = preferences ?? DirectionsPreferences.instance;
+  var provider = userPreferences.provider;
+  if (provider == null) {
+    provider = await showDirectionsProviderPicker(context);
+    if (provider == null || !context.mounted) return;
+    await userPreferences.setProvider(provider);
+  }
+  final directionsUri = directionsUriForProvider(provider, sale);
 
   try {
-    final launched = await launchUrl(
-      directionsUri,
-      mode: LaunchMode.externalApplication,
-    );
+    final launched =
+        await (launcher?.call(directionsUri) ??
+            launchUrl(directionsUri, mode: LaunchMode.externalApplication));
     if (launched || !context.mounted) return;
   } catch (error) {
     debugPrint('Could not launch directions: $error');
     if (!context.mounted) return;
   }
 
+  if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     const SnackBar(content: Text('Could not open directions on this device.')),
   );
