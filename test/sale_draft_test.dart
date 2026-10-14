@@ -112,6 +112,58 @@ class _DraftTabHarnessState extends State<DraftTabHarness> {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('an untouched posting form is not meaningful draft content', () {
+    final draft = SaleDraft(
+      updatedAt: DateTime.now(),
+      currentStep: 0,
+      title: '',
+      address: '',
+      description: '',
+      saleType: '',
+      selectedCategories: const [],
+      customCategories: const [],
+      photos: const [],
+      schedule: const [],
+      hasCustomizedDailyHours: false,
+    );
+
+    expect(draft.hasContent, isFalse);
+  });
+
+  testWidgets('backgrounding an untouched form does not create a draft', (
+    tester,
+  ) async {
+    final savedDrafts = <SaleDraft?>[];
+    final emptyDraft = SaleDraft(
+      updatedAt: DateTime.now(),
+      currentStep: 0,
+      title: '',
+      address: '',
+      description: '',
+      saleType: '',
+      selectedCategories: const [],
+      customCategories: const [],
+      photos: const [],
+      schedule: const [],
+      hasCustomizedDailyHours: false,
+    );
+    await tester.pumpWidget(
+      buildPostForm(
+        draft: emptyDraft,
+        onDraftChanged: (draft) async => savedDrafts.add(draft),
+      ),
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+
+    expect(savedDrafts, isNotEmpty);
+    expect(savedDrafts.last, isNull);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+  });
+
   testWidgets('sale type symbol appears only after a type is selected', (
     tester,
   ) async {

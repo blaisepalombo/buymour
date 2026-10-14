@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:buymour2/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +7,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 class MemoryPreferenceStore extends SaleDraftStore {
   final providers = <String, DirectionsProvider>{};
+  ThemeMode savedThemeMode = ThemeMode.system;
 
   @override
   Future<void> clear() async {}
@@ -25,6 +28,14 @@ class MemoryPreferenceStore extends SaleDraftStore {
     DirectionsProvider provider,
   ) async {
     providers[accountId] = provider;
+  }
+
+  @override
+  Future<ThemeMode> loadThemeMode() async => savedThemeMode;
+
+  @override
+  Future<void> saveThemeMode(ThemeMode themeMode) async {
+    savedThemeMode = themeMode;
   }
 }
 
@@ -78,11 +89,19 @@ Widget listApp({
   );
 }
 
-Widget mapApp(Sale sale) {
+Widget mapApp(
+  Sale sale, {
+  LatLng? shopperLocation,
+  Future<LatLng?> Function()? onLocateMe,
+  ThemeData? theme,
+}) {
   return MaterialApp(
+    theme: theme,
     home: Scaffold(
       body: MapScreen(
         sales: [sale],
+        shopperLocation: shopperLocation,
+        onLocateMe: onLocateMe,
         isLoading: false,
         isOffline: false,
         error: null,
@@ -93,6 +112,14 @@ Widget mapApp(Sale sale) {
 }
 
 void main() {
+  test('BuyMour provides a system-ready dark color scheme', () {
+    final theme = buymourTheme(Brightness.dark);
+
+    expect(theme.brightness, Brightness.dark);
+    expect(theme.colorScheme.brightness, Brightness.dark);
+    expect(theme.scaffoldBackgroundColor, const Color(0xFF121016));
+  });
+
   testWidgets('sales list shows its loading state', (tester) async {
     await tester.pumpWidget(listApp(isLoading: true));
 
@@ -272,6 +299,57 @@ void main() {
     await tester.pump();
 
     expect(find.byKey(const Key('map-sale-preview')), findsNothing);
+  });
+
+  testWidgets('map offers a control that requests and centers on location', (
+    tester,
+  ) async {
+    var requestCount = 0;
+    await tester.pumpWidget(
+      mapApp(
+        detailSale(),
+        onLocateMe: () async {
+          requestCount++;
+          return const LatLng(43.826, -111.7897);
+        },
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('map-my-location-button')));
+    await tester.pump();
+
+    expect(requestCount, 1);
+  });
+
+  testWidgets('map location control shows progress during a cold lookup', (
+    tester,
+  ) async {
+    final location = Completer<LatLng?>();
+    await tester.pumpWidget(
+      mapApp(detailSale(), onLocateMe: () => location.future),
+    );
+
+    await tester.tap(find.byKey(const Key('map-my-location-button')));
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    location.complete(const LatLng(43.826, -111.7897));
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('map shows the device location when it is available', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      mapApp(detailSale(), shopperLocation: const LatLng(43.826, -111.7897)),
+    );
+
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    expect(map.myLocationEnabled, isTrue);
+    expect(map.initialCameraPosition.target, const LatLng(43.826, -111.7897));
   });
 
   testWidgets('map sale preview loads the featured photo', (tester) async {

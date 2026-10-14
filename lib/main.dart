@@ -53,6 +53,7 @@ Future<void> main() async {
     appStore,
     FirebaseAuth.instance.currentUser!.uid,
   );
+  await DisplayPreferences.instance.initialize(appStore);
   unawaited(PilotMeasurement.instance.record('pilot_app_open'));
   runApp(BuymourApp(draftStore: appStore));
 }
@@ -64,20 +65,39 @@ class BuymourApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF6C4CF1);
-
-    return MaterialApp(
-      title: 'BuyMour',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: seed),
-        scaffoldBackgroundColor: const Color(0xFFF7F6FB),
-        useMaterial3: true,
+    return AnimatedBuilder(
+      animation: DisplayPreferences.instance,
+      builder: (context, _) => MaterialApp(
+        title: 'BuyMour',
+        debugShowCheckedModeBanner: false,
+        theme: buymourTheme(Brightness.light),
+        darkTheme: buymourTheme(Brightness.dark),
+        themeMode: DisplayPreferences.instance.themeMode,
+        home: HomeScreen(draftStore: draftStore),
       ),
-      home: HomeScreen(draftStore: draftStore),
     );
   }
 }
+
+ThemeData buymourTheme(Brightness brightness) {
+  const seed = Color(0xFF6C4CF1);
+  final colors = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+  return ThemeData(
+    colorScheme: colors,
+    scaffoldBackgroundColor: brightness == Brightness.light
+        ? const Color(0xFFF7F6FB)
+        : const Color(0xFF121016),
+    cardTheme: CardThemeData(color: colors.surface, elevation: 0),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: colors.surfaceContainer,
+      indicatorColor: colors.secondaryContainer,
+    ),
+    useMaterial3: true,
+  );
+}
+
+Color mutedTextColor(BuildContext context) =>
+    Theme.of(context).colorScheme.onSurfaceVariant;
 
 class SaleDayHours {
   const SaleDayHours({required this.startsAt, required this.endsAt});
@@ -587,7 +607,7 @@ class SaleDraft {
       startDate != null ||
       endDate != null ||
       hasLocation ||
-      saleType != 'Garage sale';
+      saleType.trim().isNotEmpty;
 
   factory SaleDraft.fromMap(Map<dynamic, dynamic> data) {
     DateTime? optionalDate(String key) {
@@ -680,6 +700,8 @@ abstract class SaleDraftStore {
     String accountId,
     DirectionsProvider provider,
   ) async {}
+  Future<ThemeMode> loadThemeMode() async => ThemeMode.system;
+  Future<void> saveThemeMode(ThemeMode themeMode) async {}
 }
 
 class AppShellState {
@@ -744,6 +766,53 @@ class HiveSaleDraftStore implements SaleDraftStore {
     String accountId,
     DirectionsProvider provider,
   ) => box.put('directionsProvider:$accountId', provider.name);
+
+  @override
+  Future<ThemeMode> loadThemeMode() async {
+    final value = box.get('themeMode');
+    return ThemeMode.values.where((mode) => mode.name == value).firstOrNull ??
+        ThemeMode.system;
+  }
+
+  @override
+  Future<void> saveThemeMode(ThemeMode themeMode) =>
+      box.put('themeMode', themeMode.name);
+}
+
+String themeModeLabel(ThemeMode mode) => switch (mode) {
+  ThemeMode.system => 'Use device setting',
+  ThemeMode.light => 'Light',
+  ThemeMode.dark => 'Dark',
+};
+
+IconData themeModeIcon(ThemeMode mode) => switch (mode) {
+  ThemeMode.system => Icons.brightness_auto_outlined,
+  ThemeMode.light => Icons.light_mode_outlined,
+  ThemeMode.dark => Icons.dark_mode_outlined,
+};
+
+class DisplayPreferences extends ChangeNotifier {
+  DisplayPreferences();
+
+  static final instance = DisplayPreferences();
+
+  SaleDraftStore? _store;
+  ThemeMode _themeMode = ThemeMode.system;
+
+  ThemeMode get themeMode => _themeMode;
+
+  Future<void> initialize(SaleDraftStore store) async {
+    _store = store;
+    _themeMode = await store.loadThemeMode();
+    notifyListeners();
+  }
+
+  Future<void> setThemeMode(ThemeMode themeMode) async {
+    if (_themeMode == themeMode) return;
+    _themeMode = themeMode;
+    notifyListeners();
+    await _store?.saveThemeMode(themeMode);
+  }
 }
 
 enum DirectionsProvider { appleMaps, googleMaps, waze }
@@ -797,11 +866,11 @@ Widget selectedPhotoImage(SelectedPhoto photo, {BoxFit fit = BoxFit.cover}) {
       photo.existingUrl!,
       fit: fit,
       webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-      errorBuilder: (_, _, _) => const ColoredBox(
-        color: Color(0xFFEAE5FF),
+      errorBuilder: (context, _, _) => ColoredBox(
+        color: Theme.of(context).colorScheme.secondaryContainer,
         child: Icon(
           Icons.broken_image_outlined,
-          color: Color(0xFF6C4CF1),
+          color: Theme.of(context).colorScheme.primary,
           size: 38,
         ),
       ),
@@ -885,6 +954,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool isPosting = false;
   ShopperFilters shopperFilters = const ShopperFilters();
   LatLng? shopperLocation;
+  Future<LatLng?>? shopperLocationRequest;
   final postSaleKey = GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
   bool draftLoaded = false;
@@ -971,6 +1041,27 @@ class _HomeScreenState extends State<HomeScreen> {
       isPosting = false;
     });
     saveShellState();
+    if (index == 1 && shopperLocation == null) {
+      unawaited(loadShopperLocation());
+    }
+  }
+
+  Future<LatLng?> loadShopperLocation() async {
+    final knownLocation = shopperLocation;
+    if (knownLocation != null) return knownLocation;
+    final inFlightRequest = shopperLocationRequest;
+    if (inFlightRequest != null) return inFlightRequest;
+
+    final request = getShopperLocation();
+    shopperLocationRequest = request;
+    final location = await request;
+    if (identical(shopperLocationRequest, request)) {
+      shopperLocationRequest = null;
+    }
+    if (location != null && mounted) {
+      setState(() => shopperLocation = location);
+    }
+    return location;
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> createSalesStream() {
@@ -1006,7 +1097,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     var appliedFilters = nextFilters;
     if (nextFilters.maxDistanceMiles != null && shopperLocation == null) {
-      final location = await getShopperLocation();
+      final location = await loadShopperLocation();
       if (!mounted) return;
       if (location == null) {
         appliedFilters = nextFilters.withoutDistance();
@@ -1017,8 +1108,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         );
-      } else {
-        shopperLocation = location;
       }
     }
 
@@ -1036,9 +1125,19 @@ class _HomeScreenState extends State<HomeScreen> {
           permission == LocationPermission.deniedForever) {
         return null;
       }
+      if (!kIsWeb) {
+        final lastKnownPosition = await Geolocator.getLastKnownPosition();
+        if (lastKnownPosition != null) {
+          return LatLng(
+            lastKnownPosition.latitude,
+            lastKnownPosition.longitude,
+          );
+        }
+      }
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.low,
+          timeLimit: Duration(seconds: 8),
         ),
       );
       return LatLng(position.latitude, position.longitude);
@@ -1259,6 +1358,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           MapScreen(
             sales: filteredSales,
+            shopperLocation: shopperLocation,
+            onLocateMe: loadShopperLocation,
             hasUpcomingSales: visibleSales.isNotEmpty,
             filters: shopperFilters,
             onOpenFilters: () => openShopperFilters(visibleSales),
@@ -1348,6 +1449,46 @@ class FeedbackPrivacyScreen extends StatelessWidget {
 
   final Future<bool> Function(Uri uri)? onSendFeedback;
 
+  Future<void> chooseAppearance(BuildContext context) async {
+    final selected = await showModalBottomSheet<ThemeMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: Text(
+                  'Appearance',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                ),
+              ),
+              for (final mode in ThemeMode.values)
+                ListTile(
+                  leading: Icon(themeModeIcon(mode)),
+                  title: Text(themeModeLabel(mode)),
+                  trailing: DisplayPreferences.instance.themeMode == mode
+                      ? Icon(
+                          Icons.check_circle,
+                          color: Theme.of(sheetContext).colorScheme.primary,
+                        )
+                      : null,
+                  onTap: () => Navigator.pop(sheetContext, mode),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected != null) {
+      await DisplayPreferences.instance.setThemeMode(selected);
+    }
+  }
+
   Future<void> sendFeedback(BuildContext context) async {
     final uri = Uri(
       scheme: 'mailto',
@@ -1371,7 +1512,10 @@ class FeedbackPrivacyScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings & privacy')),
       body: AnimatedBuilder(
-        animation: DirectionsPreferences.instance,
+        animation: Listenable.merge([
+          DirectionsPreferences.instance,
+          DisplayPreferences.instance,
+        ]),
         builder: (context, _) => ListView(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
           children: [
@@ -1405,6 +1549,24 @@ class FeedbackPrivacyScreen extends StatelessWidget {
                     await DirectionsPreferences.instance.setProvider(provider);
                   }
                 },
+              ),
+            ),
+            const SizedBox(height: 10),
+            Card(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                leading: Icon(
+                  themeModeIcon(DisplayPreferences.instance.themeMode),
+                ),
+                title: const Text(
+                  'Appearance',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  themeModeLabel(DisplayPreferences.instance.themeMode),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => chooseAppearance(context),
               ),
             ),
             const SizedBox(height: 30),
@@ -1456,7 +1618,7 @@ class FeedbackPrivacyScreen extends StatelessWidget {
               icon: Icons.near_me_outlined,
               title: 'Nearby sales',
               text:
-                  'BuyMour asks for your device location only if you choose a distance filter. Your current location is used on your device to compare distances and is not added to your listing or stored in Firebase.',
+                  'BuyMour asks for your device location when you open the Map or choose a distance filter. Your current location is used on your device to center the map and compare distances. It is not added to your listing or stored in Firebase.',
             ),
             const _PrivacyItem(
               icon: Icons.analytics_outlined,
@@ -1516,7 +1678,7 @@ class _PrivacyItem extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(
                   text,
-                  style: const TextStyle(color: Color(0xFF686572), height: 1.4),
+                  style: TextStyle(color: mutedTextColor(context), height: 1.4),
                 ),
               ],
             ),
@@ -1531,6 +1693,8 @@ class MapScreen extends StatefulWidget {
   const MapScreen({
     super.key,
     required this.sales,
+    this.shopperLocation,
+    this.onLocateMe,
     this.hasUpcomingSales = false,
     this.filters = const ShopperFilters(),
     this.onOpenFilters,
@@ -1542,6 +1706,8 @@ class MapScreen extends StatefulWidget {
   });
 
   final List<Sale> sales;
+  final LatLng? shopperLocation;
+  final Future<LatLng?> Function()? onLocateMe;
   final bool hasUpcomingSales;
   final ShopperFilters filters;
   final VoidCallback? onOpenFilters;
@@ -1560,6 +1726,7 @@ class _MapScreenState extends State<MapScreen> {
   GoogleMapController? mapController;
   Sale? selectedSale;
   bool showPinLegend = false;
+  bool isLocating = false;
   Map<String, BitmapDescriptor> markerIcons = const {};
   Map<String, BitmapDescriptor> selectedMarkerIcons = const {};
 
@@ -1582,6 +1749,10 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void didUpdateWidget(covariant MapScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.shopperLocation != null &&
+        widget.shopperLocation != oldWidget.shopperLocation) {
+      moveCameraToLocation(widget.shopperLocation!);
+    }
     final oldSignature = oldWidget.sales
         .map((sale) => '${sale.latitude},${sale.longitude}')
         .join('|');
@@ -1674,6 +1845,36 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  Future<void> moveCameraToLocation(LatLng location) async {
+    await mapController?.animateCamera(
+      CameraUpdate.newLatLngZoom(location, 14),
+    );
+  }
+
+  Future<void> centerOnShopper() async {
+    final knownLocation = widget.shopperLocation;
+    if (knownLocation != null) {
+      await moveCameraToLocation(knownLocation);
+      return;
+    }
+    if (isLocating) return;
+    setState(() => isLocating = true);
+    final location = await widget.onLocateMe?.call();
+    if (!mounted) return;
+    setState(() => isLocating = false);
+    if (location == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Turn on location access to center the map on your position.',
+          ),
+        ),
+      );
+      return;
+    }
+    await moveCameraToLocation(location);
+  }
+
   @override
   Widget build(BuildContext context) {
     final markers = widget.sales.map((sale) {
@@ -1700,20 +1901,28 @@ class _MapScreenState extends State<MapScreen> {
         children: [
           Positioned.fill(
             child: GoogleMap(
-              initialCameraPosition: const CameraPosition(
-                target: defaultCenter,
-                zoom: 3.5,
+              initialCameraPosition: CameraPosition(
+                target: widget.shopperLocation ?? defaultCenter,
+                zoom: widget.shopperLocation == null ? 3.5 : 14,
               ),
-              style: shopperMapStyle,
+              style: Theme.of(context).brightness == Brightness.dark
+                  ? shopperDarkMapStyle
+                  : shopperMapStyle,
               markers: markers,
               mapToolbarEnabled: false,
               zoomControlsEnabled: false,
               compassEnabled: true,
+              myLocationEnabled: widget.shopperLocation != null,
               myLocationButtonEnabled: false,
               onTap: (_) => dismissSalePreview(),
               onMapCreated: (controller) {
                 mapController = controller;
-                moveCameraToSales();
+                final location = widget.shopperLocation;
+                if (location != null) {
+                  moveCameraToLocation(location);
+                } else {
+                  moveCameraToSales();
+                }
               },
             ),
           ),
@@ -1782,7 +1991,7 @@ class _MapScreenState extends State<MapScreen> {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Theme.of(context).colorScheme.surface,
                     borderRadius: BorderRadius.circular(16),
                     boxShadow: const [
                       BoxShadow(
@@ -1832,6 +2041,14 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
           const Positioned(top: 12, right: 12, child: _MapInfoButton()),
+          Positioned(
+            top: 64,
+            right: 12,
+            child: _MapLocationButton(
+              onPressed: centerOnShopper,
+              isLoading: isLocating,
+            ),
+          ),
         ],
       ),
     );
@@ -1852,6 +2069,22 @@ const shopperMapStyle = '''
 [
   {"featureType":"poi","elementType":"all","stylers":[{"visibility":"off"}]},
   {"featureType":"transit.station","elementType":"all","stylers":[{"visibility":"off"}]}
+]
+''';
+
+const shopperDarkMapStyle = '''
+[
+  {"elementType":"geometry","stylers":[{"color":"#24212b"}]},
+  {"elementType":"labels.text.fill","stylers":[{"color":"#d8d1e4"}]},
+  {"elementType":"labels.text.stroke","stylers":[{"color":"#24212b"}]},
+  {"featureType":"administrative.locality","elementType":"labels.text.fill","stylers":[{"color":"#efe8f7"}]},
+  {"featureType":"poi","elementType":"all","stylers":[{"visibility":"off"}]},
+  {"featureType":"road","elementType":"geometry","stylers":[{"color":"#3a3544"}]},
+  {"featureType":"road","elementType":"geometry.stroke","stylers":[{"color":"#1d1a22"}]},
+  {"featureType":"road","elementType":"labels.text.fill","stylers":[{"color":"#c9c2d3"}]},
+  {"featureType":"transit.station","elementType":"all","stylers":[{"visibility":"off"}]},
+  {"featureType":"water","elementType":"geometry","stylers":[{"color":"#11131a"}]},
+  {"featureType":"water","elementType":"labels.text.fill","stylers":[{"color":"#8f8a98"}]}
 ]
 ''';
 
@@ -2193,7 +2426,7 @@ class _MapPinLegend extends StatelessWidget {
 
     return Material(
       key: const Key('map-pin-legend'),
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       elevation: 3,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
@@ -2311,7 +2544,7 @@ class _MapSalePreviewCard extends StatelessWidget {
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
         elevation: 8,
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         child: InkWell(
           onTap: onOpen,
           child: Padding(
@@ -2378,7 +2611,7 @@ class _MapSalePreviewCard extends StatelessWidget {
                         sale.displayAddress,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Color(0xFF686572)),
+                        style: TextStyle(color: mutedTextColor(context)),
                       ),
                     ],
                   ),
@@ -2411,10 +2644,37 @@ class _MapInfoButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       elevation: 3,
       shape: const CircleBorder(),
       child: const BetaInfoButton(),
+    );
+  }
+}
+
+class _MapLocationButton extends StatelessWidget {
+  const _MapLocationButton({required this.onPressed, this.isLoading = false});
+
+  final VoidCallback onPressed;
+  final bool isLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      elevation: 3,
+      shape: const CircleBorder(),
+      child: IconButton(
+        key: const Key('map-my-location-button'),
+        tooltip: 'My location',
+        onPressed: isLoading ? null : onPressed,
+        icon: isLoading
+            ? const SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              )
+            : const Icon(Icons.my_location),
+      ),
     );
   }
 }
@@ -2471,7 +2731,7 @@ class _MapStatusCard extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         message!,
-                        style: const TextStyle(color: Color(0xFF686572)),
+                        style: TextStyle(color: mutedTextColor(context)),
                       ),
                     ],
                   ],
@@ -2502,7 +2762,7 @@ class _FilterButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final button = compact
         ? Material(
-            color: Colors.white,
+            color: Theme.of(context).colorScheme.surface,
             elevation: 3,
             shape: const CircleBorder(),
             child: IconButton(
@@ -2688,6 +2948,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                   const _FilterSectionTitle('When'),
                   Wrap(
                     spacing: 8,
+                    runSpacing: 8,
                     children: [
                       for (final option in SaleDateFilter.values)
                         ChoiceChip(
@@ -2701,6 +2962,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                     const _FilterSectionTitle('Sale type'),
                     Wrap(
                       spacing: 8,
+                      runSpacing: 8,
                       children: [
                         for (final type in widget.saleTypes)
                           FilterChip(
@@ -2716,6 +2978,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                     const _FilterSectionTitle('Items'),
                     Wrap(
                       spacing: 8,
+                      runSpacing: 8,
                       children: [
                         for (final category in widget.categories)
                           FilterChip(
@@ -2730,6 +2993,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                   const _FilterSectionTitle('Distance'),
                   Wrap(
                     spacing: 8,
+                    runSpacing: 8,
                     children: [
                       for (final miles in <double?>[null, 5, 10, 25, 50])
                         ChoiceChip(
@@ -2745,9 +3009,9 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  const Text(
-                    'BuyMour asks for your location only when you apply a distance filter.',
-                    style: TextStyle(color: Color(0xFF686572)),
+                  Text(
+                    'BuyMour uses your location to center the Map and apply distance filters.',
+                    style: TextStyle(color: mutedTextColor(context)),
                   ),
                   const SizedBox(height: 22),
                 ],
@@ -2776,7 +3040,7 @@ class _FilterSectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 20, bottom: 8),
+      padding: const EdgeInsets.only(top: 24, bottom: 10),
       child: Text(
         text,
         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
@@ -2957,7 +3221,7 @@ class _SalesStateView extends StatelessWidget {
             Text(
               message,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFF686572), height: 1.4),
+              style: TextStyle(color: mutedTextColor(context), height: 1.4),
             ),
             if (actionLabel != null) ...[
               const SizedBox(height: 18),
@@ -3225,9 +3489,9 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
                     ),
                   ],
                 ] else if (widget.draft != null)
-                  const Text(
+                  Text(
                     'No published sales yet.',
-                    style: TextStyle(color: Color(0xFF686572)),
+                    style: TextStyle(color: mutedTextColor(context)),
                   ),
               ],
             ),
@@ -3292,7 +3556,7 @@ class SaleDraftCard extends StatelessWidget {
         : 'Saved ${formatSaleDate(savedDay)} at $savedTime';
     return Card(
       margin: EdgeInsets.zero,
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       elevation: 0,
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -3328,7 +3592,7 @@ class SaleDraftCard extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         savedLabel,
-                        style: const TextStyle(color: Color(0xFF686572)),
+                        style: TextStyle(color: mutedTextColor(context)),
                       ),
                     ],
                   ),
@@ -3360,7 +3624,7 @@ class SaleDraftCard extends StatelessWidget {
                 draft.address.trim(),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Color(0xFF686572)),
+                style: TextStyle(color: mutedTextColor(context)),
               ),
             ],
             const SizedBox(height: 14),
@@ -3424,14 +3688,14 @@ class MyListingCard extends StatelessWidget {
         ? 'Active'
         : 'Upcoming';
     final statusColor = ended
-        ? const Color(0xFF686572)
+        ? mutedTextColor(context)
         : active
         ? const Color(0xFF287A50)
         : Theme.of(context).colorScheme.primary;
 
     return Card(
       margin: EdgeInsets.zero,
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       elevation: 0,
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -3479,14 +3743,14 @@ class MyListingCard extends StatelessWidget {
             const SizedBox(height: 5),
             Text(
               sale.displayAddress,
-              style: const TextStyle(color: Color(0xFF686572)),
+              style: TextStyle(color: mutedTextColor(context)),
             ),
             if (!sale.hasLocation) ...[
               const SizedBox(height: 10),
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFF3CD),
+                  color: Theme.of(context).colorScheme.tertiaryContainer,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Row(
@@ -3612,7 +3876,7 @@ class SaleCard extends StatelessWidget {
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       elevation: 0,
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       child: InkWell(
         onTap: onTap,
         child: Padding(
@@ -3676,7 +3940,7 @@ class SaleCard extends StatelessWidget {
                       sale.displayAddress,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Color(0xFF686572)),
+                      style: TextStyle(color: mutedTextColor(context)),
                     ),
                   ],
                 ),
@@ -4609,14 +4873,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Leave this listing?',
                 style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'You can save your progress or discard this unfinished listing.',
-                style: TextStyle(color: Color(0xFF686572)),
+                style: TextStyle(color: mutedTextColor(sheetContext)),
               ),
               const SizedBox(height: 18),
               FilledButton.icon(
@@ -5251,7 +5515,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                     : draftStatus,
                 style: TextStyle(
                   color: draftStatus == 'Saving draft...'
-                      ? const Color(0xFF686572)
+                      ? mutedTextColor(context)
                       : Theme.of(context).colorScheme.primary,
                   fontWeight: draftStatus.isEmpty
                       ? FontWeight.normal
@@ -5274,7 +5538,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           const SizedBox(height: 5),
           Text(
             subtitles[currentStep],
-            style: const TextStyle(color: Color(0xFF686572), fontSize: 16),
+            style: TextStyle(color: mutedTextColor(context), fontSize: 16),
           ),
         ],
       ),
@@ -5290,9 +5554,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Required. This is the main photo shown in the sales list.',
-          style: TextStyle(color: Color(0xFF686572)),
+          style: TextStyle(color: mutedTextColor(context)),
         ),
         const SizedBox(height: 12),
         InkWell(
@@ -5302,9 +5566,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             height: 210,
             width: double.infinity,
             decoration: BoxDecoration(
-              color: const Color(0xFFEAE5FF),
+              color: Theme.of(context).colorScheme.secondaryContainer,
               borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: const Color(0xFFD4CBFF)),
+              border: Border.all(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
             ),
             clipBehavior: Clip.antiAlias,
             child: selectedPhotos.isEmpty
@@ -5367,14 +5633,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             ),
             Text(
               '${selectedPhotos.isEmpty ? 0 : selectedPhotos.length - 1}/4',
-              style: const TextStyle(color: Color(0xFF686572)),
+              style: TextStyle(color: mutedTextColor(context)),
             ),
           ],
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Optional. Add up to four more photos shoppers can browse.',
-          style: TextStyle(color: Color(0xFF686572)),
+          style: TextStyle(color: mutedTextColor(context)),
         ),
         const SizedBox(height: 12),
         SizedBox(
@@ -5532,7 +5798,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                           : saleTypeDisplayLabel(saleType!),
                       style: TextStyle(
                         color: saleType == null
-                            ? const Color(0xFF686572)
+                            ? mutedTextColor(context)
                             : null,
                       ),
                     ),
@@ -5549,9 +5815,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 5),
-        const Text(
+        Text(
           'Choose at least one so shoppers can find it.',
-          style: TextStyle(color: Color(0xFF686572)),
+          style: TextStyle(color: mutedTextColor(context)),
         ),
         const SizedBox(height: 10),
         Wrap(
@@ -5750,16 +6016,16 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               ? Row(
                   key: const ValueKey('pin-error'),
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.location_off_outlined,
                       size: 18,
-                      color: Color(0xFF686572),
+                      color: mutedTextColor(context),
                     ),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
                         addressLookupError,
-                        style: const TextStyle(color: Color(0xFF686572)),
+                        style: TextStyle(color: mutedTextColor(context)),
                       ),
                     ),
                     TextButton(
@@ -5777,7 +6043,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                         : hasUsableAddress
                         ? 'Tap the pin to confirm the exact location.'
                         : 'Enter the full address so shoppers can find the sale.',
-                    style: const TextStyle(color: Color(0xFF686572)),
+                    style: TextStyle(color: mutedTextColor(context)),
                   ),
                 ),
         ),
@@ -5794,9 +6060,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Choose one day or set the first and last day.',
-          style: TextStyle(color: Color(0xFF686572)),
+          style: TextStyle(color: mutedTextColor(context)),
         ),
         const SizedBox(height: 12),
         Row(
@@ -5853,8 +6119,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               child: Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: Border.all(color: const Color(0xFFE0DCE7)),
+                  color: Theme.of(context).colorScheme.surface,
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Column(
@@ -5893,15 +6161,18 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFFEAE5FF),
+            color: Theme.of(context).colorScheme.secondaryContainer,
             borderRadius: BorderRadius.circular(16),
           ),
-          child: const Row(
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.schedule, color: Color(0xFF6C4CF1)),
-              SizedBox(width: 12),
-              Expanded(
+              Icon(
+                Icons.schedule,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
                 child: Text(
                   'New days start with the same hours. Adjust any day below without '
                   'changing the others. The listing disappears after the final closing time.',
@@ -5960,8 +6231,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           const SizedBox(height: 18),
           Text(
             '${selectedPhotos.length} photos included',
-            style: const TextStyle(
-              color: Color(0xFF686572),
+            style: TextStyle(
+              color: mutedTextColor(context),
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -6024,9 +6295,13 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         top: false,
         child: Container(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            border: Border(top: BorderSide(color: Color(0xFFE7E3EC))),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            border: Border(
+              top: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+            ),
           ),
           child: Row(
             children: [
@@ -6368,11 +6643,11 @@ Future<DirectionsProvider?> showDirectionsProviderPicker(
                 ),
                 onTap: () => Navigator.pop(context, provider),
               ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: Text(
                 'BuyMour will remember this choice. You can change it later in Settings & privacy.',
-                style: TextStyle(color: Color(0xFF686572), height: 1.35),
+                style: TextStyle(color: mutedTextColor(context), height: 1.35),
               ),
             ),
           ],

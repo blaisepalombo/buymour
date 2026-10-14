@@ -3,6 +3,42 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('appearance setting offers system, light, and dark modes', (
+    tester,
+  ) async {
+    final store = _ThemePreferenceStore();
+    await DisplayPreferences.instance.initialize(store);
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: DisplayPreferences.instance,
+        builder: (context, _) => MaterialApp(
+          theme: buymourTheme(Brightness.light),
+          darkTheme: buymourTheme(Brightness.dark),
+          themeMode: DisplayPreferences.instance.themeMode,
+          home: const FeedbackPrivacyScreen(),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Appearance'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Use device setting'), findsWidgets);
+    expect(find.text('Light'), findsOneWidget);
+    expect(find.text('Dark'), findsOneWidget);
+
+    await tester.tap(find.text('Dark'));
+    await tester.pumpAndSettle();
+
+    expect(store.savedThemeMode, ThemeMode.dark);
+    expect(
+      Theme.of(tester.element(find.text('Settings & privacy'))).brightness,
+      Brightness.dark,
+    );
+
+    await DisplayPreferences.instance.setThemeMode(ThemeMode.system);
+  });
+
   testWidgets('feedback and privacy screen explains beta data use', (
     tester,
   ) async {
@@ -27,7 +63,7 @@ void main() {
     );
     expect(find.text('Nearby sales'), findsOneWidget);
     expect(
-      find.textContaining('only if you choose a distance filter'),
+      find.textContaining('when you open the Map or choose a distance filter'),
       findsOneWidget,
     );
 
@@ -88,4 +124,25 @@ void main() {
 
     expect(find.text('Settings & privacy'), findsOneWidget);
   });
+}
+
+class _ThemePreferenceStore extends SaleDraftStore {
+  ThemeMode savedThemeMode = ThemeMode.system;
+
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<SaleDraft?> load() async => null;
+
+  @override
+  Future<void> save(SaleDraft draft) async {}
+
+  @override
+  Future<ThemeMode> loadThemeMode() async => savedThemeMode;
+
+  @override
+  Future<void> saveThemeMode(ThemeMode themeMode) async {
+    savedThemeMode = themeMode;
+  }
 }
