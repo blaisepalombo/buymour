@@ -157,13 +157,21 @@ String formatSaleDayHours(SaleDayHours day, {bool includeYear = true}) {
 bool saleScheduleUsesSameHours(List<SaleDayHours> schedule) {
   if (schedule.isEmpty) return false;
   final first = schedule.first;
-  return schedule.every(
-    (day) =>
-        day.startsAt.hour == first.startsAt.hour &&
-        day.startsAt.minute == first.startsAt.minute &&
-        day.endsAt.hour == first.endsAt.hour &&
-        day.endsAt.minute == first.endsAt.minute,
-  );
+  return schedule.every((day) => saleDaysUseSameHours(first, day));
+}
+
+bool saleDaysUseSameHours(SaleDayHours first, SaleDayHours second) {
+  return second.startsAt.hour == first.startsAt.hour &&
+      second.startsAt.minute == first.startsAt.minute &&
+      second.endsAt.hour == first.endsAt.hour &&
+      second.endsAt.minute == first.endsAt.minute;
+}
+
+bool saleDaysAreConsecutive(SaleDayHours first, SaleDayHours second) {
+  return dateOnly(
+        second.startsAt,
+      ).difference(dateOnly(first.startsAt)).inDays ==
+      1;
 }
 
 String formatSameHoursSchedule(List<SaleDayHours> schedule) {
@@ -179,11 +187,31 @@ String formatSameHoursSchedule(List<SaleDayHours> schedule) {
 
 List<String> formatSaleScheduleLines(List<SaleDayHours> schedule) {
   if (schedule.isEmpty) return const [];
-  if (schedule.length > 1 && saleScheduleUsesSameHours(schedule)) {
-    return [formatSameHoursSchedule(schedule)];
+  final ordered = [...schedule]
+    ..sort((first, second) => first.startsAt.compareTo(second.startsAt));
+  final groups = <List<SaleDayHours>>[];
+  var currentGroup = <SaleDayHours>[ordered.first];
+  for (final day in ordered.skip(1)) {
+    final previous = currentGroup.last;
+    if (saleDaysAreConsecutive(previous, day) &&
+        saleDaysUseSameHours(previous, day)) {
+      currentGroup.add(day);
+    } else {
+      groups.add(currentGroup);
+      currentGroup = [day];
+    }
   }
-  return schedule
-      .map((day) => formatSaleDayHours(day, includeYear: schedule.length == 1))
+  groups.add(currentGroup);
+
+  return groups
+      .map(
+        (group) => group.length > 1
+            ? formatSameHoursSchedule(group)
+            : formatSaleDayHours(
+                group.single,
+                includeYear: ordered.length == 1,
+              ),
+      )
       .toList(growable: false);
 }
 
@@ -2058,30 +2086,22 @@ void _paintSaleTypeSymbol(
       canvas.drawLine(const Offset(12, 1.5), const Offset(12, 7), stroke);
       canvas.drawLine(const Offset(9.5, 3.5), const Offset(14.5, 3.5), stroke);
     default:
-      canvas.drawPath(
-        Path()
-          ..moveTo(3.5, 10.5)
-          ..lineTo(10.3, 3.7)
-          ..quadraticBezierTo(11, 3, 12, 3)
-          ..lineTo(16, 3)
-          ..lineTo(21, 8)
-          ..lineTo(21, 14)
-          ..quadraticBezierTo(21, 15, 20.3, 15.7)
-          ..lineTo(14.5, 21.5)
-          ..quadraticBezierTo(13.2, 22.8, 11.8, 21.5)
-          ..lineTo(3.5, 13.2)
-          ..quadraticBezierTo(2.2, 11.8, 3.5, 10.5)
-          ..close(),
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(4, 8, 20, 21),
+          const Radius.circular(2),
+        ),
         stroke,
       );
-      canvas.drawCircle(const Offset(15.5, 8.5), 2, stroke);
       canvas.drawPath(
         Path()
-          ..moveTo(16, 3)
-          ..cubicTo(19, 1, 21.5, 1.2, 22, 3.5)
-          ..cubicTo(22.5, 5.8, 21.5, 7.5, 20, 8),
+          ..moveTo(8, 10)
+          ..cubicTo(8, 5, 9.5, 3, 12, 3)
+          ..cubicTo(14.5, 3, 16, 5, 16, 10),
         stroke,
       );
+      canvas.drawCircle(const Offset(8, 10), 1, fill);
+      canvas.drawCircle(const Offset(16, 10), 1, fill);
   }
 
   canvas.restore();

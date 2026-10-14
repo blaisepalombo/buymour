@@ -342,6 +342,28 @@ void main() {
 
       expect(formatSaleScheduleLines(schedule), hasLength(2));
     });
+
+    test('groups adjacent matching days and leaves other hours separate', () {
+      final schedule = [
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 13, 9),
+          endsAt: DateTime(2026, 10, 13, 17),
+        ),
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 14, 9),
+          endsAt: DateTime(2026, 10, 14, 17),
+        ),
+        SaleDayHours(
+          startsAt: DateTime(2026, 10, 15, 10),
+          endsAt: DateTime(2026, 10, 15, 14),
+        ),
+      ];
+
+      expect(formatSaleScheduleLines(schedule), [
+        'Tuesday–Wednesday · 9:00 AM–5:00 PM',
+        'Thu, Oct 15 · 10:00 AM–2:00 PM',
+      ]);
+    });
   });
 
   group('Posting validation', () {
