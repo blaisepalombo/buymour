@@ -5442,51 +5442,70 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           ),
         ),
         const SizedBox(height: 14),
-        DropdownButtonFormField<String>(
-          key: const Key('sale-type-dropdown'),
-          initialValue: saleType,
-          decoration: InputDecoration(
-            labelText: 'Sale type',
-            hintText: 'Choose a sale type',
-            prefixIcon: saleType == null
-                ? null
-                : Padding(
-                    padding: const EdgeInsets.all(13),
-                    child: SaleTypeSymbol(
+        LayoutBuilder(
+          builder: (context, constraints) => PopupMenuButton<String>(
+            key: const Key('sale-type-dropdown'),
+            position: PopupMenuPosition.under,
+            constraints: BoxConstraints.tightFor(width: constraints.maxWidth),
+            tooltip: 'Choose a sale type',
+            onSelected: (value) {
+              setState(() => saleType = value);
+              scheduleDraftSave();
+            },
+            itemBuilder: (context) => saleTypes
+                .map(
+                  (type) => PopupMenuItem<String>(
+                    value: type,
+                    child: Row(
+                      children: [
+                        SaleTypeSymbol(
+                          saleType: type,
+                          color: mapMarkerColorForSaleType(type),
+                          size: 20,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(type)),
+                        if (saleType == type)
+                          Icon(
+                            Icons.check,
+                            color: Theme.of(context).colorScheme.primary,
+                            size: 20,
+                          ),
+                      ],
+                    ),
+                  ),
+                )
+                .toList(),
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Sale type',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+                border: OutlineInputBorder(),
+              ),
+              child: Row(
+                children: [
+                  if (saleType != null) ...[
+                    SaleTypeSymbol(
                       saleType: saleType!,
                       color: mapMarkerColorForSaleType(saleType!),
                     ),
-                  ),
-            border: const OutlineInputBorder(),
-          ),
-          items: saleTypes
-              .map(
-                (type) => DropdownMenuItem(
-                  value: type,
-                  child: Row(
-                    children: [
-                      SaleTypeSymbol(
-                        saleType: type,
-                        color: mapMarkerColorForSaleType(type),
-                        size: 20,
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Text(
+                      saleType ?? 'Choose a sale type',
+                      style: TextStyle(
+                        color: saleType == null
+                            ? const Color(0xFF686572)
+                            : null,
                       ),
-                      const SizedBox(width: 10),
-                      Text(type),
-                    ],
+                    ),
                   ),
-                ),
-              )
-              .toList(),
-          selectedItemBuilder: (context) => saleTypes
-              .map(
-                (type) =>
-                    Align(alignment: Alignment.centerLeft, child: Text(type)),
-              )
-              .toList(),
-          onChanged: (value) {
-            setState(() => saleType = value);
-            scheduleDraftSave();
-          },
+                  const Icon(Icons.arrow_drop_down),
+                ],
+              ),
+            ),
+          ),
         ),
         const SizedBox(height: 22),
         const Text(
