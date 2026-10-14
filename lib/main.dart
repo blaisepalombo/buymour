@@ -44,12 +44,17 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
   final draftBox = await Hive.openBox<dynamic>('saleDrafts');
+  final appStore = HiveSaleDraftStore(draftBox);
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   if (FirebaseAuth.instance.currentUser == null) {
     await FirebaseAuth.instance.signInAnonymously();
   }
+  await DirectionsPreferences.instance.initialize(
+    appStore,
+    FirebaseAuth.instance.currentUser!.uid,
+  );
   unawaited(PilotMeasurement.instance.record('pilot_app_open'));
-  runApp(BuymourApp(draftStore: HiveSaleDraftStore(draftBox)));
+  runApp(BuymourApp(draftStore: appStore));
 }
 
 class BuymourApp extends StatelessWidget {
@@ -641,6 +646,12 @@ abstract class SaleDraftStore {
   Future<void> clear();
   Future<AppShellState> loadShellState() async => const AppShellState();
   Future<void> saveShellState(AppShellState state) async {}
+  Future<DirectionsProvider?> loadDirectionsProvider(String accountId) async =>
+      null;
+  Future<void> saveDirectionsProvider(
+    String accountId,
+    DirectionsProvider provider,
+  ) async {}
 }
 
 class AppShellState {
@@ -691,6 +702,65 @@ class HiveSaleDraftStore implements SaleDraftStore {
     'selectedIndex': state.selectedIndex,
     'isPosting': state.isPosting,
   });
+
+  @override
+  Future<DirectionsProvider?> loadDirectionsProvider(String accountId) async {
+    final value = box.get('directionsProvider:$accountId');
+    return DirectionsProvider.values
+        .where((item) => item.name == value)
+        .firstOrNull;
+  }
+
+  @override
+  Future<void> saveDirectionsProvider(
+    String accountId,
+    DirectionsProvider provider,
+  ) => box.put('directionsProvider:$accountId', provider.name);
+}
+
+enum DirectionsProvider { appleMaps, googleMaps, waze }
+
+String directionsProviderLabel(DirectionsProvider provider) =>
+    switch (provider) {
+      DirectionsProvider.appleMaps => 'Apple Maps',
+      DirectionsProvider.googleMaps => 'Google Maps',
+      DirectionsProvider.waze => 'Waze',
+    };
+
+IconData directionsProviderIcon(DirectionsProvider provider) =>
+    switch (provider) {
+      DirectionsProvider.appleMaps => Icons.map_outlined,
+      DirectionsProvider.googleMaps => Icons.pin_drop_outlined,
+      DirectionsProvider.waze => Icons.directions_car_outlined,
+    };
+
+class DirectionsPreferences extends ChangeNotifier {
+  DirectionsPreferences();
+
+  static final instance = DirectionsPreferences();
+
+  SaleDraftStore? _store;
+  String? _accountId;
+  DirectionsProvider? _provider;
+
+  DirectionsProvider? get provider => _provider;
+
+  Future<void> initialize(SaleDraftStore store, String accountId) async {
+    _store = store;
+    _accountId = accountId;
+    _provider = await store.loadDirectionsProvider(accountId);
+    notifyListeners();
+  }
+
+  Future<void> setProvider(DirectionsProvider provider) async {
+    _provider = provider;
+    notifyListeners();
+    final store = _store;
+    final accountId = _accountId;
+    if (store != null && accountId != null) {
+      await store.saveDirectionsProvider(accountId, provider);
+    }
+  }
 }
 
 Widget selectedPhotoImage(SelectedPhoto photo, {BoxFit fit = BoxFit.cover}) {
@@ -1241,9 +1311,9 @@ class BetaInfoButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      tooltip: 'Feedback and privacy',
+      tooltip: 'Settings and privacy',
       onPressed: () => openFeedbackAndPrivacy(context),
-      icon: const Icon(Icons.info_outline),
+      icon: const Icon(Icons.settings_outlined),
     );
   }
 }
@@ -1274,81 +1344,117 @@ class FeedbackPrivacyScreen extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Feedback & privacy')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-        children: [
-          Icon(Icons.forum_outlined, size: 48, color: colorScheme.primary),
-          const SizedBox(height: 14),
-          const Text(
-            'Help shape BuyMour',
-            style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Found a bug or have an idea? Send it directly to the BuyMour beta team.',
-            style: TextStyle(fontSize: 16, height: 1.45),
-          ),
-          const SizedBox(height: 18),
-          FilledButton.icon(
-            onPressed: () => sendFeedback(context),
-            icon: const Icon(Icons.email_outlined),
-            label: const Text('Send beta feedback'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
+      appBar: AppBar(title: const Text('Settings & privacy')),
+      body: AnimatedBuilder(
+        animation: DirectionsPreferences.instance,
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          children: [
+            const Text(
+              'Preferences',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
             ),
-          ),
-          const SizedBox(height: 30),
-          const Text(
-            'Your privacy during the beta',
-            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 14),
-          const _PrivacyItem(
-            icon: Icons.person_outline,
-            title: 'Account',
-            text:
-                'BuyMour creates an anonymous Firebase account for this app installation. You do not need to provide a name, email address, or password to browse or post.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.public_outlined,
-            title: 'Public sale information',
-            text:
-                'Anything you add to a sale listing—including its title, description, categories, schedule, address, map location, and photos—is visible to other BuyMour users.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.photo_library_outlined,
-            title: 'Photos and listings',
-            text:
-                'Listings are stored in Firebase. Uploaded photos are stored with the listing and are removed when you permanently delete that listing.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.near_me_outlined,
-            title: 'Nearby sales',
-            text:
-                'BuyMour asks for your device location only if you choose a distance filter. Your current location is used on your device to compare distances and is not added to your listing or stored in Firebase.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.analytics_outlined,
-            title: 'Beta measurement',
-            text:
-                'BuyMour uses Firebase Analytics to record app opens, sale-detail opens, directions taps, and successful new listings. Firebase also supplies basic app, device, operating-system, session, and general-region information. Advertising identifiers and ad personalization are disabled. Analytics does not include listing titles, addresses, descriptions, photos, or confirmation that anyone attended a sale.',
-          ),
-          const _PrivacyItem(
-            icon: Icons.email_outlined,
-            title: 'Feedback email',
-            text:
-                'The feedback button opens your email app. You choose what to send, and the email address you send from will be visible to beta@buymour.com.',
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Questions? Email beta@buymour.com',
-            style: TextStyle(
-              color: colorScheme.primary,
-              fontWeight: FontWeight.w700,
+            const SizedBox(height: 10),
+            Card(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                leading: const Icon(Icons.directions_outlined),
+                title: const Text(
+                  'Directions app',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  DirectionsPreferences.instance.provider == null
+                      ? 'Choose when you first get directions'
+                      : directionsProviderLabel(
+                          DirectionsPreferences.instance.provider!,
+                        ),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final provider = await showDirectionsProviderPicker(
+                    context,
+                    selected: DirectionsPreferences.instance.provider,
+                  );
+                  if (provider != null) {
+                    await DirectionsPreferences.instance.setProvider(provider);
+                  }
+                },
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 30),
+            Icon(Icons.forum_outlined, size: 48, color: colorScheme.primary),
+            const SizedBox(height: 14),
+            const Text(
+              'Help shape BuyMour',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Found a bug or have an idea? Send it directly to the BuyMour beta team.',
+              style: TextStyle(fontSize: 16, height: 1.45),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () => sendFeedback(context),
+              icon: const Icon(Icons.email_outlined),
+              label: const Text('Send beta feedback'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+            ),
+            const SizedBox(height: 30),
+            const Text(
+              'Your privacy during the beta',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 14),
+            const _PrivacyItem(
+              icon: Icons.person_outline,
+              title: 'Account',
+              text:
+                  'BuyMour creates an anonymous Firebase account for this app installation. You do not need to provide a name, email address, or password to browse or post.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.public_outlined,
+              title: 'Public sale information',
+              text:
+                  'Anything you add to a sale listing—including its title, description, categories, schedule, address, map location, and photos—is visible to other BuyMour users.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.photo_library_outlined,
+              title: 'Photos and listings',
+              text:
+                  'Listings are stored in Firebase. Uploaded photos are stored with the listing and are removed when you permanently delete that listing.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.near_me_outlined,
+              title: 'Nearby sales',
+              text:
+                  'BuyMour asks for your device location only if you choose a distance filter. Your current location is used on your device to compare distances and is not added to your listing or stored in Firebase.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.analytics_outlined,
+              title: 'Beta measurement',
+              text:
+                  'BuyMour uses Firebase Analytics to record app opens, sale-detail opens, directions taps, and successful new listings. Firebase also supplies basic app, device, operating-system, session, and general-region information. Advertising identifiers and ad personalization are disabled. Analytics does not include listing titles, addresses, descriptions, photos, or confirmation that anyone attended a sale.',
+            ),
+            const _PrivacyItem(
+              icon: Icons.email_outlined,
+              title: 'Feedback email',
+              text:
+                  'The feedback button opens your email app. You choose what to send, and the email address you send from will be visible to beta@buymour.com.',
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Questions? Email beta@buymour.com',
+              style: TextStyle(
+                color: colorScheme.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3323,9 +3429,16 @@ class SaleCard extends StatelessWidget {
 }
 
 class SaleDetailScreen extends StatelessWidget {
-  const SaleDetailScreen({super.key, required this.sale});
+  const SaleDetailScreen({
+    super.key,
+    required this.sale,
+    this.directionsPreferences,
+    this.directionsLauncher,
+  });
 
   final Sale sale;
+  final DirectionsPreferences? directionsPreferences;
+  final Future<bool> Function(Uri uri)? directionsLauncher;
 
   @override
   Widget build(BuildContext context) {
@@ -3350,6 +3463,8 @@ class SaleDetailScreen extends StatelessWidget {
             icon: Icons.location_on_outlined,
             text: sale.displayAddress,
           ),
+          const SizedBox(height: 12),
+          DetailRow(icon: mapMarkerIconForSaleType(sale.type), text: sale.type),
           const SizedBox(height: 20),
           Wrap(
             spacing: 8,
@@ -3382,7 +3497,13 @@ class SaleDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 32),
           FilledButton.icon(
-            onPressed: () => openDirections(context, sale),
+            onPressed: () => openDirections(
+              context,
+              sale,
+              preferences:
+                  directionsPreferences ?? DirectionsPreferences.instance,
+              launcher: directionsLauncher,
+            ),
             icon: const Icon(Icons.directions),
             label: const Text('Get directions'),
             style: FilledButton.styleFrom(
@@ -5838,26 +5959,104 @@ void openSale(BuildContext context, Sale sale) {
   ).push(MaterialPageRoute(builder: (_) => SaleDetailScreen(sale: sale)));
 }
 
-Future<void> openDirections(BuildContext context, Sale sale) async {
+Uri directionsUriForProvider(DirectionsProvider provider, Sale sale) {
+  final destination = '${sale.latitude},${sale.longitude}';
+  return switch (provider) {
+    DirectionsProvider.appleMaps => Uri.https('maps.apple.com', '/', {
+      'daddr': destination,
+      'dirflg': 'd',
+    }),
+    DirectionsProvider.googleMaps => Uri.https('www.google.com', '/maps/dir/', {
+      'api': '1',
+      'destination': destination,
+    }),
+    DirectionsProvider.waze => Uri.https('www.waze.com', '/ul', {
+      'll': destination,
+      'navigate': 'yes',
+    }),
+  };
+}
+
+Future<DirectionsProvider?> showDirectionsProviderPicker(
+  BuildContext context, {
+  DirectionsProvider? selected,
+}) {
+  return showModalBottomSheet<DirectionsProvider>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => SingleChildScrollView(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: Text(
+                'Choose directions app',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+              ),
+            ),
+            for (final provider in DirectionsProvider.values)
+              ListTile(
+                leading: Icon(directionsProviderIcon(provider)),
+                title: Text(directionsProviderLabel(provider)),
+                subtitle: provider == selected
+                    ? const Text('Current choice')
+                    : null,
+                trailing: provider == selected
+                    ? const Icon(Icons.check_circle)
+                    : const Icon(Icons.chevron_right),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                onTap: () => Navigator.pop(context, provider),
+              ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Text(
+                'BuyMour will remember this choice. You can change it later in Settings & privacy.',
+                style: TextStyle(color: Color(0xFF686572), height: 1.35),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> openDirections(
+  BuildContext context,
+  Sale sale, {
+  DirectionsPreferences? preferences,
+  Future<bool> Function(Uri uri)? launcher,
+}) async {
   if (!sale.hasLocation) return;
   unawaited(PilotMeasurement.instance.record('directions_request'));
-  final destination = '${sale.latitude},${sale.longitude}';
-  final directionsUri = Uri.https('www.google.com', '/maps/dir/', {
-    'api': '1',
-    'destination': destination,
-  });
+  final userPreferences = preferences ?? DirectionsPreferences.instance;
+  var provider = userPreferences.provider;
+  if (provider == null) {
+    provider = await showDirectionsProviderPicker(context);
+    if (provider == null || !context.mounted) return;
+    await userPreferences.setProvider(provider);
+  }
+  final directionsUri = directionsUriForProvider(provider, sale);
 
   try {
-    final launched = await launchUrl(
-      directionsUri,
-      mode: LaunchMode.externalApplication,
-    );
+    final launched =
+        await (launcher?.call(directionsUri) ??
+            launchUrl(directionsUri, mode: LaunchMode.externalApplication));
     if (launched || !context.mounted) return;
   } catch (error) {
     debugPrint('Could not launch directions: $error');
     if (!context.mounted) return;
   }
 
+  if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     const SnackBar(content: Text('Could not open directions on this device.')),
   );
