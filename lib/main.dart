@@ -2331,9 +2331,10 @@ class _MapSalePreviewCard extends StatelessWidget {
                           )
                         : Image.network(
                             sale.photoUrls.first,
+                            key: const Key('map-sale-featured-photo'),
                             fit: BoxFit.cover,
                             webHtmlElementStrategy:
-                                WebHtmlElementStrategy.prefer,
+                                WebHtmlElementStrategy.fallback,
                             errorBuilder: (_, _, _) => ColoredBox(
                               color: sale.color.withValues(alpha: .15),
                               child: Icon(
@@ -3561,7 +3562,23 @@ class DailyScheduleView extends StatelessWidget {
     );
     final scheduleText = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: lines.map((line) => Text(line, style: textStyle)).toList(),
+      children: lines
+          .map(
+            (line) => SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  line,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: textStyle,
+                ),
+              ),
+            ),
+          )
+          .toList(),
     );
 
     if (!showIcon) return scheduleText;
@@ -3720,9 +3737,7 @@ class SaleDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(sale.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
+      appBar: AppBar(title: const SizedBox.shrink()),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
         children: [

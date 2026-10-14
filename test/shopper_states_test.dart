@@ -263,12 +263,28 @@ void main() {
     expect(find.byKey(const Key('map-sale-preview')), findsNothing);
   });
 
+  testWidgets('map sale preview loads the featured photo', (tester) async {
+    const featuredPhoto = 'https://example.com/featured.jpg';
+    await tester.pumpWidget(
+      mapApp(detailSale(photoUrls: const [featuredPhoto])),
+    );
+
+    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    map.markers.single.onTap!();
+    await tester.pump();
+
+    final image = tester.widget<Image>(
+      find.byKey(const Key('map-sale-featured-photo')),
+    );
+    expect((image.image as NetworkImage).url, featuredPhoto);
+  });
+
   testWidgets('sale detail shows shopper-critical information', (tester) async {
     await tester.pumpWidget(
       MaterialApp(home: SaleDetailScreen(sale: detailSale())),
     );
 
-    expect(find.text('Neighborhood sale'), findsNWidgets(2));
+    expect(find.text('Neighborhood sale'), findsOneWidget);
     expect(find.text('Sat, Oct 10, 2026 · 8:00 AM–2:00 PM'), findsOneWidget);
     expect(find.text('123 Main Street'), findsOneWidget);
     expect(find.text('Garage sale'), findsOneWidget);
