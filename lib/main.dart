@@ -2060,17 +2060,28 @@ void _paintSaleTypeSymbol(
     default:
       canvas.drawPath(
         Path()
-          ..moveTo(7, 3)
-          ..lineTo(17, 3)
-          ..lineTo(21, 7)
-          ..lineTo(21, 13)
-          ..lineTo(12, 22)
-          ..lineTo(3, 13)
-          ..lineTo(3, 7)
+          ..moveTo(3.5, 10.5)
+          ..lineTo(10.3, 3.7)
+          ..quadraticBezierTo(11, 3, 12, 3)
+          ..lineTo(16, 3)
+          ..lineTo(21, 8)
+          ..lineTo(21, 14)
+          ..quadraticBezierTo(21, 15, 20.3, 15.7)
+          ..lineTo(14.5, 21.5)
+          ..quadraticBezierTo(13.2, 22.8, 11.8, 21.5)
+          ..lineTo(3.5, 13.2)
+          ..quadraticBezierTo(2.2, 11.8, 3.5, 10.5)
           ..close(),
         stroke,
       );
-      canvas.drawCircle(const Offset(12, 7), 1.35, fill);
+      canvas.drawCircle(const Offset(15.5, 8.5), 2, stroke);
+      canvas.drawPath(
+        Path()
+          ..moveTo(16, 3)
+          ..cubicTo(19, 1, 21.5, 1.2, 22, 3.5)
+          ..cubicTo(22.5, 5.8, 21.5, 7.5, 20, 8),
+        stroke,
+      );
   }
 
   canvas.restore();
