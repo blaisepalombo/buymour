@@ -1,0 +1,15 @@
+[
+  {
+    "origin": [
+      "http://localhost:6301",
+      "http://localhost:6302",
+      "http://127.0.0.1:6301",
+      "http://127.0.0.1:6302",
+      "https://buymour.web.app",
+      "https://buymour.firebaseapp.com"
+    ],
+    "method": ["GET", "HEAD"],
+    "responseHeader": ["Content-Type", "Access-Control-Allow-Origin"],
+    "maxAgeSeconds": 3600
+  }
+]
