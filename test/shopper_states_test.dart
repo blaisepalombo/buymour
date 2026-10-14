@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
-Sale detailSale({List<String> photoUrls = const []}) {
+Sale detailSale({
+  List<String> photoUrls = const [],
+  String type = 'Garage sale',
+}) {
   return Sale(
     id: 'sale-1',
     title: 'Neighborhood sale',
@@ -13,6 +16,7 @@ Sale detailSale({List<String> photoUrls = const []}) {
     categories: const ['Furniture', 'Tools'],
     color: const Color(0xFF6C4CF1),
     pinAlignment: Alignment.center,
+    type: type,
     latitude: 40.7608,
     longitude: -111.8910,
     startsAt: DateTime(2026, 10, 10, 8),
@@ -161,6 +165,48 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('About this sale'), findsOneWidget);
+  });
+
+  test('map pin colors are stable and unknown types use the fallback', () {
+    expect(mapMarkerHueForSaleType('Garage sale'), BitmapDescriptor.hueViolet);
+    expect(mapMarkerHueForSaleType('Yard sale'), BitmapDescriptor.hueGreen);
+    expect(mapMarkerHueForSaleType('Estate sale'), BitmapDescriptor.hueOrange);
+    expect(
+      mapMarkerHueForSaleType('Something new'),
+      BitmapDescriptor.hueYellow,
+    );
+    expect(mapPinSaleType('Something new'), 'Other');
+    expect(mapMarkerGlyphForSaleType('Community sale'), 'Co');
+    expect(mapMarkerGlyphForSaleType('Something new'), '•');
+  });
+
+  testWidgets('map pin legend explains colors used by visible sales', (
+    tester,
+  ) async {
+    await tester.pumpWidget(mapApp(detailSale(type: 'Estate sale')));
+
+    expect(find.text('Pin colors'), findsOneWidget);
+    expect(find.text('Estate sale'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('map-pin-legend')));
+    await tester.pump();
+
+    expect(find.text('Estate sale'), findsOneWidget);
+    expect(find.text('Garage sale'), findsNothing);
+  });
+
+  testWidgets('selected map pin is identified in the legend', (tester) async {
+    await tester.pumpWidget(mapApp(detailSale()));
+
+    var map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    map.markers.single.onTap!();
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('map-pin-legend')));
+    await tester.pump();
+
+    expect(find.text('Outline = selected'), findsOneWidget);
+    map = tester.widget<GoogleMap>(find.byType(GoogleMap));
+    expect(map.markers.single.zIndexInt, 1);
   });
 
   testWidgets('tapping elsewhere on the map dismisses the sale preview', (

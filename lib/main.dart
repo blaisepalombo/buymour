@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
@@ -1427,6 +1428,15 @@ class _MapScreenState extends State<MapScreen> {
   static const defaultCenter = LatLng(39.8283, -98.5795);
   GoogleMapController? mapController;
   Sale? selectedSale;
+  bool showPinLegend = false;
+  Map<String, BitmapDescriptor> markerIcons = const {};
+  Map<String, BitmapDescriptor> selectedMarkerIcons = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    loadMarkerIcons();
+  }
 
   @override
   void dispose() {
@@ -1467,6 +1477,20 @@ class _MapScreenState extends State<MapScreen> {
   void dismissSalePreview() {
     if (selectedSale == null) return;
     setState(() => selectedSale = null);
+  }
+
+  Future<void> loadMarkerIcons() async {
+    final normal = <String, BitmapDescriptor>{};
+    final selected = <String, BitmapDescriptor>{};
+    for (final type in _mapPinSaleTypes) {
+      normal[type] = await createMapMarkerIcon(type);
+      selected[type] = await createMapMarkerIcon(type, selected: true);
+    }
+    if (!mounted) return;
+    setState(() {
+      markerIcons = normal;
+      selectedMarkerIcons = selected;
+    });
   }
 
   Future<void> moveCameraToSales() async {
@@ -1522,10 +1546,19 @@ class _MapScreenState extends State<MapScreen> {
   @override
   Widget build(BuildContext context) {
     final markers = widget.sales.map((sale) {
+      final type = mapPinSaleType(sale.type);
+      final isSelected =
+          selectedSale != null &&
+          _saleMarkerId(selectedSale!) == _saleMarkerId(sale);
       return Marker(
         markerId: MarkerId(_saleMarkerId(sale)),
         position: sale.location,
-        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueViolet),
+        icon:
+            (isSelected ? selectedMarkerIcons[type] : markerIcons[type]) ??
+            BitmapDescriptor.defaultMarkerWithHue(
+              mapMarkerHueForSaleType(type),
+            ),
+        zIndexInt: isSelected ? 1 : 0,
         onTap: () => selectSale(sale),
       );
     }).toSet();
@@ -1596,6 +1629,7 @@ class _MapScreenState extends State<MapScreen> {
           else ...[
             if (widget.isOffline || widget.error != null)
               _MapStatusCard(
+                top: 116,
                 icon: Icons.wifi_off_outlined,
                 title: widget.error != null
                     ? 'Could not refresh sales'
@@ -1654,7 +1688,257 @@ class _MapScreenState extends State<MapScreen> {
               compact: true,
             ),
           ),
+          if (widget.sales.isNotEmpty)
+            Positioned(
+              top: 64,
+              left: 12,
+              child: _MapPinLegend(
+                sales: widget.sales,
+                expanded: showPinLegend,
+                hasSelection: selectedSale != null,
+                onToggle: () => setState(() => showPinLegend = !showPinLegend),
+              ),
+            ),
           const Positioned(top: 12, right: 12, child: _MapInfoButton()),
+        ],
+      ),
+    );
+  }
+}
+
+const _mapPinSaleTypes = [
+  'Garage sale',
+  'Yard sale',
+  'Estate sale',
+  'Community sale',
+  'Moving sale',
+  'Church sale',
+  'Other',
+];
+
+String mapPinSaleType(String saleType) {
+  final normalized = saleType.trim().toLowerCase();
+  return _mapPinSaleTypes.firstWhere(
+    (type) => type.toLowerCase() == normalized,
+    orElse: () => 'Other',
+  );
+}
+
+double mapMarkerHueForSaleType(String saleType) {
+  return switch (mapPinSaleType(saleType)) {
+    'Garage sale' => BitmapDescriptor.hueViolet,
+    'Yard sale' => BitmapDescriptor.hueGreen,
+    'Estate sale' => BitmapDescriptor.hueOrange,
+    'Community sale' => BitmapDescriptor.hueAzure,
+    'Moving sale' => BitmapDescriptor.hueRose,
+    'Church sale' => BitmapDescriptor.hueCyan,
+    _ => BitmapDescriptor.hueYellow,
+  };
+}
+
+Color mapMarkerColorForSaleType(String saleType) {
+  return switch (mapPinSaleType(saleType)) {
+    'Garage sale' => const Color(0xFF7B45C7),
+    'Yard sale' => const Color(0xFF32A852),
+    'Estate sale' => const Color(0xFFF28C28),
+    'Community sale' => const Color(0xFF2389DA),
+    'Moving sale' => const Color(0xFFE64A8B),
+    'Church sale' => const Color(0xFF19A7AE),
+    _ => const Color(0xFFE0B51B),
+  };
+}
+
+String mapMarkerGlyphForSaleType(String saleType) {
+  return switch (mapPinSaleType(saleType)) {
+    'Garage sale' => 'G',
+    'Yard sale' => 'Y',
+    'Estate sale' => 'E',
+    'Community sale' => 'Co',
+    'Moving sale' => 'M',
+    'Church sale' => 'Ch',
+    _ => '•',
+  };
+}
+
+Future<BitmapDescriptor> createMapMarkerIcon(
+  String saleType, {
+  bool selected = false,
+}) async {
+  const width = 84.0;
+  const height = 100.0;
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  final path = Path()
+    ..moveTo(42, 96)
+    ..cubicTo(38, 82, 12, 65, 12, 40)
+    ..cubicTo(12, 18, 25, 6, 42, 6)
+    ..cubicTo(59, 6, 72, 18, 72, 40)
+    ..cubicTo(72, 65, 46, 82, 42, 96)
+    ..close();
+
+  canvas.drawShadow(path, const Color(0x55000000), 5, true);
+  canvas.drawPath(
+    path,
+    Paint()
+      ..color = mapMarkerColorForSaleType(saleType)
+      ..style = PaintingStyle.fill,
+  );
+  if (selected) {
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF241F2B)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 9,
+    );
+  }
+  canvas.drawPath(
+    path,
+    Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = selected ? 5 : 3,
+  );
+
+  final glyph = mapMarkerGlyphForSaleType(saleType);
+  final painter = TextPainter(
+    text: TextSpan(
+      text: glyph,
+      style: TextStyle(
+        color: Colors.white,
+        fontSize: glyph.length > 1 ? 23 : 30,
+        fontWeight: FontWeight.w900,
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  painter.paint(canvas, Offset((width - painter.width) / 2, 22));
+
+  final image = await recorder.endRecording().toImage(
+    width.toInt(),
+    height.toInt(),
+  );
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  return BitmapDescriptor.bytes(
+    data!.buffer.asUint8List(),
+    width: 42,
+    height: 50,
+  );
+}
+
+class _MapPinLegend extends StatelessWidget {
+  const _MapPinLegend({
+    required this.sales,
+    required this.expanded,
+    required this.hasSelection,
+    required this.onToggle,
+  });
+
+  final List<Sale> sales;
+  final bool expanded;
+  final bool hasSelection;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final availableTypes = sales
+        .map((sale) => mapPinSaleType(sale.type))
+        .toSet();
+    final visibleTypes = _mapPinSaleTypes
+        .where(availableTypes.contains)
+        .toList(growable: false);
+
+    return Material(
+      key: const Key('map-pin-legend'),
+      color: Colors.white,
+      elevation: 3,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onToggle,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(12, 9, 10, expanded ? 11 : 9),
+          child: SizedBox(
+            width: expanded ? 204 : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.location_on_outlined, size: 19),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'Pin colors',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 20,
+                    ),
+                  ],
+                ),
+                if (expanded) ...[
+                  const SizedBox(height: 8),
+                  const Divider(height: 1),
+                  const SizedBox(height: 8),
+                  for (final type in visibleTypes)
+                    _MapPinLegendRow(
+                      label: type,
+                      color: mapMarkerColorForSaleType(type),
+                      glyph: mapMarkerGlyphForSaleType(type),
+                    ),
+                  if (hasSelection)
+                    const _MapPinLegendRow(
+                      label: 'Outline = selected',
+                      color: Color(0xFF241F2B),
+                      glyph: '✓',
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MapPinLegendRow extends StatelessWidget {
+  const _MapPinLegendRow({
+    required this.label,
+    required this.color,
+    required this.glyph,
+  });
+
+  final String label;
+  final Color color;
+  final String glyph;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Container(
+            width: 20,
+            height: 20,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            child: Text(
+              glyph,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: glyph.length > 1 ? 8 : 11,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Flexible(child: Text(label)),
         ],
       ),
     );
