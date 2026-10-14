@@ -498,7 +498,7 @@ void main() {
       );
     });
 
-    test('limits a sale to seven days', () {
+    test('allows a sale to run longer than seven days', () {
       final schedule = List.generate(8, (index) {
         final date = DateTime(2026, 10, 11 + index);
         return SaleDayHours(
@@ -521,7 +521,7 @@ void main() {
           now: now,
           schedule: schedule,
         ),
-        'Keep the sale to seven days or fewer.',
+        isNull,
       );
     });
   });

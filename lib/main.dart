@@ -856,9 +856,6 @@ String? postingValidationMessage({
     if (startsAt == null || endsAt == null) {
       return 'Choose the start and end date and time.';
     }
-    if (schedule.length > 7) {
-      return 'Keep the sale to seven days or fewer.';
-    }
     for (final day in schedule) {
       if (!day.endsAt.isAfter(day.startsAt)) {
         return 'Closing time must be after opening time on '
@@ -4703,9 +4700,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     if (!isStart && startDate != null && startDate!.isAfter(earliestDate)) {
       earliestDate = startDate!;
     }
-    final latestAllowedDate = !isStart && startDate != null
-        ? startDate!.add(const Duration(days: 6))
-        : DateTime.now().add(const Duration(days: 365));
+    final latestAllowedDate = DateTime(9999, 12, 31);
     final picked = await showDatePicker(
       context: context,
       initialDate: initialDate,
@@ -4717,9 +4712,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     setState(() {
       if (isStart) {
         startDate = dateOnly(picked);
-        if (endDate == null ||
-            endDate!.isBefore(picked) ||
-            endDate!.isAfter(picked.add(const Duration(days: 6)))) {
+        if (endDate == null || endDate!.isBefore(picked)) {
           endDate = dateOnly(picked);
         }
       } else {
@@ -5802,7 +5795,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         ),
         const SizedBox(height: 4),
         const Text(
-          'Choose one day or a date range up to seven days.',
+          'Choose one day or set the first and last day.',
           style: TextStyle(color: Color(0xFF686572)),
         ),
         const SizedBox(height: 12),
