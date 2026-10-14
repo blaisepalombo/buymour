@@ -1738,7 +1738,9 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
-    mapController?.dispose();
+    final controller = mapController;
+    mapController = null;
+    controller?.dispose();
     super.dispose();
   }
 
@@ -1751,12 +1753,15 @@ class _MapScreenState extends State<MapScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.shopperLocation != null &&
         widget.shopperLocation != oldWidget.shopperLocation) {
-      moveCameraToLocation(widget.shopperLocation!);
+      scheduleCameraUpdate(() => moveCameraToLocation(widget.shopperLocation!));
+    } else {
+      final oldSignature = oldWidget.sales
+          .map((sale) => '${sale.latitude},${sale.longitude}')
+          .join('|');
+      if (oldSignature != salesSignature) {
+        scheduleCameraUpdate(moveCameraToSales);
+      }
     }
-    final oldSignature = oldWidget.sales
-        .map((sale) => '${sale.latitude},${sale.longitude}')
-        .join('|');
-    if (oldSignature != salesSignature) moveCameraToSales();
 
     final currentSelection = selectedSale;
     if (currentSelection != null) {
@@ -1793,6 +1798,21 @@ class _MapScreenState extends State<MapScreen> {
       markerIcons = normal;
       selectedMarkerIcons = selected;
     });
+  }
+
+  void scheduleCameraUpdate(Future<void> Function() update) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || mapController == null) return;
+      unawaited(runCameraUpdate(update));
+    });
+  }
+
+  Future<void> runCameraUpdate(Future<void> Function() update) async {
+    try {
+      await update();
+    } catch (error) {
+      debugPrint('Could not update the map camera: $error');
+    }
   }
 
   Future<void> moveCameraToSales() async {
@@ -1919,9 +1939,9 @@ class _MapScreenState extends State<MapScreen> {
                 mapController = controller;
                 final location = widget.shopperLocation;
                 if (location != null) {
-                  moveCameraToLocation(location);
+                  scheduleCameraUpdate(() => moveCameraToLocation(location));
                 } else {
-                  moveCameraToSales();
+                  scheduleCameraUpdate(moveCameraToSales);
                 }
               },
             ),
@@ -2570,7 +2590,7 @@ class _MapSalePreviewCard extends StatelessWidget {
                             key: const Key('map-sale-featured-photo'),
                             fit: BoxFit.cover,
                             webHtmlElementStrategy:
-                                WebHtmlElementStrategy.fallback,
+                                WebHtmlElementStrategy.prefer,
                             errorBuilder: (_, _, _) => ColoredBox(
                               color: sale.color.withValues(alpha: .15),
                               child: Icon(
