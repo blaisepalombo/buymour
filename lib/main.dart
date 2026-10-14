@@ -1866,6 +1866,12 @@ String mapPinSaleType(String saleType) {
   );
 }
 
+String saleTypeDisplayLabel(String saleType) {
+  final normalized = mapPinSaleType(saleType);
+  if (!normalized.endsWith(' sale')) return normalized;
+  return '${normalized.substring(0, normalized.length - 5)} Sale';
+}
+
 double mapMarkerHueForSaleType(String saleType) {
   return switch (mapPinSaleType(saleType)) {
     'Garage sale' => BitmapDescriptor.hueViolet,
@@ -2226,7 +2232,7 @@ class _MapPinLegend extends StatelessWidget {
                   const SizedBox(height: 8),
                   for (final type in visibleTypes)
                     _MapPinLegendRow(
-                      label: type,
+                      label: saleTypeDisplayLabel(type),
                       color: mapMarkerColorForSaleType(type),
                       saleType: type,
                     ),
@@ -2546,7 +2552,7 @@ class _ActiveFilterChips extends StatelessWidget {
     final chips = <Widget>[
       for (final type in filters.saleTypes)
         InputChip(
-          label: Text(type),
+          label: Text(saleTypeDisplayLabel(type)),
           onDeleted: () => onChanged(
             ShopperFilters(
               saleTypes: {...filters.saleTypes}..remove(type),
@@ -2701,7 +2707,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                       children: [
                         for (final type in widget.saleTypes)
                           FilterChip(
-                            label: Text(type),
+                            label: Text(saleTypeDisplayLabel(type)),
                             selected: saleTypes.contains(type),
                             onSelected: (selected) =>
                                 toggle(saleTypes, type, selected),
@@ -3707,7 +3713,7 @@ class SaleTypeLabel extends StatelessWidget {
         const SizedBox(width: 5),
         Flexible(
           child: Text(
-            mapPinSaleType(saleType),
+            saleTypeDisplayLabel(saleType),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -3761,7 +3767,7 @@ class SaleDetailScreen extends StatelessWidget {
               saleType: sale.type,
               color: Theme.of(context).colorScheme.primary,
             ),
-            text: sale.type,
+            text: saleTypeDisplayLabel(sale.type),
           ),
           const SizedBox(height: 20),
           Wrap(
@@ -5499,7 +5505,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                           size: 20,
                         ),
                         const SizedBox(width: 12),
-                        Expanded(child: Text(type)),
+                        Expanded(child: Text(saleTypeDisplayLabel(type))),
                         if (saleType == type)
                           Icon(
                             Icons.check,
@@ -5528,7 +5534,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                   ],
                   Expanded(
                     child: Text(
-                      saleType ?? 'Choose a sale type',
+                      saleType == null
+                          ? 'Choose a sale type'
+                          : saleTypeDisplayLabel(saleType!),
                       style: TextStyle(
                         color: saleType == null
                             ? const Color(0xFF686572)

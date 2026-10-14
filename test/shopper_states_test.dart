@@ -203,19 +203,30 @@ void main() {
     expect(mapPinSaleType('Something new'), 'Other');
   });
 
+  test('sale type labels capitalize Sale without changing stored values', () {
+    expect(saleTypeDisplayLabel('Garage sale'), 'Garage Sale');
+    expect(saleTypeDisplayLabel('Yard sale'), 'Yard Sale');
+    expect(saleTypeDisplayLabel('Estate sale'), 'Estate Sale');
+    expect(saleTypeDisplayLabel('Community sale'), 'Community Sale');
+    expect(saleTypeDisplayLabel('Moving sale'), 'Moving Sale');
+    expect(saleTypeDisplayLabel('Church sale'), 'Church Sale');
+    expect(saleTypeDisplayLabel('Other'), 'Other');
+    expect(mapPinSaleType('Garage sale'), 'Garage sale');
+  });
+
   testWidgets('map pin legend explains colors used by visible sales', (
     tester,
   ) async {
     await tester.pumpWidget(mapApp(detailSale(type: 'Estate sale')));
 
     expect(find.text('Pin colors'), findsOneWidget);
-    expect(find.text('Estate sale'), findsNothing);
+    expect(find.text('Estate Sale'), findsNothing);
 
     await tester.tap(find.byKey(const Key('map-pin-legend')));
     await tester.pump();
 
-    expect(find.text('Estate sale'), findsOneWidget);
-    expect(find.text('Garage sale'), findsNothing);
+    expect(find.text('Estate Sale'), findsOneWidget);
+    expect(find.text('Garage Sale'), findsNothing);
   });
 
   testWidgets('selected map pin is identified in the legend', (tester) async {
@@ -287,7 +298,7 @@ void main() {
     expect(find.text('Neighborhood sale'), findsOneWidget);
     expect(find.text('Sat, Oct 10, 2026 · 8:00 AM–2:00 PM'), findsOneWidget);
     expect(find.text('123 Main Street'), findsOneWidget);
-    expect(find.text('Garage sale'), findsOneWidget);
+    expect(find.text('Garage Sale'), findsOneWidget);
     expect(
       find.byKey(const Key('sale-type-symbol-Garage sale')),
       findsOneWidget,
@@ -311,7 +322,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Moving sale'), findsOneWidget);
+    expect(find.text('Moving Sale'), findsOneWidget);
     expect(
       find.byKey(const Key('sale-type-symbol-Moving sale')),
       findsNWidgets(2),

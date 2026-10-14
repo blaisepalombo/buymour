@@ -148,7 +148,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Test moving sale'), findsOneWidget);
-    expect(find.text('Moving sale'), findsOneWidget);
+    expect(find.text('Moving Sale'), findsOneWidget);
     expect(find.text('Furniture'), findsOneWidget);
   });
 

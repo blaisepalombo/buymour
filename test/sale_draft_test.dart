@@ -122,10 +122,10 @@ void main() {
 
     await tester.tap(find.byKey(const Key('sale-type-dropdown')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Estate sale').last);
+    await tester.tap(find.text('Estate Sale').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Estate sale'), findsOneWidget);
+    expect(find.text('Estate Sale'), findsOneWidget);
     expect(
       find.byKey(const Key('sale-type-symbol-Estate sale')),
       findsOneWidget,
@@ -178,7 +178,7 @@ void main() {
     expect(find.text('Draft restored'), findsOneWidget);
     expect(find.text('Sale details'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'Weekend sale'), findsOneWidget);
-    expect(find.text('Moving sale'), findsOneWidget);
+    expect(find.text('Moving Sale'), findsOneWidget);
     expect(find.text('Furniture'), findsOneWidget);
     expect(find.text('Camping'), findsOneWidget);
   });
