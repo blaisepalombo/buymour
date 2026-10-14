@@ -176,8 +176,8 @@ void main() {
       BitmapDescriptor.hueYellow,
     );
     expect(mapPinSaleType('Something new'), 'Other');
-    expect(mapMarkerGlyphForSaleType('Community sale'), 'Co');
-    expect(mapMarkerGlyphForSaleType('Something new'), '•');
+    expect(mapMarkerIconForSaleType('Community sale'), Icons.groups_outlined);
+    expect(mapMarkerIconForSaleType('Something new'), Icons.sell_outlined);
   });
 
   testWidgets('map pin legend explains colors used by visible sales', (

@@ -1573,6 +1573,7 @@ class _MapScreenState extends State<MapScreen> {
                 target: defaultCenter,
                 zoom: 3.5,
               ),
+              style: shopperMapStyle,
               markers: markers,
               mapToolbarEnabled: false,
               zoomControlsEnabled: false,
@@ -1716,6 +1717,13 @@ const _mapPinSaleTypes = [
   'Other',
 ];
 
+const shopperMapStyle = '''
+[
+  {"featureType":"poi","elementType":"all","stylers":[{"visibility":"off"}]},
+  {"featureType":"transit.station","elementType":"all","stylers":[{"visibility":"off"}]}
+]
+''';
+
 String mapPinSaleType(String saleType) {
   final normalized = saleType.trim().toLowerCase();
   return _mapPinSaleTypes.firstWhere(
@@ -1748,15 +1756,15 @@ Color mapMarkerColorForSaleType(String saleType) {
   };
 }
 
-String mapMarkerGlyphForSaleType(String saleType) {
+IconData mapMarkerIconForSaleType(String saleType) {
   return switch (mapPinSaleType(saleType)) {
-    'Garage sale' => 'G',
-    'Yard sale' => 'Y',
-    'Estate sale' => 'E',
-    'Community sale' => 'Co',
-    'Moving sale' => 'M',
-    'Church sale' => 'Ch',
-    _ => '•',
+    'Garage sale' => Icons.garage_outlined,
+    'Yard sale' => Icons.grass,
+    'Estate sale' => Icons.home_work_outlined,
+    'Community sale' => Icons.groups_outlined,
+    'Moving sale' => Icons.local_shipping_outlined,
+    'Church sale' => Icons.church_outlined,
+    _ => Icons.sell_outlined,
   };
 }
 
@@ -1800,14 +1808,16 @@ Future<BitmapDescriptor> createMapMarkerIcon(
       ..strokeWidth = selected ? 5 : 3,
   );
 
-  final glyph = mapMarkerGlyphForSaleType(saleType);
+  final markerIcon = mapMarkerIconForSaleType(saleType);
   final painter = TextPainter(
     text: TextSpan(
-      text: glyph,
+      text: String.fromCharCode(markerIcon.codePoint),
       style: TextStyle(
         color: Colors.white,
-        fontSize: glyph.length > 1 ? 23 : 30,
+        fontSize: 31,
         fontWeight: FontWeight.w900,
+        fontFamily: markerIcon.fontFamily,
+        package: markerIcon.fontPackage,
       ),
     ),
     textDirection: TextDirection.ltr,
@@ -1888,13 +1898,13 @@ class _MapPinLegend extends StatelessWidget {
                     _MapPinLegendRow(
                       label: type,
                       color: mapMarkerColorForSaleType(type),
-                      glyph: mapMarkerGlyphForSaleType(type),
+                      icon: mapMarkerIconForSaleType(type),
                     ),
                   if (hasSelection)
                     const _MapPinLegendRow(
                       label: 'Outline = selected',
                       color: Color(0xFF241F2B),
-                      glyph: '✓',
+                      icon: Icons.radio_button_checked,
                     ),
                 ],
               ],
@@ -1910,12 +1920,12 @@ class _MapPinLegendRow extends StatelessWidget {
   const _MapPinLegendRow({
     required this.label,
     required this.color,
-    required this.glyph,
+    required this.icon,
   });
 
   final String label;
   final Color color;
-  final String glyph;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -1928,14 +1938,7 @@ class _MapPinLegendRow extends StatelessWidget {
             height: 20,
             alignment: Alignment.center,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            child: Text(
-              glyph,
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: glyph.length > 1 ? 8 : 11,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
+            child: Icon(icon, color: Colors.white, size: 13),
           ),
           const SizedBox(width: 7),
           Flexible(child: Text(label)),
