@@ -11,7 +11,11 @@ final _testPhotoBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
 );
 
-SaleDraft buildDraft({int currentStep = 1, String title = 'Weekend sale'}) {
+SaleDraft buildDraft({
+  int currentStep = 1,
+  String title = 'Weekend sale',
+  String saleType = 'Moving sale',
+}) {
   final firstDay = DateTime.now().add(const Duration(days: 2));
   final startsAt = DateTime(firstDay.year, firstDay.month, firstDay.day, 8);
   final endsAt = DateTime(firstDay.year, firstDay.month, firstDay.day, 14);
@@ -22,7 +26,7 @@ SaleDraft buildDraft({int currentStep = 1, String title = 'Weekend sale'}) {
     address: '50 W Main St, Rexburg, ID 83440',
     unit: 'Apt 4B',
     description: 'Furniture, tools, and household items for sale.',
-    saleType: 'Moving sale',
+    saleType: saleType,
     selectedCategories: const ['Furniture'],
     customCategories: const ['Camping'],
     photos: [
@@ -107,6 +111,26 @@ class _DraftTabHarnessState extends State<DraftTabHarness> {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('sale type symbol appears only after a type is selected', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildPostForm(draft: buildDraft(saleType: '')));
+
+    expect(find.text('Choose a sale type'), findsOneWidget);
+    expect(find.byKey(const Key('sale-type-symbol-Garage sale')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('sale-type-dropdown')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Estate sale').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Estate sale'), findsOneWidget);
+    expect(
+      find.byKey(const Key('sale-type-symbol-Estate sale')),
+      findsOneWidget,
+    );
+  });
 
   test('draft data and photo bytes survive persistent storage', () async {
     final directory = await Directory.systemTemp.createTemp('buymour-draft-');

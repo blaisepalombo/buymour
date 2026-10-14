@@ -4207,7 +4207,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   final imagePicker = ImagePicker();
   final selectedPhotos = <SelectedPhoto>[];
 
-  String saleType = 'Garage sale';
+  String? saleType;
   bool posting = false;
   int currentStep = 0;
   final selectedCategories = <String>{};
@@ -4300,9 +4300,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     addressController.text = draft.address;
     unitController.text = draft.unit;
     descriptionController.text = draft.description;
-    saleType = saleTypes.contains(draft.saleType)
-        ? draft.saleType
-        : 'Garage sale';
+    saleType = saleTypes.contains(draft.saleType) ? draft.saleType : null;
     currentStep = draft.currentStep.clamp(0, 4);
     selectedCategories.addAll(
       draft.selectedCategories.where(categories.contains),
@@ -4373,7 +4371,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       address: addressController.text,
       unit: unitController.text,
       description: descriptionController.text,
-      saleType: saleType,
+      saleType: saleType ?? '',
       selectedCategories: selectedCategories.toList(growable: false),
       customCategories: customCategories.toList(growable: false),
       photos: selectedPhotos
@@ -4617,7 +4615,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       unitController.clear();
       descriptionController.clear();
       customCategoryController.clear();
-      saleType = 'Garage sale';
+      saleType = null;
       selectedCategories.clear();
       customCategories.clear();
       startDate = null;
@@ -5032,6 +5030,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   String? validationMessageForStep(int step) {
+    if (step == 1 && saleType == null) return 'Choose a sale type.';
     final schedule = buildDailySchedule();
     return postingValidationMessage(
       step: step,
@@ -5122,7 +5121,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         ((titleLength % 7) - 3) / 4,
         ((titleLength % 5) - 2) / 3,
       ),
-      type: saleType,
+      type: saleType!,
       status: widget.initialSale?.status ?? 'active',
       startsAt: schedule.first.startsAt,
       endsAt: schedule.last.endsAt,
@@ -5431,17 +5430,48 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         ),
         const SizedBox(height: 14),
         DropdownButtonFormField<String>(
+          key: const Key('sale-type-dropdown'),
           initialValue: saleType,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Sale type',
-            prefixIcon: Icon(Icons.storefront_outlined),
-            border: OutlineInputBorder(),
+            hintText: 'Choose a sale type',
+            prefixIcon: saleType == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.all(13),
+                    child: SaleTypeSymbol(
+                      saleType: saleType!,
+                      color: mapMarkerColorForSaleType(saleType!),
+                    ),
+                  ),
+            border: const OutlineInputBorder(),
           ),
           items: saleTypes
-              .map((type) => DropdownMenuItem(value: type, child: Text(type)))
+              .map(
+                (type) => DropdownMenuItem(
+                  value: type,
+                  child: Row(
+                    children: [
+                      SaleTypeSymbol(
+                        saleType: type,
+                        color: mapMarkerColorForSaleType(type),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(type),
+                    ],
+                  ),
+                ),
+              )
+              .toList(),
+          selectedItemBuilder: (context) => saleTypes
+              .map(
+                (type) =>
+                    Align(alignment: Alignment.centerLeft, child: Text(type)),
+              )
               .toList(),
           onChanged: (value) {
-            setState(() => saleType = value!);
+            setState(() => saleType = value);
             scheduleDraftSave();
           },
         ),
@@ -5827,13 +5857,16 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 4),
-        Text(
-          saleType,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.primary,
-            fontWeight: FontWeight.w700,
+        if (saleType != null)
+          SaleTypeLabel(saleType: saleType!, compact: false)
+        else
+          Text(
+            'Sale type not selected',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.error,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
         const SizedBox(height: 18),
         DailyScheduleView(schedule: buildDailySchedule()),
         const SizedBox(height: 12),
