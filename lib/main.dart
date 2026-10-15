@@ -13,12 +13,17 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:google_places_sdk_plus/google_places_sdk_plus.dart' as places;
 import 'package:geolocator/geolocator.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
+import 'web_image_drop_bridge.dart';
 
 const buymourPlacesApiKey = String.fromEnvironment('BUYMOUR_PLACES_API_KEY');
+const buymourImageProxyUrl = String.fromEnvironment('BUYMOUR_IMAGE_PROXY_URL');
+const maxSalePhotos = 10;
+const maxSaleDescriptionLength = 2000;
 
 class PilotMeasurement {
   PilotMeasurement._();
@@ -391,6 +396,138 @@ class Sale {
   }
 }
 
+class DuplicateSaleMatch {
+  const DuplicateSaleMatch({required this.sale, required this.reason});
+
+  final Sale sale;
+  final String reason;
+}
+
+String? originalListingUrl(String description) {
+  final match = RegExp(
+    r'Original post:\s*(https?://\S+)',
+    caseSensitive: false,
+  ).firstMatch(description);
+  return match?.group(1)?.replaceFirst(RegExp(r'[,.;)\]]+$'), '');
+}
+
+String normalizedListingUrl(String url) {
+  final parsed = Uri.tryParse(url.trim());
+  if (parsed == null || parsed.host.isEmpty) {
+    return url.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+  }
+  const trackingParameters = {
+    'fbclid',
+    'mibextid',
+    'ref',
+    'refsrc',
+    'utm_campaign',
+    'utm_content',
+    'utm_medium',
+    'utm_source',
+    'utm_term',
+  };
+  final queryEntries =
+      parsed.queryParametersAll.entries
+          .where(
+            (entry) => !trackingParameters.contains(entry.key.toLowerCase()),
+          )
+          .toList()
+        ..sort((left, right) => left.key.compareTo(right.key));
+  final query = <String, dynamic>{
+    for (final entry in queryEntries)
+      entry.key: entry.value.length == 1 ? entry.value.single : entry.value,
+  };
+  final normalizedPath = parsed.path.replaceFirst(RegExp(r'/+$'), '');
+  final normalizedQuery = query.isEmpty
+      ? ''
+      : Uri(queryParameters: query).query;
+  return parsed
+      .replace(
+        scheme: parsed.scheme.toLowerCase(),
+        host: parsed.host.toLowerCase(),
+        path: normalizedPath,
+        query: normalizedQuery,
+        fragment: '',
+      )
+      .toString();
+}
+
+String normalizedSaleAddress(String address) {
+  const replacements = <String, String>{
+    'street': 'st',
+    'avenue': 'ave',
+    'road': 'rd',
+    'drive': 'dr',
+    'lane': 'ln',
+    'court': 'ct',
+    'boulevard': 'blvd',
+    'parkway': 'pkwy',
+    'circle': 'cir',
+  };
+  final words = address
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where(
+        (word) =>
+            word.isNotEmpty &&
+            word != 'usa' &&
+            word != 'united' &&
+            word != 'states',
+      )
+      .map((word) => replacements[word] ?? word);
+  return words.join('');
+}
+
+String normalizedSaleTitle(String title) => title
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+    .trim()
+    .replaceAll(RegExp(r'\s+'), ' ');
+
+bool saleDatesOverlap(Sale left, Sale right) {
+  final leftStart = left.startsAt;
+  final leftEnd = left.endsAt;
+  final rightStart = right.startsAt;
+  final rightEnd = right.endsAt;
+  if (leftStart == null ||
+      leftEnd == null ||
+      rightStart == null ||
+      rightEnd == null) {
+    return false;
+  }
+  return !leftEnd.isBefore(rightStart) && !rightEnd.isBefore(leftStart);
+}
+
+String? potentialDuplicateReason(Sale candidate, Sale existing) {
+  if (candidate.id != null && candidate.id == existing.id) return null;
+
+  final candidateUrl = originalListingUrl(candidate.description);
+  final existingUrl = originalListingUrl(existing.description);
+  if (candidateUrl != null &&
+      existingUrl != null &&
+      normalizedListingUrl(candidateUrl) == normalizedListingUrl(existingUrl)) {
+    return 'It uses the same original listing link.';
+  }
+
+  if (!saleDatesOverlap(candidate, existing)) return null;
+
+  final candidateAddress = normalizedSaleAddress(candidate.address);
+  final existingAddress = normalizedSaleAddress(existing.address);
+  if (candidateAddress.isNotEmpty && candidateAddress == existingAddress) {
+    return 'It has the same address and overlapping sale dates.';
+  }
+
+  final candidateTitle = normalizedSaleTitle(candidate.title);
+  final existingTitle = normalizedSaleTitle(existing.title);
+  if (candidateTitle.length >= 18 && candidateTitle == existingTitle) {
+    return 'It has the same title and overlapping sale dates.';
+  }
+  return null;
+}
+
 enum SaleDateFilter { any, today, tomorrow, thisWeekend }
 
 class ShopperFilters {
@@ -688,6 +825,386 @@ class SaleDraft {
   };
 }
 
+class ImportedSaleContent {
+  const ImportedSaleContent({
+    required this.title,
+    required this.address,
+    required this.description,
+    required this.saleType,
+    required this.categories,
+    required this.startDate,
+    required this.endDate,
+    required this.schedule,
+  });
+
+  final String title;
+  final String address;
+  final String description;
+  final String saleType;
+  final List<String> categories;
+  final DateTime? startDate;
+  final DateTime? endDate;
+  final List<SaleDayHours> schedule;
+}
+
+ImportedSaleContent parseImportedSaleText(
+  String rawText, {
+  String sourceUrl = '',
+  DateTime? now,
+}) {
+  final lines = rawText
+      .split(RegExp(r'[\r\n]+'))
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList(growable: false);
+  final flattened = lines.join(' ');
+  final lower = flattened.toLowerCase();
+  final current = now ?? DateTime.now();
+
+  const knownTypes = <String, List<String>>{
+    'Garage sale': ['garage sale'],
+    'Yard sale': ['yard sale'],
+    'Estate sale': ['estate sale'],
+    'Community sale': ['community sale', 'neighborhood sale'],
+    'Moving sale': ['moving sale', 'moving out sale'],
+    'Church sale': ['church sale', 'rummage sale'],
+  };
+  var saleType = 'Other';
+  for (final entry in knownTypes.entries) {
+    if (entry.value.any(lower.contains)) {
+      saleType = entry.key;
+      break;
+    }
+  }
+
+  const categoryKeywords = <String, List<String>>{
+    'Tools': ['tool', 'drill', 'saw'],
+    'Electronics': ['electronic', 'computer', 'tv', 'television'],
+    'Furniture': ['furniture', 'table', 'chair', 'couch', 'sofa'],
+    'Antiques': ['antique'],
+    'Collectibles': ['collectible', 'collection'],
+    'Clothing': ['clothing', 'clothes', 'shoes'],
+    'Baby/kids': ['baby', 'kids', 'children', 'toys'],
+    'Automotive': ['automotive', 'car parts', 'tires'],
+    'Sporting goods': ['sporting', 'camping', 'bicycle', 'bike'],
+    'Household': ['household', 'kitchen', 'decor'],
+  };
+  final categories = <String>[];
+  for (final entry in categoryKeywords.entries) {
+    if (entry.value.any(lower.contains)) categories.add(entry.key);
+  }
+
+  final streetAddressPattern = RegExp(
+    r"\b\d{1,6}\s+(?:[NSEW]\.?(?:\s+|$))?[A-Za-z0-9][A-Za-z0-9 .#'\-]*?\s+(?:St(?:reet)?|Ave(?:nue)?|Rd|Road|Dr(?:ive)?|Ln|Lane|Ct|Court|Way|Blvd|Boulevard|Pkwy|Parkway|Cir|Circle)\.?\b(?:\s*,\s*[A-Za-z .'\-]+\s*,\s*[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?)?",
+    caseSensitive: false,
+  );
+  final gridAddressPattern = RegExp(
+    r"\b\d{1,6}\s+[NSEW]\.?\s+\d{1,6}\s+[NSEW]\.?\b(?:\s*,\s*[A-Za-z .'\-]+\s*,\s*[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?)?",
+    caseSensitive: false,
+  );
+  final broadAddressPattern = RegExp(
+    r"\b\d{1,6}\s+[^,\n]{2,80},\s*[A-Za-z .'\-]+,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\b",
+    caseSensitive: false,
+  );
+
+  String addressFromLine(String line) {
+    var candidate = line.trim().replaceFirst(RegExp(r'^[^0-9A-Za-z]+'), '');
+    candidate = candidate
+        .replaceFirst(
+          RegExp(
+            r'^(?:address|location|where)\s*[:\-]\s*',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim()
+        .replaceFirst(RegExp(r'^[^0-9A-Za-z]+'), '');
+    for (final pattern in [
+      gridAddressPattern,
+      streetAddressPattern,
+      broadAddressPattern,
+    ]) {
+      final match = pattern.firstMatch(candidate);
+      if (match != null) return match.group(0)!.trim();
+    }
+    return '';
+  }
+
+  final address = lines
+      .map(addressFromLine)
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+
+  final urlPattern = RegExp(r'https?://\S+', caseSensitive: false);
+  final title = lines.firstWhere(
+    (line) =>
+        !urlPattern.hasMatch(line) &&
+        addressFromLine(line).isEmpty &&
+        !RegExp(
+          r'^(date|time|address|location|where|when)\s*:',
+          caseSensitive: false,
+        ).hasMatch(line),
+    orElse: () => saleType == 'Other' ? 'Imported sale' : saleType,
+  );
+
+  final normalizedText = flattened
+      .replaceAll(RegExp(r'[\u00a0\u202f]'), ' ')
+      .replaceAll(RegExp(r'[–—]'), '-');
+  final normalizedLines = lines
+      .map(
+        (line) => line
+            .replaceAll(RegExp(r'[\u00a0\u202f]'), ' ')
+            .replaceAll(RegExp(r'[–—]'), '-'),
+      )
+      .toList(growable: false);
+  const months = <String, int>{
+    'jan': 1,
+    'feb': 2,
+    'mar': 3,
+    'apr': 4,
+    'may': 5,
+    'jun': 6,
+    'jul': 7,
+    'aug': 8,
+    'sep': 9,
+    'oct': 10,
+    'nov': 11,
+    'dec': 12,
+  };
+  final monthDatePattern = RegExp(
+    r'\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Sept(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?',
+    caseSensitive: false,
+  );
+  final sameMonthRangePattern = RegExp(
+    r'\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Sept(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:-|to|through)\s*(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?',
+    caseSensitive: false,
+  );
+  final numericDatePattern = RegExp(
+    r'(?<!\d)(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?(?!\d)',
+  );
+
+  DateTime? parsedDate(int year, int month, int day) {
+    final value = DateTime(year, month, day);
+    return value.year == year && value.month == month && value.day == day
+        ? value
+        : null;
+  }
+
+  int resolvedYear(String? text, int month, int day, [DateTime? previous]) {
+    var year = int.tryParse(text ?? '') ?? current.year;
+    if (year < 100) year += 2000;
+    var candidate = DateTime(year, month, day);
+    if (text == null && previous != null && candidate.isBefore(previous)) {
+      year = previous.year + 1;
+      candidate = DateTime(year, month, day);
+    }
+    if (text == null &&
+        previous == null &&
+        candidate.isBefore(dateOnly(current))) {
+      year++;
+    }
+    return year;
+  }
+
+  DateTime? startDate;
+  DateTime? endDate;
+  final monthDates = monthDatePattern.allMatches(normalizedText).toList();
+  if (monthDates.isNotEmpty) {
+    final parsedDates = <DateTime>[];
+    DateTime? previous;
+    for (final match in monthDates) {
+      final month = months[match.group(1)!.substring(0, 3).toLowerCase()]!;
+      final day = int.parse(match.group(2)!);
+      final year = resolvedYear(match.group(3), month, day, previous);
+      final date = parsedDate(year, month, day);
+      if (date != null) {
+        parsedDates.add(date);
+        previous = date;
+      }
+    }
+    if (parsedDates.isNotEmpty) {
+      parsedDates.sort();
+      startDate = parsedDates.first;
+      endDate = parsedDates.last;
+    }
+
+    final rangeMatch = sameMonthRangePattern.firstMatch(normalizedText);
+    if (rangeMatch != null) {
+      final month = months[rangeMatch.group(1)!.substring(0, 3).toLowerCase()]!;
+      final firstDay = int.parse(rangeMatch.group(2)!);
+      final lastDay = int.parse(rangeMatch.group(3)!);
+      final year = resolvedYear(rangeMatch.group(4), month, firstDay);
+      startDate = parsedDate(year, month, firstDay) ?? startDate;
+      endDate = parsedDate(year, month, lastDay) ?? endDate;
+    }
+  } else {
+    final numericDates = numericDatePattern.allMatches(normalizedText).toList();
+    if (numericDates.isNotEmpty) {
+      final parsedDates = <DateTime>[];
+      DateTime? previous;
+      for (final match in numericDates) {
+        final month = int.parse(match.group(1)!);
+        final day = int.parse(match.group(2)!);
+        final year = resolvedYear(match.group(3), month, day, previous);
+        final date = parsedDate(year, month, day);
+        if (date != null) {
+          parsedDates.add(date);
+          previous = date;
+        }
+      }
+      if (parsedDates.isNotEmpty) {
+        parsedDates.sort();
+        startDate = parsedDates.first;
+        endDate = parsedDates.last;
+      }
+    }
+  }
+
+  final timePattern = RegExp(
+    r'\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\s*(?:-|to)\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b',
+    caseSensitive: false,
+  );
+  int hour24(String hourText, String meridiem) {
+    var hour = int.parse(hourText) % 12;
+    if (meridiem.toLowerCase().startsWith('p')) hour += 12;
+    return hour;
+  }
+
+  ({TimeOfDay opens, TimeOfDay closes})? parsedHours(String text) {
+    final match = timePattern.firstMatch(text);
+    if (match == null) return null;
+    final openingHour = int.parse(match.group(1)!);
+    final closingHour = int.parse(match.group(4)!);
+    final openingMinute = int.tryParse(match.group(2) ?? '') ?? 0;
+    final closingMinute = int.tryParse(match.group(5) ?? '') ?? 0;
+    if (openingHour < 1 ||
+        openingHour > 12 ||
+        closingHour < 1 ||
+        closingHour > 12 ||
+        openingMinute > 59 ||
+        closingMinute > 59) {
+      return null;
+    }
+    final closingMeridiem = match.group(6)!;
+    var openingMeridiem = match.group(3);
+    openingMeridiem ??=
+        closingMeridiem.toLowerCase().startsWith('p') &&
+            (openingHour >= 7 || openingHour >= closingHour)
+        ? 'am'
+        : closingMeridiem;
+    final opens = TimeOfDay(
+      hour: hour24('$openingHour', openingMeridiem),
+      minute: openingMinute,
+    );
+    final closes = TimeOfDay(
+      hour: hour24('$closingHour', closingMeridiem),
+      minute: closingMinute,
+    );
+    final openMinutes = opens.hour * 60 + opens.minute;
+    final closeMinutes = closes.hour * 60 + closes.minute;
+    if (closeMinutes <= openMinutes) return null;
+    return (opens: opens, closes: closes);
+  }
+
+  ({TimeOfDay opens, TimeOfDay closes})? parsedEndpointHours(String text) {
+    final matches = RegExp(
+      r'\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b',
+      caseSensitive: false,
+    ).allMatches(text).toList();
+    if (matches.length < 2) return null;
+    final first = matches.first;
+    final last = matches.last;
+    final opens = TimeOfDay(
+      hour: hour24(first.group(1)!, first.group(3)!),
+      minute: int.tryParse(first.group(2) ?? '') ?? 0,
+    );
+    final closes = TimeOfDay(
+      hour: hour24(last.group(1)!, last.group(3)!),
+      minute: int.tryParse(last.group(2) ?? '') ?? 0,
+    );
+    if (closes.hour * 60 + closes.minute <= opens.hour * 60 + opens.minute) {
+      return null;
+    }
+    return (opens: opens, closes: closes);
+  }
+
+  const weekdayNames = <int, List<String>>{
+    DateTime.monday: ['monday', 'mon'],
+    DateTime.tuesday: ['tuesday', 'tue', 'tues'],
+    DateTime.wednesday: ['wednesday', 'wed'],
+    DateTime.thursday: ['thursday', 'thu', 'thur', 'thurs'],
+    DateTime.friday: ['friday', 'fri'],
+    DateTime.saturday: ['saturday', 'sat'],
+    DateTime.sunday: ['sunday', 'sun'],
+  };
+
+  bool lineNamesDay(String line, DateTime day) {
+    final lowerLine = line.toLowerCase();
+    final weekdayPattern = RegExp(
+      '\\b(?:${weekdayNames[day.weekday]!.join('|')})\\b',
+      caseSensitive: false,
+    );
+    if (weekdayPattern.hasMatch(lowerLine)) return true;
+    final monthName = _monthNames[day.month - 1].substring(0, 3);
+    return RegExp(
+          '\\b$monthName(?:[a-z]+)?\\.?\\s+${day.day}(?:st|nd|rd|th)?\\b',
+          caseSensitive: false,
+        ).hasMatch(line) ||
+        RegExp('(?<!\\d)${day.month}/${day.day}(?!\\d)').hasMatch(line);
+  }
+
+  final schedule = <SaleDayHours>[];
+  final defaultHours =
+      parsedHours(normalizedText) ?? parsedEndpointHours(normalizedText);
+  if (startDate != null && endDate != null && defaultHours != null) {
+    for (
+      var day = startDate;
+      !day.isAfter(endDate);
+      day = day.add(const Duration(days: 1))
+    ) {
+      final matchingLine = normalizedLines.cast<String?>().firstWhere(
+        (line) => lineNamesDay(line!, day) && parsedHours(line) != null,
+        orElse: () => null,
+      );
+      final hours = matchingLine == null
+          ? defaultHours
+          : parsedHours(matchingLine)!;
+      schedule.add(
+        SaleDayHours(
+          startsAt: DateTime(
+            day.year,
+            day.month,
+            day.day,
+            hours.opens.hour,
+            hours.opens.minute,
+          ),
+          endsAt: DateTime(
+            day.year,
+            day.month,
+            day.day,
+            hours.closes.hour,
+            hours.closes.minute,
+          ),
+        ),
+      );
+    }
+  }
+
+  final cleanSource = sourceUrl.trim();
+  final description = cleanSource.isEmpty
+      ? rawText.trim()
+      : '${rawText.trim()}\n\nOriginal post: $cleanSource';
+  return ImportedSaleContent(
+    title: title.length > 80 ? title.substring(0, 80) : title,
+    address: address,
+    description: description,
+    saleType: saleType,
+    categories: categories,
+    startDate: startDate,
+    endDate: endDate,
+    schedule: schedule,
+  );
+}
+
 abstract class SaleDraftStore {
   Future<SaleDraft?> load();
   Future<void> save(SaleDraft draft);
@@ -906,8 +1423,8 @@ String? postingValidationMessage({
     if (trimmedDescription.length < 10) {
       return 'Add a short description with at least 10 characters.';
     }
-    if (trimmedDescription.length > 500) {
-      return 'Keep the description under 500 characters.';
+    if (trimmedDescription.length > maxSaleDescriptionLength) {
+      return 'Keep the description under $maxSaleDescriptionLength characters.';
     }
     if (categoryCount == 0) return 'Choose at least one category.';
   }
@@ -955,7 +1472,8 @@ class _HomeScreenState extends State<HomeScreen> {
   ShopperFilters shopperFilters = const ShopperFilters();
   LatLng? shopperLocation;
   Future<LatLng?>? shopperLocationRequest;
-  final postSaleKey = GlobalKey<_PostSalePlaceholderState>();
+  GlobalKey<_PostSalePlaceholderState> postSaleKey =
+      GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
   bool draftLoaded = false;
   late Stream<QuerySnapshot<Map<String, dynamic>>> salesStream;
@@ -1006,6 +1524,48 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void startPosting() {
     setState(() {
+      selectedIndex = 2;
+      isPosting = true;
+    });
+    saveShellState();
+  }
+
+  Future<void> startImporting() async {
+    if (saleDraft?.hasContent ?? false) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Replace your current draft?'),
+          content: const Text(
+            'Importing another listing will replace the unfinished draft currently saved in My Sales.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Keep current draft'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Replace draft'),
+            ),
+          ],
+        ),
+      );
+      if (replace != true || !mounted) return;
+    }
+
+    final importedDraft = await Navigator.of(context).push<SaleDraft>(
+      MaterialPageRoute(builder: (_) => const ImportSaleScreen()),
+    );
+    if (importedDraft == null || !mounted) return;
+    await widget.draftStore.save(importedDraft);
+    if (!mounted) return;
+    setState(() {
+      // The posting form lives inside an IndexedStack, so it may already have
+      // state from before the import. Recreate it once so every imported field,
+      // including in-memory photo bytes, is restored from this draft.
+      postSaleKey = GlobalKey<_PostSalePlaceholderState>();
+      saleDraft = importedDraft;
       selectedIndex = 2;
       isPosting = true;
     });
@@ -1379,6 +1939,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onEnd: endSale,
             onDelete: deleteSale,
             onCreateSale: startPosting,
+            onImportSale: startImporting,
             draft: saleDraft,
             onOpenDraft: startPosting,
             onDiscardDraft: discardDraft,
@@ -3294,6 +3855,7 @@ class MyListingsScreen extends StatefulWidget {
     required this.onEnd,
     required this.onDelete,
     required this.onCreateSale,
+    this.onImportSale,
     this.draft,
     this.onOpenDraft,
     this.onDiscardDraft,
@@ -3308,6 +3870,7 @@ class MyListingsScreen extends StatefulWidget {
   final Future<void> Function(Sale) onEnd;
   final Future<void> Function(Sale) onDelete;
   final VoidCallback onCreateSale;
+  final VoidCallback? onImportSale;
   final SaleDraft? draft;
   final VoidCallback? onOpenDraft;
   final Future<void> Function()? onDiscardDraft;
@@ -3526,7 +4089,16 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
           'My sales',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
-        actions: const [BetaInfoButton()],
+        actions: [
+          if (widget.onImportSale != null)
+            IconButton(
+              key: const Key('import-sale-button'),
+              onPressed: widget.onImportSale,
+              tooltip: 'Import a listing',
+              icon: const Icon(Icons.content_paste_go_outlined),
+            ),
+          const BetaInfoButton(),
+        ],
       ),
       body: body,
       floatingActionButton: FloatingActionButton(
@@ -4483,6 +5055,485 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
   }
 }
 
+class ImportSaleScreen extends StatefulWidget {
+  const ImportSaleScreen({super.key});
+
+  @override
+  State<ImportSaleScreen> createState() => _ImportSaleScreenState();
+}
+
+class _ImportSaleScreenState extends State<ImportSaleScreen> {
+  final postTextController = TextEditingController();
+  final sourceUrlController = TextEditingController();
+  final imagePicker = ImagePicker();
+  final photos = <SaleDraftPhoto>[];
+  bool readingPhotos = false;
+  bool draggingPhotos = false;
+  String photoImportStatus = '';
+  bool importingWebImage = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      listenForDroppedWebImages(
+        onImageUrl: importDroppedWebImage,
+        onFiles: importDroppedWebFiles,
+        onDragActive: setWebDragActive,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    if (kIsWeb) stopListeningForDroppedWebImages();
+    postTextController.dispose();
+    sourceUrlController.dispose();
+    super.dispose();
+  }
+
+  String? detectedImageMime(Uint8List bytes) {
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 6 &&
+        String.fromCharCodes(bytes.take(6)).startsWith('GIF8')) {
+      return 'image/gif';
+    }
+    if (bytes.length >= 12 &&
+        String.fromCharCodes(bytes.take(4)) == 'RIFF' &&
+        String.fromCharCodes(bytes.skip(8).take(4)) == 'WEBP') {
+      return 'image/webp';
+    }
+    return null;
+  }
+
+  Future<int> addPhotoFiles(Iterable<XFile> files) async {
+    final candidates = files.toList(growable: false);
+    if (candidates.isEmpty) return 0;
+    final remaining = maxSalePhotos - photos.length;
+    if (remaining <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You can only add 10 photos.')),
+      );
+      return 0;
+    }
+
+    if (mounted) {
+      setState(() {
+        readingPhotos = true;
+        photoImportStatus = 'Adding photos…';
+      });
+    }
+    final additions = <SaleDraftPhoto>[];
+    var skipped = 0;
+    for (final file in candidates.take(remaining)) {
+      try {
+        final bytes = await file.readAsBytes();
+        if (bytes.lengthInBytes > 10 * 1024 * 1024) {
+          skipped++;
+          continue;
+        }
+        final mimeType = detectedImageMime(bytes);
+        if (mimeType == null) {
+          skipped++;
+          continue;
+        }
+        additions.add(
+          SaleDraftPhoto(
+            name: file.name.trim().isEmpty
+                ? 'imported-photo-${photos.length + additions.length + 1}'
+                : file.name,
+            mimeType: mimeType,
+            bytes: bytes,
+          ),
+        );
+      } catch (error) {
+        skipped++;
+        debugPrint('Could not read imported photo: $error');
+      }
+    }
+    if (!mounted) return 0;
+    setState(() {
+      photos.addAll(additions);
+      readingPhotos = false;
+      photoImportStatus = additions.isEmpty
+          ? 'No photos were added.'
+          : '${additions.length} ${additions.length == 1 ? 'photo' : 'photos'} added.';
+    });
+    if (candidates.length > remaining || skipped > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            additions.isEmpty
+                ? 'That was not a supported saved image. Try a JPG, PNG, WebP, or GIF file under 10 MB.'
+                : 'Some files were skipped. Use JPG, PNG, WebP, or GIF files under 10 MB.',
+          ),
+        ),
+      );
+    }
+    return additions.length;
+  }
+
+  Future<void> choosePhotos() async {
+    if (photos.length >= maxSalePhotos) return;
+    try {
+      final picked = await imagePicker.pickMultiImage(
+        maxWidth: 1600,
+        imageQuality: 82,
+      );
+      await addPhotoFiles(picked);
+    } catch (error) {
+      debugPrint('Could not import sale photos: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not use those photos.')),
+      );
+    } finally {
+      if (mounted && readingPhotos) setState(() => readingPhotos = false);
+    }
+  }
+
+  void setWebDragActive(bool active) {
+    if (!mounted || draggingPhotos == active) return;
+    setState(() => draggingPhotos = active);
+  }
+
+  Future<void> importDroppedWebFiles(List<DroppedWebFile> files) async {
+    if (!mounted) return;
+    await addPhotoFiles(
+      files.map(
+        (file) => XFile.fromData(
+          file.bytes,
+          name: file.name,
+          mimeType: file.mimeType,
+        ),
+      ),
+    );
+  }
+
+  Future<void> importDroppedWebImage(String imageUrl) async {
+    if (!mounted || importingWebImage || photos.length >= maxSalePhotos) return;
+    setState(() {
+      importingWebImage = true;
+      draggingPhotos = false;
+      readingPhotos = true;
+      photoImportStatus = 'Downloading dragged image…';
+    });
+
+    try {
+      if (buymourImageProxyUrl.isEmpty) {
+        throw StateError('The image importer is not running.');
+      }
+      final proxy = Uri.parse(buymourImageProxyUrl);
+      final requestUri = proxy.replace(
+        queryParameters: {...proxy.queryParameters, 'url': imageUrl},
+      );
+      final response = await http
+          .get(requestUri)
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw StateError('The image website would not provide that photo.');
+      }
+      final sourceUri = Uri.tryParse(imageUrl);
+      final sourceName = sourceUri != null && sourceUri.pathSegments.isNotEmpty
+          ? sourceUri.pathSegments.last
+          : '';
+      final contentType = response.headers['content-type']?.split(';').first;
+      await addPhotoFiles([
+        XFile.fromData(
+          response.bodyBytes,
+          name: sourceName.trim().isEmpty ? 'dragged-web-image' : sourceName,
+          mimeType: contentType,
+        ),
+      ]);
+    } catch (error) {
+      debugPrint('Could not import dragged web image: $error');
+      if (!mounted) return;
+      setState(() {
+        readingPhotos = false;
+        photoImportStatus =
+            'That website blocked the image. Try another image or save this one first.';
+      });
+    } finally {
+      importingWebImage = false;
+    }
+  }
+
+  void reviewImport() {
+    final rawText = postTextController.text.trim();
+    if (rawText.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Paste the original listing text first.')),
+      );
+      return;
+    }
+    final imported = parseImportedSaleText(
+      rawText,
+      sourceUrl: sourceUrlController.text,
+    );
+    Navigator.pop(
+      context,
+      SaleDraft(
+        updatedAt: DateTime.now(),
+        // Begin review on the photo step so imported images are immediately
+        // visible and can be confirmed or reordered before continuing.
+        currentStep: 0,
+        title: imported.title,
+        address: imported.address,
+        description: imported.description,
+        saleType: imported.saleType,
+        selectedCategories: imported.categories,
+        customCategories: const [],
+        photos: List.unmodifiable(photos),
+        startDate: imported.startDate,
+        endDate: imported.endDate,
+        schedule: imported.schedule,
+        hasCustomizedDailyHours: false,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Import a listing',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+        children: [
+          Text(
+            'Create a draft from a post',
+            style: Theme.of(
+              context,
+            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Copy the post text, then add any photos you saved. You will review every detail before it is published.',
+            style: TextStyle(color: mutedTextColor(context), height: 1.35),
+          ),
+          const SizedBox(height: 22),
+          TextField(
+            key: const Key('import-post-text'),
+            controller: postTextController,
+            minLines: 8,
+            maxLines: 14,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              labelText: 'Original post text',
+              hintText:
+                  'Paste the title, address, dates, hours, and description here.',
+              alignLabelWithHint: true,
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('import-source-url'),
+            controller: sourceUrlController,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: 'Original link (optional)',
+              hintText: 'https://…',
+              prefixIcon: Icon(Icons.link),
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 22),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Photos (${photos.length}/$maxSalePhotos)',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('import-photos-button'),
+                onPressed: readingPhotos || photos.length >= maxSalePhotos
+                    ? null
+                    : choosePhotos,
+                icon: readingPhotos
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.add_photo_alternate_outlined),
+                label: const Text('Add photos'),
+              ),
+            ],
+          ),
+          Text(
+            photos.isEmpty
+                ? 'Saved Facebook photos or screenshots can be added here.'
+                : 'The first photo will be the featured image. You can change it in the normal form.',
+            style: TextStyle(color: mutedTextColor(context)),
+          ),
+          if (photoImportStatus.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (readingPhotos)
+                  const SizedBox.square(
+                    dimension: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  Icon(
+                    photos.isEmpty ? Icons.error_outline : Icons.check_circle,
+                    size: 18,
+                    color: photos.isEmpty
+                        ? Theme.of(context).colorScheme.error
+                        : Theme.of(context).colorScheme.primary,
+                  ),
+                const SizedBox(width: 7),
+                Text(
+                  photoImportStatus,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ],
+          if (kIsWeb) ...[
+            const SizedBox(height: 12),
+            AnimatedContainer(
+              key: const Key('import-photo-drop-zone'),
+              duration: const Duration(milliseconds: 140),
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+              decoration: BoxDecoration(
+                color: draggingPhotos
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : Theme.of(context).colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: draggingPhotos
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.outlineVariant,
+                  width: draggingPhotos ? 2 : 1,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Icon(
+                    draggingPhotos
+                        ? Icons.file_download_done_outlined
+                        : Icons.cloud_upload_outlined,
+                    size: 34,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    draggingPhotos ? 'Drop photos here' : 'Drag photos here',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Saved files or images from another browser tab · up to 10 MB each',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: mutedTextColor(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (photos.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 88,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: photos.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                itemBuilder: (context, index) => Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.memory(
+                        photos[index].bytes,
+                        width: 88,
+                        height: 88,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    Positioned(
+                      right: 2,
+                      top: 2,
+                      child: IconButton.filledTonal(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Remove photo',
+                        onPressed: () => setState(() => photos.removeAt(index)),
+                        icon: const Icon(Icons.close, size: 17),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 24),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.edit_note_outlined),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'BuyMour will make its best guess. Check the address, dates, hours, and sale type on the next screens.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
+          child: FilledButton.icon(
+            key: const Key('review-import-button'),
+            onPressed: readingPhotos ? null : reviewImport,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+            icon: const Icon(Icons.arrow_forward),
+            label: const Text('Review draft'),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class DetailRow extends StatelessWidget {
   const DetailRow({super.key, this.icon, this.leading, required this.text})
     : assert(icon != null || leading != null);
@@ -4517,6 +5568,7 @@ class PostSalePlaceholder extends StatefulWidget {
     this.onDraftChanged,
     this.onSaveDraftAndExit,
     this.onDiscardDraftAndExit,
+    this.duplicateSaleFinder,
   });
 
   final Future<void> Function(Sale, List<SelectedPhoto>) onSalePosted;
@@ -4525,6 +5577,8 @@ class PostSalePlaceholder extends StatefulWidget {
   final Future<void> Function(SaleDraft? draft)? onDraftChanged;
   final VoidCallback? onSaveDraftAndExit;
   final Future<void> Function()? onDiscardDraftAndExit;
+  final Future<DuplicateSaleMatch?> Function(Sale candidate)?
+  duplicateSaleFinder;
 
   @override
   State<PostSalePlaceholder> createState() => _PostSalePlaceholderState();
@@ -4541,6 +5595,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   final customCategoryController = TextEditingController();
   final imagePicker = ImagePicker();
   final selectedPhotos = <SelectedPhoto>[];
+  final photoPreviewController = PageController();
 
   String? saleType;
   bool posting = false;
@@ -4555,6 +5610,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   String locatedAddress = '';
   Timer? draftSaveTimer;
   Timer? addressSearchTimer;
+  Timer? duplicateCheckTimer;
   List<places.AutocompletePrediction> addressSuggestions = const [];
   bool searchingAddresses = false;
   bool applyingSuggestedAddress = false;
@@ -4564,6 +5620,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   String addressLookupError = '';
   bool draftReady = false;
   String draftStatus = '';
+  int photoPreviewIndex = 0;
+  DuplicateSaleMatch? earlyDuplicateMatch;
+  bool checkingForDuplicate = false;
+  int duplicateCheckGeneration = 0;
 
   bool get isEditing => widget.initialSale != null;
 
@@ -4604,11 +5664,24 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       restoreDraft(widget.initialDraft!);
       draftStatus = 'Draft restored';
     }
-    titleController.addListener(scheduleDraftSave);
+    titleController.addListener(handleDuplicateFieldChanged);
     addressController.addListener(handleAddressChanged);
     unitController.addListener(scheduleDraftSave);
-    descriptionController.addListener(scheduleDraftSave);
+    descriptionController.addListener(handleDuplicateFieldChanged);
     draftReady = true;
+    if (!isEditing && widget.initialDraft != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) scheduleEarlyDuplicateCheck(immediate: true);
+      });
+    }
+    if (!isEditing &&
+        widget.initialDraft != null &&
+        addressController.text.trim().isNotEmpty &&
+        selectedLocation == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) handleAddressChanged();
+      });
+    }
   }
 
   void restoreSale(Sale sale) {
@@ -4679,12 +5752,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     WidgetsBinding.instance.removeObserver(this);
     draftSaveTimer?.cancel();
     addressSearchTimer?.cancel();
+    duplicateCheckTimer?.cancel();
     if (!isEditing && draftReady) unawaited(saveDraftNow());
     titleController.dispose();
     addressController.dispose();
     unitController.dispose();
     descriptionController.dispose();
     customCategoryController.dispose();
+    photoPreviewController.dispose();
     super.dispose();
   }
 
@@ -4731,6 +5806,72 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     draftSaveTimer = Timer(const Duration(milliseconds: 500), saveDraftNow);
   }
 
+  void handleDuplicateFieldChanged() {
+    scheduleDraftSave();
+    scheduleEarlyDuplicateCheck();
+  }
+
+  bool get hasEnoughForEarlyDuplicateCheck {
+    if (originalListingUrl(descriptionController.text) != null) return true;
+    final schedule = buildDailySchedule();
+    if (schedule.isEmpty) return false;
+    return normalizedSaleAddress(addressController.text).isNotEmpty ||
+        normalizedSaleTitle(titleController.text).length >= 18;
+  }
+
+  Sale buildDuplicateCandidate() {
+    final schedule = buildDailySchedule();
+    return Sale(
+      id: widget.initialSale?.id,
+      title: titleController.text.trim(),
+      address: addressController.text.trim(),
+      unit: unitController.text.trim(),
+      time: formatSaleScheduleSummary(schedule),
+      description: descriptionController.text.trim(),
+      categories: [...selectedCategories, ...customCategories],
+      color: const Color(0xFF6C4CF1),
+      pinAlignment: Alignment.center,
+      type: saleType ?? 'Other',
+      status: widget.initialSale?.status ?? 'active',
+      startsAt: schedule.isEmpty ? null : schedule.first.startsAt,
+      endsAt: schedule.isEmpty ? null : schedule.last.endsAt,
+      ownerId: widget.initialSale?.ownerId,
+      latitude: selectedLocation?.latitude,
+      longitude: selectedLocation?.longitude,
+      schedule: schedule,
+    );
+  }
+
+  void scheduleEarlyDuplicateCheck({bool immediate = false}) {
+    if (!draftReady || isEditing) return;
+    duplicateCheckTimer?.cancel();
+    final generation = ++duplicateCheckGeneration;
+    if (!hasEnoughForEarlyDuplicateCheck) {
+      if (mounted && (earlyDuplicateMatch != null || checkingForDuplicate)) {
+        setState(() {
+          earlyDuplicateMatch = null;
+          checkingForDuplicate = false;
+        });
+      }
+      return;
+    }
+    duplicateCheckTimer = Timer(
+      immediate ? Duration.zero : const Duration(milliseconds: 550),
+      () => checkForEarlyDuplicate(generation),
+    );
+  }
+
+  Future<void> checkForEarlyDuplicate(int generation) async {
+    if (!mounted || generation != duplicateCheckGeneration) return;
+    setState(() => checkingForDuplicate = true);
+    final match = await findPotentialDuplicate(buildDuplicateCandidate());
+    if (!mounted || generation != duplicateCheckGeneration) return;
+    setState(() {
+      checkingForDuplicate = false;
+      earlyDuplicateMatch = match;
+    });
+  }
+
   void handleAddressChanged() {
     final address = addressController.text.trim();
     if (applyingSuggestedAddress) return;
@@ -4756,6 +5897,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       );
     }
     scheduleDraftSave();
+    scheduleEarlyDuplicateCheck();
   }
 
   bool isCompleteAddress(String address) =>
@@ -4856,6 +5998,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         startNewPlacesSession = true;
       });
       scheduleDraftSave();
+      scheduleEarlyDuplicateCheck(immediate: true);
     } catch (error) {
       applyingSuggestedAddress = false;
       debugPrint('Could not locate selected sale address: $error');
@@ -4959,6 +6102,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       hasCustomizedDailyHours = false;
       selectedLocation = null;
       selectedPhotos.clear();
+      earlyDuplicateMatch = null;
+      checkingForDuplicate = false;
       posting = false;
       currentStep = 0;
       draftStatus = '';
@@ -5005,6 +6150,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       syncDailyHours();
     });
     scheduleDraftSave();
+    scheduleEarlyDuplicateCheck();
   }
 
   void syncDailyHours() {
@@ -5048,6 +6194,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       hasCustomizedDailyHours = true;
     });
     scheduleDraftSave();
+    scheduleEarlyDuplicateCheck();
   }
 
   String formatDate(DateTime? date) {
@@ -5150,10 +6297,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   Future<void> addSelectedFiles(List<XFile> files) async {
     if (files.isEmpty) return;
 
-    final remaining = 5 - selectedPhotos.length;
+    final remaining = maxSalePhotos - selectedPhotos.length;
     if (remaining <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('You can add up to 5 photos.')),
+        const SnackBar(content: Text('You can only add 10 photos.')),
       );
       return;
     }
@@ -5178,14 +6325,20 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     }
 
     if (!mounted) return;
-    setState(() => selectedPhotos.addAll(additions));
+    setState(() {
+      selectedPhotos.addAll(additions);
+      photoPreviewIndex = photoPreviewIndex.clamp(
+        0,
+        math.max(0, selectedPhotos.length - 1),
+      );
+    });
     scheduleDraftSave();
 
     if (files.length > remaining || oversizedCount > 0 || unreadableCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Some photos were skipped. Use up to 5 photos under 10 MB each.',
+            'Some photos were skipped. Use up to 10 photos under 10 MB each.',
           ),
         ),
       );
@@ -5228,9 +6381,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   Future<void> showPhotoPicker() async {
-    if (selectedPhotos.length >= 5) {
+    if (selectedPhotos.length >= maxSalePhotos) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('You can add up to 5 photos.')),
+        const SnackBar(content: Text('You can only add 10 photos.')),
       );
       return;
     }
@@ -5279,6 +6432,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         addressLookupError = '';
       });
       scheduleDraftSave();
+      scheduleEarlyDuplicateCheck(immediate: true);
     }
   }
 
@@ -5301,7 +6455,15 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       } else {
         selectedPhotos[0] = featured;
       }
+      photoPreviewIndex = 0;
     });
+    if (photoPreviewController.hasClients) {
+      photoPreviewController.animateToPage(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
     scheduleDraftSave();
   }
 
@@ -5413,6 +6575,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     }
     setState(() => currentStep++);
     scheduleDraftSave();
+    scheduleEarlyDuplicateCheck(immediate: true);
   }
 
   void returnToPreviousStep() {
@@ -5420,6 +6583,131 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       setState(() => currentStep--);
       scheduleDraftSave();
     }
+  }
+
+  Future<DuplicateSaleMatch?> findPotentialDuplicate(Sale candidate) async {
+    final injectedFinder = widget.duplicateSaleFinder;
+    if (injectedFinder != null) return injectedFinder(candidate);
+    if (Firebase.apps.isEmpty) return null;
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('sales')
+          .get(const GetOptions(source: Source.server));
+      for (final document in snapshot.docs) {
+        if (candidate.id == document.id) continue;
+        try {
+          final existing = Sale.fromFirestore(document);
+          final reason = potentialDuplicateReason(candidate, existing);
+          if (reason != null) {
+            return DuplicateSaleMatch(sale: existing, reason: reason);
+          }
+        } catch (error) {
+          debugPrint(
+            'Could not compare sale ${document.id} for duplicates: $error',
+          );
+        }
+      }
+    } catch (error) {
+      // Duplicate detection should never prevent a legitimate sale from being
+      // posted when Firestore is temporarily unavailable.
+      debugPrint('Could not check for duplicate sales: $error');
+    }
+    return null;
+  }
+
+  Future<bool> confirmPotentialDuplicate(DuplicateSaleMatch match) async {
+    final shouldPost = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(Icons.content_copy_outlined),
+        title: const Text('This may already be listed'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(match.reason),
+            const SizedBox(height: 14),
+            Text(
+              match.sale.title,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              match.sale.address,
+              style: TextStyle(color: mutedTextColor(dialogContext)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Post anyway'),
+          ),
+        ],
+      ),
+    );
+    return shouldPost == true;
+  }
+
+  Future<void> viewDuplicateListing(DuplicateSaleMatch match) async {
+    await saveDraftNow();
+    if (!mounted) return;
+    unawaited(PilotMeasurement.instance.record('listing_detail_open'));
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SaleDetailScreen(sale: match.sale)),
+    );
+  }
+
+  Widget buildEarlyDuplicateWarning() {
+    final match = earlyDuplicateMatch;
+    if (match == null) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      key: const Key('early-duplicate-warning'),
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      decoration: BoxDecoration(
+        color: colors.errorContainer,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.error.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.content_copy_outlined, color: colors.onErrorContainer),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This sale may already be listed',
+                  style: TextStyle(
+                    color: colors.onErrorContainer,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  match.reason,
+                  style: TextStyle(color: colors.onErrorContainer),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            key: const Key('view-duplicate-listing'),
+            onPressed: () => viewDuplicateListing(match),
+            child: const Text('View listing'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> submitSale() async {
@@ -5463,14 +6751,18 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       schedule: schedule,
     );
 
+    if (!isEditing) {
+      final duplicate = await findPotentialDuplicate(newSale);
+      if (!mounted) return;
+      if (duplicate != null) {
+        setState(() => posting = false);
+        final shouldPost = await confirmPotentialDuplicate(duplicate);
+        if (!mounted || !shouldPost) return;
+        setState(() => posting = true);
+      }
+    }
+
     try {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isEditing ? 'Saving sale changes...' : 'Uploading sale photos...',
-          ),
-        ),
-      );
       await widget.onSalePosted(
         newSale,
         List<SelectedPhoto>.unmodifiable(selectedPhotos),
@@ -5483,8 +6775,25 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       await widget.onDraftChanged?.call(null);
       if (!mounted) return;
       clearDraftForm();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sale posted successfully.')),
+      await showGeneralDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        barrierLabel: 'Sale posted successfully',
+        barrierColor: Colors.black.withValues(alpha: 0.58),
+        transitionDuration: const Duration(milliseconds: 240),
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            const _SalePostedSuccessDialog(),
+        transitionBuilder: (context, animation, secondaryAnimation, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutBack,
+            reverseCurve: Curves.easeIn,
+          );
+          return FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(scale: curved, child: child),
+          );
+        },
       );
     } catch (error) {
       debugPrint('Could not ${isEditing ? 'update' : 'post'} sale: $error');
@@ -5566,184 +6875,358 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   Widget buildPhotosStep() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Featured photo',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Required. This is the main photo shown in the sales list.',
-          style: TextStyle(color: mutedTextColor(context)),
-        ),
-        const SizedBox(height: 12),
-        InkWell(
-          borderRadius: BorderRadius.circular(22),
-          onTap: showFeaturedPhotoPicker,
-          child: Container(
-            height: 210,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: Theme.of(context).colorScheme.outlineVariant,
-              ),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Photos',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                Text(
+                  '${selectedPhotos.length}/$maxSalePhotos',
+                  style: TextStyle(color: mutedTextColor(context)),
+                ),
+              ],
             ),
-            clipBehavior: Clip.antiAlias,
-            child: selectedPhotos.isEmpty
-                ? const Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.add_photo_alternate_outlined,
-                        size: 48,
-                        color: Color(0xFF6C4CF1),
+            const SizedBox(height: 6),
+            Text(
+              'The featured photo appears first. Browse with the arrows, thumbnails, or a swipe.',
+              style: TextStyle(color: mutedTextColor(context)),
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: AspectRatio(
+                  aspectRatio: 4 / 3,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.outlineVariant,
                       ),
-                      SizedBox(height: 10),
-                      Text(
-                        'Add featured photo',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ],
-                  )
-                : Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      selectedPhotoImage(selectedPhotos.first),
-                      Align(
-                        alignment: Alignment.bottomCenter,
-                        child: Container(
-                          color: const Color(0xAA201D27),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: const Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: selectedPhotos.isEmpty
+                        ? InkWell(
+                            onTap: showFeaturedPhotoPicker,
+                            child: const Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.add_photo_alternate_outlined,
+                                  size: 48,
+                                  color: Color(0xFF6C4CF1),
+                                ),
+                                SizedBox(height: 10),
+                                Text(
+                                  'Add featured photo',
+                                  style: TextStyle(fontWeight: FontWeight.w800),
+                                ),
+                              ],
+                            ),
+                          )
+                        : Stack(
+                            fit: StackFit.expand,
                             children: [
-                              Icon(
-                                Icons.swap_horiz,
-                                color: Colors.white,
-                                size: 18,
+                              ColoredBox(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.surfaceContainerHighest,
+                                child: PageView.builder(
+                                  controller: photoPreviewController,
+                                  itemCount: selectedPhotos.length,
+                                  onPageChanged: (index) =>
+                                      setState(() => photoPreviewIndex = index),
+                                  itemBuilder: (context, index) =>
+                                      selectedPhotoImage(
+                                        selectedPhotos[index],
+                                        fit: BoxFit.contain,
+                                      ),
+                                ),
                               ),
-                              SizedBox(width: 6),
-                              Text(
-                                'Change featured photo',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800,
+                              if (selectedPhotos.length > 1) ...[
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(10),
+                                    child: IconButton.filled(
+                                      tooltip: 'Previous photo',
+                                      onPressed: photoPreviewIndex == 0
+                                          ? null
+                                          : () => photoPreviewController
+                                                .previousPage(
+                                                  duration: const Duration(
+                                                    milliseconds: 220,
+                                                  ),
+                                                  curve: Curves.easeOut,
+                                                ),
+                                      icon: const Icon(Icons.chevron_left),
+                                      style: IconButton.styleFrom(
+                                        backgroundColor: const Color(
+                                          0xB3201D27,
+                                        ),
+                                        foregroundColor: Colors.white,
+                                        disabledBackgroundColor: const Color(
+                                          0x55201D27,
+                                        ),
+                                        disabledForegroundColor: Colors.white54,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(10),
+                                    child: IconButton.filled(
+                                      tooltip: 'Next photo',
+                                      onPressed:
+                                          photoPreviewIndex ==
+                                              selectedPhotos.length - 1
+                                          ? null
+                                          : () =>
+                                                photoPreviewController.nextPage(
+                                                  duration: const Duration(
+                                                    milliseconds: 220,
+                                                  ),
+                                                  curve: Curves.easeOut,
+                                                ),
+                                      icon: const Icon(Icons.chevron_right),
+                                      style: IconButton.styleFrom(
+                                        backgroundColor: const Color(
+                                          0xB3201D27,
+                                        ),
+                                        foregroundColor: Colors.white,
+                                        disabledBackgroundColor: const Color(
+                                          0x55201D27,
+                                        ),
+                                        disabledForegroundColor: Colors.white54,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              Align(
+                                alignment: Alignment.topRight,
+                                child: Container(
+                                  margin: const EdgeInsets.all(10),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xB3201D27),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Text(
+                                    '${photoPreviewIndex + 1}/${selectedPhotos.length}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                    ],
                   ),
-          ),
-        ),
-        const SizedBox(height: 26),
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'Additional photos',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
               ),
             ),
-            Text(
-              '${selectedPhotos.isEmpty ? 0 : selectedPhotos.length - 1}/4',
-              style: TextStyle(color: mutedTextColor(context)),
+            if (selectedPhotos.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (photoPreviewIndex == 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.star,
+                            size: 17,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          const Text(
+                            'Featured photo',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          final selected = selectedPhotos.removeAt(
+                            photoPreviewIndex,
+                          );
+                          selectedPhotos.insert(0, selected);
+                          photoPreviewIndex = 0;
+                        });
+                        photoPreviewController.animateToPage(
+                          0,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                        );
+                        scheduleDraftSave();
+                      },
+                      icon: const Icon(Icons.star_outline, size: 18),
+                      label: const Text('Set as featured'),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 18),
+            SizedBox(
+              height: 88,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: OutlinedButton(
+                      key: const Key('add-photo-tile'),
+                      onPressed: selectedPhotos.isEmpty
+                          ? showFeaturedPhotoPicker
+                          : showPhotoPicker,
+                      style: OutlinedButton.styleFrom(
+                        fixedSize: const Size(88, 88),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.add_photo_alternate_outlined),
+                          SizedBox(height: 4),
+                          Text('Add'),
+                        ],
+                      ),
+                    ),
+                  ),
+                  for (var index = 0; index < selectedPhotos.length; index++)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: SizedBox(
+                        width: 88,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            InkWell(
+                              onTap: () => photoPreviewController.animateToPage(
+                                index,
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOut,
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  border: Border.all(
+                                    color: photoPreviewIndex == index
+                                        ? Theme.of(context).colorScheme.primary
+                                        : Theme.of(
+                                            context,
+                                          ).colorScheme.outlineVariant,
+                                    width: photoPreviewIndex == index ? 3 : 1,
+                                  ),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(11),
+                                  child: selectedPhotoImage(
+                                    selectedPhotos[index],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (index == 0)
+                              Align(
+                                alignment: Alignment.bottomLeft,
+                                child: Container(
+                                  margin: const EdgeInsets.all(5),
+                                  padding: const EdgeInsets.all(4),
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xCC201D27),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.star,
+                                    color: Colors.white,
+                                    size: 14,
+                                  ),
+                                ),
+                              ),
+                            Align(
+                              alignment: Alignment.topRight,
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: IconButton.filled(
+                                  onPressed: () {
+                                    setState(() {
+                                      selectedPhotos.removeAt(index);
+                                      if (photoPreviewIndex >=
+                                          selectedPhotos.length) {
+                                        photoPreviewIndex = math.max(
+                                          0,
+                                          selectedPhotos.length - 1,
+                                        );
+                                      } else if (photoPreviewIndex > index) {
+                                        photoPreviewIndex--;
+                                      }
+                                    });
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                          if (photoPreviewController
+                                              .hasClients) {
+                                            photoPreviewController.jumpToPage(
+                                              photoPreviewIndex,
+                                            );
+                                          }
+                                        });
+                                    scheduleDraftSave();
+                                  },
+                                  icon: const Icon(Icons.close, size: 14),
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size(28, 28),
+                                    fixedSize: const Size(28, 28),
+                                    backgroundColor: const Color(0xCC201D27),
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  tooltip: 'Remove photo',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 6),
-        Text(
-          'Optional. Add up to four more photos shoppers can browse.',
-          style: TextStyle(color: mutedTextColor(context)),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 96,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: [
-              if (selectedPhotos.length < 5)
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: OutlinedButton(
-                    onPressed: selectedPhotos.isEmpty ? null : showPhotoPicker,
-                    style: OutlinedButton.styleFrom(
-                      fixedSize: const Size(96, 96),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: const Icon(Icons.add_photo_alternate_outlined),
-                  ),
-                ),
-              for (var index = 1; index < selectedPhotos.length; index++)
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: SizedBox(
-                    width: 96,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(16),
-                          child: selectedPhotoImage(selectedPhotos[index]),
-                        ),
-                        Align(
-                          alignment: Alignment.topRight,
-                          child: Padding(
-                            padding: const EdgeInsets.all(5),
-                            child: IconButton.filled(
-                              onPressed: () {
-                                setState(() => selectedPhotos.removeAt(index));
-                                scheduleDraftSave();
-                              },
-                              icon: const Icon(Icons.close, size: 16),
-                              style: IconButton.styleFrom(
-                                minimumSize: const Size(30, 30),
-                                fixedSize: const Size(30, 30),
-                                backgroundColor: const Color(0xCC201D27),
-                                foregroundColor: Colors.white,
-                              ),
-                              tooltip: 'Remove photo',
-                            ),
-                          ),
-                        ),
-                        Align(
-                          alignment: Alignment.bottomCenter,
-                          child: TextButton(
-                            onPressed: () {
-                              setState(() {
-                                final selected = selectedPhotos.removeAt(index);
-                                selectedPhotos.insert(0, selected);
-                              });
-                              scheduleDraftSave();
-                            },
-                            style: TextButton.styleFrom(
-                              backgroundColor: const Color(0xAA201D27),
-                              foregroundColor: Colors.white,
-                              minimumSize: const Size.fromHeight(30),
-                              shape: const RoundedRectangleBorder(),
-                            ),
-                            child: const Text(
-                              'Make main',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -5883,7 +7366,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           controller: descriptionController,
           minLines: 4,
           maxLines: 7,
-          maxLength: 500,
+          maxLength: maxSaleDescriptionLength,
           textCapitalization: TextCapitalization.sentences,
           decoration: const InputDecoration(
             labelText: 'Description',
@@ -5919,7 +7402,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   )
-                : hasPin || (placesClient == null && hasUsableAddress)
+                : hasPin || hasUsableAddress
                 ? IconButton(
                     onPressed: pickMapLocation,
                     tooltip: hasPin ? 'Adjust map pin' : 'Place map pin',
@@ -6300,12 +7783,26 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 4, 18, 32),
           children: [
-            buildStepHeader(),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: KeyedSubtree(
-                key: ValueKey(currentStep),
-                child: buildCurrentStep(),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    buildStepHeader(),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      child: buildEarlyDuplicateWarning(),
+                    ),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      child: KeyedSubtree(
+                        key: ValueKey(currentStep),
+                        child: buildCurrentStep(),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -6347,19 +7844,128 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                       : continueToNextStep,
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
+                    disabledBackgroundColor: posting
+                        ? Theme.of(context).colorScheme.primary
+                        : null,
+                    disabledForegroundColor: posting
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : null,
                   ),
-                  child: Text(
-                    posting
-                        ? 'Saving...'
-                        : reviewing
-                        ? isEditing
-                              ? 'Save changes'
-                              : 'Post sale'
-                        : 'Continue',
-                  ),
+                  child: posting
+                      ? SizedBox.square(
+                          key: const Key('post-sale-progress'),
+                          dimension: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Theme.of(context).colorScheme.onPrimary,
+                          ),
+                        )
+                      : Text(
+                          reviewing
+                              ? isEditing
+                                    ? 'Save changes'
+                                    : 'Post sale'
+                              : 'Continue',
+                        ),
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SalePostedSuccessDialog extends StatefulWidget {
+  const _SalePostedSuccessDialog();
+
+  @override
+  State<_SalePostedSuccessDialog> createState() =>
+      _SalePostedSuccessDialogState();
+}
+
+class _SalePostedSuccessDialogState extends State<_SalePostedSuccessDialog> {
+  Timer? dismissTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    dismissTimer = Timer(const Duration(milliseconds: 1700), () {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  @override
+  void dispose() {
+    dismissTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return PopScope(
+      canPop: false,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Material(
+            key: const Key('sale-posted-success'),
+            color: colors.surface,
+            elevation: 18,
+            shadowColor: Colors.black38,
+            borderRadius: BorderRadius.circular(28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(32, 30, 32, 28),
+                child: Semantics(
+                  liveRegion: true,
+                  label: 'Sale posted successfully',
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0.35, end: 1),
+                        duration: const Duration(milliseconds: 520),
+                        curve: Curves.elasticOut,
+                        builder: (context, scale, child) =>
+                            Transform.scale(scale: scale, child: child),
+                        child: Container(
+                          width: 82,
+                          height: 82,
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.check_rounded,
+                            size: 50,
+                            color: colors.onPrimaryContainer,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        'Sale posted!',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(fontWeight: FontWeight.w900),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Your listing is now live.',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),

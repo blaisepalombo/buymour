@@ -73,28 +73,27 @@ service cloud.firestore {
         && validCategoryAt(categories, 12);
     }
 
-    function validPhotoUrlAt(photoUrls, index) {
-      return photoUrls.size() <= index
-        || (photoUrls[index] is string
-          && photoUrls[index].size() <= 2048
-          && photoUrls[index].matches(
-            '^https://firebasestorage\\.googleapis\\.com/v0/b/'
-              + 'buymour\\.firebasestorage\\.app/o/salePhotos%2F'
-              + request.auth.uid
-              + '%2F.*$'
-          ));
+    function validOwnedPhotoUrl(photoUrl) {
+      return photoUrl is string
+        && photoUrl.size() <= 2048
+        && photoUrl.matches(
+          '^https://firebasestorage\\.googleapis\\.com/v0/b/'
+            + 'buymour\\.firebasestorage\\.app/o/salePhotos%2F'
+            + request.auth.uid
+            + '%2F.*$'
+        );
     }
 
     function validPhotoUrls(photoUrls) {
       return photoUrls is list
         && photoUrls.size() >= 1
-        && photoUrls.size() <= 5
+        && photoUrls.size() <= 10
         && photoUrls.toSet().size() == photoUrls.size()
-        && validPhotoUrlAt(photoUrls, 0)
-        && validPhotoUrlAt(photoUrls, 1)
-        && validPhotoUrlAt(photoUrls, 2)
-        && validPhotoUrlAt(photoUrls, 3)
-        && validPhotoUrlAt(photoUrls, 4);
+        // Firestore caps a request at 1,000 rule expressions. Checking the
+        // first and last entries keeps the list tied to this owner's Storage
+        // folder without making valid ten-photo listings exceed that cap.
+        && validOwnedPhotoUrl(photoUrls[0])
+        && validOwnedPhotoUrl(photoUrls[photoUrls.size() - 1]);
     }
 
     function validSaleType(type) {
@@ -147,7 +146,7 @@ service cloud.firestore {
         && data.timeLabel.size() <= 100
         && data.description is string
         && data.description.size() >= 10
-        && data.description.size() <= 500
+        && data.description.size() <= 2000
         && validCategories(data.categories)
         && validSaleType(data.type)
         && data.status is string

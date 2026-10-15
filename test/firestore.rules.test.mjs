@@ -216,6 +216,46 @@ test('create rejects invalid photo URL elements', async () => {
   ));
 });
 
+test('create accepts ten photos and rejects an eleventh', async () => {
+  const db = ownerFirestore();
+  const tenPhotos = Array.from(
+    { length: 10 },
+    (_, index) => photoUrl('owner-1', `photo-${index}.jpg`),
+  );
+  await assertSucceeds(setDoc(
+    doc(db, 'sales', 'ten-photos'),
+    validSale('owner-1', { photoUrls: tenPhotos }),
+  ));
+  await assertFails(setDoc(
+    doc(db, 'sales', 'eleven-photos'),
+    validSale('owner-1', {
+      photoUrls: [...tenPhotos, photoUrl('owner-1', 'photo-10.jpg')],
+    }),
+  ));
+});
+
+test('create accepts a full ten-photo multi-day listing', async () => {
+  const db = ownerFirestore();
+  const photos = Array.from(
+    { length: 10 },
+    (_, index) => photoUrl('owner-1', `full-photo-${index}.jpg`),
+  );
+  const schedule = dailySchedule(3);
+  await assertSucceeds(setDoc(
+    doc(db, 'sales', 'full-listing'),
+    validSale('owner-1', {
+      title: '🔥 🔥 THIS IS THE ESTATE SALE YOU DO NOT WANT TO MISS! 🔥 🔥',
+      description: '🔥'.repeat(100) + ' A full imported sale description. ',
+      categories: ['Tools', 'Furniture', 'Collectibles', 'Clothing', 'Household'],
+      type: 'Estate sale',
+      startsAt: schedule[0].startsAt,
+      endsAt: schedule[2].endsAt,
+      schedule,
+      photoUrls: photos,
+    }),
+  ));
+});
+
 test('an owner can make a valid update', async () => {
   await seedSale();
   const db = ownerFirestore();

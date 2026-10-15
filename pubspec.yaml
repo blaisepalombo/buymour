@@ -42,9 +42,11 @@ dependencies:
   google_places_sdk_plus: ^1.0.0
   geolocator: ^14.0.2
   firebase_storage: ^13.6.0
+  http: ^1.6.0
   image_picker: ^1.2.3
   url_launcher: ^6.3.2
   hive_ce_flutter: ^2.4.0
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -15,6 +16,8 @@ SaleDraft buildDraft({
   int currentStep = 1,
   String title = 'Weekend sale',
   String saleType = 'Moving sale',
+  String description = 'Furniture, tools, and household items for sale.',
+  int photoCount = 1,
 }) {
   final firstDay = DateTime.now().add(const Duration(days: 2));
   final startsAt = DateTime(firstDay.year, firstDay.month, firstDay.day, 8);
@@ -25,17 +28,18 @@ SaleDraft buildDraft({
     title: title,
     address: '50 W Main St, Rexburg, ID 83440',
     unit: 'Apt 4B',
-    description: 'Furniture, tools, and household items for sale.',
+    description: description,
     saleType: saleType,
     selectedCategories: const ['Furniture'],
     customCategories: const ['Camping'],
-    photos: [
-      SaleDraftPhoto(
-        name: 'featured.png',
+    photos: List.generate(
+      photoCount,
+      (index) => SaleDraftPhoto(
+        name: index == 0 ? 'featured.png' : 'photo-$index.png',
         mimeType: 'image/png',
         bytes: Uint8List.fromList(_testPhotoBytes),
       ),
-    ],
+    ),
     startDate: DateTime(firstDay.year, firstDay.month, firstDay.day),
     endDate: DateTime(firstDay.year, firstDay.month, firstDay.day),
     schedule: [SaleDayHours(startsAt: startsAt, endsAt: endsAt)],
@@ -51,6 +55,7 @@ Widget buildPostForm({
   Future<void> Function(Sale, List<SelectedPhoto>)? onSalePosted,
   VoidCallback? onSaveDraftAndExit,
   Future<void> Function()? onDiscardDraftAndExit,
+  Future<DuplicateSaleMatch?> Function(Sale)? duplicateSaleFinder,
 }) {
   return MaterialApp(
     home: PostSalePlaceholder(
@@ -59,6 +64,7 @@ Widget buildPostForm({
       onSalePosted: onSalePosted ?? (_, _) async {},
       onSaveDraftAndExit: onSaveDraftAndExit,
       onDiscardDraftAndExit: onDiscardDraftAndExit,
+      duplicateSaleFinder: duplicateSaleFinder,
     ),
   );
 }
@@ -235,6 +241,115 @@ void main() {
     expect(find.text('Camping'), findsOneWidget);
   });
 
+  testWidgets('imported photo bytes appear on the photo review step', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildPostForm(draft: buildDraft(currentStep: 0)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add photos'), findsOneWidget);
+    expect(find.text('Featured photo'), findsOneWidget);
+    expect(find.text('Replace'), findsNothing);
+    expect(find.byKey(const Key('add-photo-tile')), findsOneWidget);
+    expect(find.text('1/10'), findsOneWidget);
+  });
+
+  testWidgets('an imported source match warns before the organizer posts', (
+    tester,
+  ) async {
+    final savedDrafts = <SaleDraft?>[];
+    final existing = Sale(
+      id: 'existing-sale',
+      title: 'Existing weekend sale',
+      address: '50 W Main St, Rexburg, ID 83440',
+      time: 'Saturday · 8:00 AM–2:00 PM',
+      description:
+          'Already posted.\n\nOriginal post: https://facebook.com/events/123',
+      categories: const ['Furniture'],
+      color: const Color(0xFF6C4CF1),
+      pinAlignment: Alignment.center,
+      type: 'Moving sale',
+    );
+
+    await tester.pumpWidget(
+      buildPostForm(
+        draft: buildDraft(
+          currentStep: 0,
+          description:
+              'Imported details.\n\nOriginal post: https://facebook.com/events/123?fbclid=tracking',
+        ),
+        onDraftChanged: (draft) async => savedDrafts.add(draft),
+        duplicateSaleFinder: (candidate) async {
+          expect(
+            originalListingUrl(candidate.description),
+            contains('facebook.com/events/123'),
+          );
+          return DuplicateSaleMatch(
+            sale: existing,
+            reason: 'It uses the same original listing link.',
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('early-duplicate-warning')), findsOneWidget);
+    expect(find.text('This sale may already be listed'), findsOneWidget);
+    expect(
+      find.text('It uses the same original listing link.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('view-duplicate-listing')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Existing weekend sale'), findsOneWidget);
+    expect(savedDrafts.whereType<SaleDraft>(), isNotEmpty);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('early-duplicate-warning')), findsOneWidget);
+    expect(find.text('Add photos'), findsOneWidget);
+  });
+
+  testWidgets('photo review browses every selected image', (tester) async {
+    await tester.pumpWidget(
+      buildPostForm(draft: buildDraft(currentStep: 0, photoCount: 3)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('1/3'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Next photo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Next photo'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2/3'), findsOneWidget);
+    expect(find.text('Set as featured'), findsOneWidget);
+
+    await tester.fling(find.byType(PageView), const Offset(-500, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('3/3'), findsOneWidget);
+  });
+
+  testWidgets('photo add tile stays available at the ten-photo limit', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      buildPostForm(draft: buildDraft(currentStep: 0, photoCount: 10)),
+    );
+    await tester.pumpAndSettle();
+
+    final addTile = find.byKey(const Key('add-photo-tile'));
+    expect(addTile, findsOneWidget);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    await tester.tap(addTile);
+    await tester.pump();
+
+    expect(find.text('You can only add 10 photos.'), findsOneWidget);
+  });
+
   testWidgets('location step restores apartment or unit details', (
     tester,
   ) async {
@@ -359,6 +474,37 @@ void main() {
     expect(posted, isTrue);
     expect(savedDrafts, contains(null));
     expect(find.text('Add photos'), findsOneWidget);
+  });
+
+  testWidgets('post button shows progress and then a success animation', (
+    tester,
+  ) async {
+    final posting = Completer<void>();
+    await tester.pumpWidget(
+      buildPostForm(
+        draft: buildDraft(currentStep: 4),
+        onSalePosted: (_, _) => posting.future,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Post sale'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('post-sale-progress')), findsOneWidget);
+    expect(find.text('Uploading sale photos...'), findsNothing);
+
+    posting.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const Key('sale-posted-success')), findsOneWidget);
+    expect(find.text('Sale posted!'), findsOneWidget);
+    expect(find.text('Your listing is now live.'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sale-posted-success')), findsNothing);
   });
 
   testWidgets('My sales offers resume and confirmed discard', (tester) async {
