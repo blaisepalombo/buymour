@@ -26,6 +26,9 @@ Map<String, dynamic> saleData({DateTime? startsAt, DateTime? endsAt}) {
 
 Sale sampleSale({
   String id = 'sale-1',
+  String title = 'Neighborhood sale',
+  String address = '123 Main Street',
+  String description = 'Furniture, tools, and household items.',
   String type = 'Garage sale',
   List<String> categories = const ['Furniture', 'Tools'],
   DateTime? startsAt,
@@ -38,11 +41,11 @@ Sale sampleSale({
 }) {
   return Sale(
     id: id,
-    title: 'Neighborhood sale',
-    address: '123 Main Street',
+    title: title,
+    address: address,
     unit: unit,
     time: 'Oct 10 · 8:00 AM–2:00 PM',
-    description: 'Furniture, tools, and household items.',
+    description: description,
     categories: categories,
     color: const Color(0xFF6C4CF1),
     pinAlignment: const Alignment(0.25, -0.5),
@@ -59,6 +62,89 @@ Sale sampleSale({
 }
 
 void main() {
+  group('Duplicate sale detection', () {
+    test('matches the same source link while ignoring tracking parameters', () {
+      final candidate = sampleSale(
+        id: 'candidate',
+        description:
+            'Imported listing\n\nOriginal post: https://www.facebook.com/share/p/abc123/?mibextid=wwXIfr',
+      );
+      final existing = sampleSale(
+        id: 'existing',
+        description:
+            'Imported earlier\n\nOriginal post: https://www.facebook.com/share/p/abc123',
+      );
+
+      expect(
+        potentialDuplicateReason(candidate, existing),
+        'It uses the same original listing link.',
+      );
+    });
+
+    test('matches normalized addresses when dates overlap', () {
+      final candidate = sampleSale(
+        id: 'candidate',
+        address: '255 E Main Street, Rexburg, ID 83440, USA',
+      );
+      final existing = sampleSale(
+        id: 'existing',
+        address: '255 E. Main St., Rexburg, ID 83440',
+      );
+
+      expect(
+        potentialDuplicateReason(candidate, existing),
+        'It has the same address and overlapping sale dates.',
+      );
+    });
+
+    test('allows the same address on a different weekend', () {
+      final candidate = sampleSale(
+        id: 'candidate',
+        startsAt: DateTime(2026, 10, 17, 8),
+        endsAt: DateTime(2026, 10, 18, 14),
+      );
+      final existing = sampleSale(
+        id: 'existing',
+        startsAt: DateTime(2026, 10, 10, 8),
+        endsAt: DateTime(2026, 10, 10, 14),
+      );
+
+      expect(potentialDuplicateReason(candidate, existing), isNull);
+    });
+
+    test('matches a specific title but ignores generic titles', () {
+      final specificCandidate = sampleSale(
+        id: 'candidate',
+        title: 'Family and Friends Huge Vintage Estate Sale',
+        address: '100 First Street',
+      );
+      final specificExisting = sampleSale(
+        id: 'existing',
+        title: 'Family and Friends Huge Vintage Estate Sale',
+        address: '200 Second Street',
+      );
+      expect(
+        potentialDuplicateReason(specificCandidate, specificExisting),
+        'It has the same title and overlapping sale dates.',
+      );
+
+      final genericCandidate = sampleSale(
+        id: 'candidate-2',
+        title: 'Garage sale',
+        address: '300 Third Street',
+      );
+      final genericExisting = sampleSale(
+        id: 'existing-2',
+        title: 'Garage sale',
+        address: '400 Fourth Street',
+      );
+      expect(
+        potentialDuplicateReason(genericCandidate, genericExisting),
+        isNull,
+      );
+    });
+  });
+
   group('Shopper filters', () {
     final now = DateTime(2026, 10, 13, 10);
     final localGarageSale = sampleSale(
@@ -412,8 +498,8 @@ void main() {
         'Add a short description with at least 10 characters.',
       );
       expect(
-        validate(step: 1, description: List.filled(501, 'x').join()),
-        'Keep the description under 500 characters.',
+        validate(step: 1, description: List.filled(2001, 'x').join()),
+        'Keep the description under 2000 characters.',
       );
       expect(
         validate(step: 1, categoryCount: 0),
