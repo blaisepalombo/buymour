@@ -42,10 +42,19 @@ class MemoryPreferenceStore extends SaleDraftStore {
 Sale detailSale({
   List<String> photoUrls = const [],
   String type = 'Garage sale',
+  String id = 'sale-1',
+  String title = 'Neighborhood sale',
+  List<SaleDayHours> schedule = const [],
 }) {
+  final startsAt = schedule.isEmpty
+      ? DateTime(2026, 10, 10, 8)
+      : schedule.first.startsAt;
+  final endsAt = schedule.isEmpty
+      ? DateTime(2026, 10, 10, 14)
+      : schedule.last.endsAt;
   return Sale(
-    id: 'sale-1',
-    title: 'Neighborhood sale',
+    id: id,
+    title: title,
     address: '123 Main Street',
     time: 'Oct 10 · 8:00 AM–2:00 PM',
     description: 'Furniture, tools, and household items.',
@@ -55,9 +64,10 @@ Sale detailSale({
     type: type,
     latitude: 40.7608,
     longitude: -111.8910,
-    startsAt: DateTime(2026, 10, 10, 8),
-    endsAt: DateTime(2026, 10, 10, 14),
+    startsAt: startsAt,
+    endsAt: endsAt,
     photoUrls: photoUrls,
+    schedule: schedule,
   );
 }
 
@@ -118,6 +128,18 @@ void main() {
     expect(theme.brightness, Brightness.dark);
     expect(theme.colorScheme.brightness, Brightness.dark);
     expect(theme.scaffoldBackgroundColor, const Color(0xFF121016));
+    expect(theme.cardTheme.color, const Color(0xFF211E26));
+    final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
+    expect(cardShape.side.color, const Color(0xFF514A59));
+  });
+
+  test('BuyMour cards remain distinct in light mode', () {
+    final theme = buymourTheme(Brightness.light);
+
+    expect(theme.cardTheme.color, const Color(0xFFFFFFFF));
+    final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
+    expect(cardShape.side.color, const Color(0xFFD5D0DE));
+    expect(theme.cardTheme.color, isNot(theme.scaffoldBackgroundColor));
   });
 
   testWidgets('sales list shows its loading state', (tester) async {
@@ -125,6 +147,16 @@ void main() {
 
     expect(find.text('Loading sales…'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
+
+  testWidgets('shopper Sales and Map pages do not show account settings', (
+    tester,
+  ) async {
+    await tester.pumpWidget(listApp(sales: [detailSale()]));
+    expect(find.byTooltip('Settings and privacy'), findsNothing);
+
+    await tester.pumpWidget(mapApp(detailSale()));
+    expect(find.byTooltip('Settings and privacy'), findsNothing);
   });
 
   testWidgets('sales list shows a useful empty state', (tester) async {
@@ -198,6 +230,43 @@ void main() {
     expect(updatedFilters, isNotNull);
     expect(updatedFilters!.categories, isEmpty);
     expect(updatedFilters!.date, SaleDateFilter.thisWeekend);
+  });
+
+  testWidgets('sales controls share one toolbar and scroll with results', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      listApp(
+        sales: List.generate(8, (index) => detailSale(id: 'sale-$index')),
+        filters: const ShopperFilters(categories: {'Furniture'}),
+        onFiltersChanged: (_) {},
+      ),
+    );
+
+    final filterButton = find.byKey(const Key('sales-filter-button'));
+    final activeFilters = find.byKey(const Key('active-filter-chips'));
+    final viewToggle = find.byKey(const Key('sales-view-toggle'));
+    expect(filterButton, findsOneWidget);
+    expect(activeFilters, findsOneWidget);
+    expect(viewToggle, findsOneWidget);
+    expect(
+      tester.getCenter(filterButton).dx,
+      lessThan(tester.getCenter(activeFilters).dx),
+    );
+    expect(
+      tester.getCenter(activeFilters).dx,
+      lessThan(tester.getCenter(viewToggle).dx),
+    );
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+
+    expect(filterButton, findsNothing);
+    expect(viewToggle, findsNothing);
   });
 
   testWidgets('map marker opens a preview before sale details', (tester) async {
@@ -405,6 +474,245 @@ void main() {
       find.byKey(const Key('sale-type-symbol-Moving sale')),
       findsNWidgets(2),
     );
+  });
+
+  testWidgets('sale photos have a visible frame against light backgrounds', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buymourTheme(Brightness.light),
+        home: Scaffold(
+          body: SaleCard(
+            sale: detailSale(
+              id: 'framed',
+              photoUrls: const ['https://example.com/white-photo.jpg'],
+            ),
+            onTap: () {},
+          ),
+        ),
+      ),
+    );
+
+    final frame = tester.widget<Container>(
+      find.byKey(const Key('sale-card-photo-frame-framed')),
+    );
+    final decoration = frame.decoration! as BoxDecoration;
+    final border = decoration.border! as Border;
+    expect(border.top.width, 1);
+    expect(border.top.color, isNot(Colors.transparent));
+  });
+
+  test('long card schedules show the first day and remaining day count', () {
+    final schedule = List.generate(
+      4,
+      (index) => SaleDayHours(
+        startsAt: DateTime(2026, 10, 10 + index, 8 + index),
+        endsAt: DateTime(2026, 10, 10 + index, 14),
+      ),
+    );
+
+    final lines = formatSaleCardScheduleLines(schedule);
+
+    expect(lines, hasLength(2));
+    expect(lines.first, contains('Sat, Oct 10'));
+    expect(lines.last, '+ 3 more days');
+  });
+
+  test('card schedule combines two hour groups into one compact line', () {
+    final schedule = [
+      SaleDayHours(
+        startsAt: DateTime(2026, 10, 10, 8),
+        endsAt: DateTime(2026, 10, 10, 14),
+      ),
+      SaleDayHours(
+        startsAt: DateTime(2026, 10, 11, 10),
+        endsAt: DateTime(2026, 10, 11, 13),
+      ),
+    ];
+
+    expect(formatSaleCardScheduleLine(schedule), 'Sat 8–2 · Sun 10–1');
+  });
+
+  test('card location keeps the useful street and city', () {
+    expect(
+      formatSaleCardLocation('3477 W 3800 S, Rexburg, ID 83440, USA'),
+      '3477 W 3800 S · Rexburg',
+    );
+  });
+
+  testWidgets('sales cards keep one-line and long schedules the same height', (
+    tester,
+  ) async {
+    final longSchedule = List.generate(
+      4,
+      (index) => SaleDayHours(
+        startsAt: DateTime(2026, 10, 10 + index, 8 + index),
+        endsAt: DateTime(2026, 10, 10 + index, 14),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SaleCard(
+                  sale: detailSale(id: 'short'),
+                  onTap: () {},
+                ),
+                const SizedBox(height: 12),
+                SaleCard(
+                  sale: detailSale(id: 'long', schedule: longSchedule),
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final cards = find.byType(Card);
+    expect(cards, findsNWidgets(2));
+    expect(
+      tester.getSize(cards.at(0)).height,
+      tester.getSize(cards.at(1)).height,
+    );
+    expect(find.textContaining('+2 more'), findsOneWidget);
+    for (final id in ['short', 'long']) {
+      final photo = tester.getRect(find.byKey(Key('sale-card-photo-$id')));
+      final schedule = tester.getRect(
+        find.byKey(Key('sale-card-schedule-$id')),
+      );
+      final address = tester.getRect(find.byKey(Key('sale-card-address-$id')));
+      final type = tester.getRect(find.byKey(Key('sale-card-type-$id')));
+      final title = tester.getRect(find.byKey(Key('sale-card-title-$id')));
+      expect((photo.bottom - address.bottom).abs(), lessThanOrEqualTo(1));
+      expect(address.top - schedule.bottom, inInclusiveRange(0, 16));
+      expect(type.top, lessThan(title.top));
+      expect(
+        tester
+            .widget<SaleTypeLabel>(find.byKey(Key('sale-card-type-$id')))
+            .fontSize,
+        14,
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(Key('sale-card-schedule-$id')))
+            .style
+            ?.fontSize,
+        14,
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(Key('sale-card-address-$id')))
+            .style
+            ?.fontSize,
+        14,
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('wide sales pages use a multi-column grid', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      listApp(
+        sales: [
+          detailSale(id: 'grid-1'),
+          detailSale(id: 'grid-2'),
+          detailSale(id: 'grid-3'),
+        ],
+      ),
+    );
+
+    expect(find.byType(SliverGrid), findsOneWidget);
+    expect(find.byType(SaleCard), findsNWidgets(3));
+  });
+
+  testWidgets('shoppers can switch a phone sales page between list and grid', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      listApp(
+        sales: [
+          detailSale(
+            id: 'mobile-1',
+            photoUrls: const [
+              'https://example.com/first.jpg',
+              'https://example.com/second.jpg',
+            ],
+          ),
+          detailSale(id: 'mobile-2'),
+        ],
+      ),
+    );
+
+    expect(find.byKey(const Key('sales-view-toggle')), findsOneWidget);
+    expect(find.byType(SliverList), findsOneWidget);
+    expect(find.byType(SliverGrid), findsNothing);
+
+    await tester.tap(find.byTooltip('Grid view'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SliverGrid), findsOneWidget);
+    final compactCard = tester.widget<SaleCard>(find.byType(SaleCard).first);
+    expect(compactCard.compactGrid, isTrue);
+    expect(find.byType(PageView), findsNothing);
+    expect(find.text('1/2'), findsNothing);
+    final type = tester.getRect(
+      find.byKey(const Key('sale-card-type-mobile-1')),
+    );
+    final photo = tester.getRect(
+      find.byKey(const Key('sale-card-photo-mobile-1')),
+    );
+    expect(type.bottom, lessThan(photo.top));
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('List view'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SliverList), findsOneWidget);
+    expect(find.byType(SliverGrid), findsNothing);
+  });
+
+  testWidgets('grid card photos browse with visible controls', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 360,
+            child: SaleCard(
+              sale: detailSale(
+                id: 'gallery',
+                photoUrls: const [
+                  'https://example.com/first.jpg',
+                  'https://example.com/second.jpg',
+                ],
+              ),
+              gridLayout: true,
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('1/2'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('sale-card-photo-next')));
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
   });
 
   test('directions links target the selected service', () {

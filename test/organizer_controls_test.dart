@@ -69,6 +69,7 @@ void main() {
     expect(find.text('End'), findsOneWidget);
     expect(find.text('Delete'), findsOneWidget);
     expect(find.byTooltip('Post a sale'), findsOneWidget);
+    expect(find.byTooltip('Settings and privacy'), findsOneWidget);
   });
 
   testWidgets('My Sales posting action starts the listing flow', (

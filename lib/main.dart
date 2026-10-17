@@ -87,12 +87,25 @@ class BuymourApp extends StatelessWidget {
 ThemeData buymourTheme(Brightness brightness) {
   const seed = Color(0xFF6C4CF1);
   final colors = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+  final cardColor = brightness == Brightness.light
+      ? const Color(0xFFFFFFFF)
+      : const Color(0xFF211E26);
+  final cardBorderColor = brightness == Brightness.light
+      ? const Color(0xFFD5D0DE)
+      : const Color(0xFF514A59);
   return ThemeData(
     colorScheme: colors,
     scaffoldBackgroundColor: brightness == Brightness.light
         ? const Color(0xFFF7F6FB)
         : const Color(0xFF121016),
-    cardTheme: CardThemeData(color: colors.surface, elevation: 0),
+    cardTheme: CardThemeData(
+      color: cardColor,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: cardBorderColor),
+      ),
+    ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: colors.surfaceContainer,
       indicatorColor: colors.secondaryContainer,
@@ -238,6 +251,102 @@ List<String> formatSaleScheduleLines(List<SaleDayHours> schedule) {
               ),
       )
       .toList(growable: false);
+}
+
+List<String> formatSaleCardScheduleLines(
+  List<SaleDayHours> schedule, {
+  String? fallbackText,
+}) {
+  if (schedule.isEmpty) {
+    final fallback = fallbackText?.trim() ?? '';
+    return fallback.isEmpty ? const [] : [fallback];
+  }
+  final lines = formatSaleScheduleLines(schedule);
+  if (lines.length <= 2) return lines;
+
+  final ordered = [...schedule]
+    ..sort((first, second) => first.startsAt.compareTo(second.startsAt));
+  final remainingDays = ordered.length - 1;
+  return [
+    formatSaleDayHours(ordered.first, includeYear: false),
+    '+ $remainingDays more ${remainingDays == 1 ? 'day' : 'days'}',
+  ];
+}
+
+String _formatCompactSaleTime(DateTime value, {bool showPeriod = true}) {
+  final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
+  final minute = value.minute == 0
+      ? ''
+      : ':${value.minute.toString().padLeft(2, '0')}';
+  if (!showPeriod) return '$hour$minute';
+  return '$hour$minute ${value.hour < 12 ? 'AM' : 'PM'}';
+}
+
+String _formatCompactSaleTimeRange(
+  SaleDayHours day, {
+  bool showPeriods = true,
+}) {
+  if (!showPeriods) {
+    return '${_formatCompactSaleTime(day.startsAt, showPeriod: false)}–'
+        '${_formatCompactSaleTime(day.endsAt, showPeriod: false)}';
+  }
+  final samePeriod = (day.startsAt.hour < 12) == (day.endsAt.hour < 12);
+  return '${_formatCompactSaleTime(day.startsAt, showPeriod: !samePeriod)}–'
+      '${_formatCompactSaleTime(day.endsAt)}';
+}
+
+String formatSaleCardScheduleLine(
+  List<SaleDayHours> schedule, {
+  String? fallbackText,
+}) {
+  if (schedule.isEmpty) return fallbackText?.trim() ?? '';
+  final ordered = [...schedule]
+    ..sort((first, second) => first.startsAt.compareTo(second.startsAt));
+  final groups = <List<SaleDayHours>>[];
+  var currentGroup = <SaleDayHours>[ordered.first];
+  for (final day in ordered.skip(1)) {
+    final previous = currentGroup.last;
+    if (saleDaysAreConsecutive(previous, day) &&
+        saleDaysUseSameHours(previous, day)) {
+      currentGroup.add(day);
+    } else {
+      groups.add(currentGroup);
+      currentGroup = [day];
+    }
+  }
+  groups.add(currentGroup);
+
+  final visibleGroups = groups.take(2).map((group) {
+    final first = group.first;
+    final last = group.last;
+    final dayLabel = group.length == 1
+        ? _weekdayNames[first.startsAt.weekday - 1]
+        : '${_weekdayNames[first.startsAt.weekday - 1]}–'
+              '${_weekdayNames[last.startsAt.weekday - 1]}';
+    return '$dayLabel ${_formatCompactSaleTimeRange(first, showPeriods: groups.length == 1)}';
+  }).toList();
+  if (groups.length > 2) visibleGroups.add('+${groups.length - 2} more');
+  return visibleGroups.join(' · ');
+}
+
+String formatSaleCardLocation(String address) {
+  final parts = address
+      .split(',')
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty)
+      .toList();
+  if (parts.length < 3) return address.trim();
+  if (parts.last.toUpperCase() == 'USA') parts.removeLast();
+  if (parts.length < 3) return address.trim();
+
+  final regionIndex = parts.lastIndexWhere(
+    (part) =>
+        RegExp(r'^(?:[A-Z]{2}|[A-Za-z ]+)\s+\d{5}(?:-\d{4})?$').hasMatch(part),
+  );
+  if (regionIndex < 2) return address.trim();
+  final city = parts[regionIndex - 1];
+  final street = parts.take(regionIndex - 1).join(', ');
+  return '$street · $city';
 }
 
 String formatSaleScheduleSummary(List<SaleDayHours> schedule) {
@@ -2621,9 +2730,8 @@ class _MapScreenState extends State<MapScreen> {
                 onToggle: () => setState(() => showPinLegend = !showPinLegend),
               ),
             ),
-          const Positioned(top: 12, right: 12, child: _MapInfoButton()),
           Positioned(
-            top: 64,
+            top: 12,
             right: 12,
             child: _MapLocationButton(
               onPressed: centerOnShopper,
@@ -3219,20 +3327,6 @@ class _MapSalePreviewCard extends StatelessWidget {
   }
 }
 
-class _MapInfoButton extends StatelessWidget {
-  const _MapInfoButton();
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Theme.of(context).colorScheme.surface,
-      elevation: 3,
-      shape: const CircleBorder(),
-      child: const BetaInfoButton(),
-    );
-  }
-}
-
 class _MapLocationButton extends StatelessWidget {
   const _MapLocationButton({required this.onPressed, this.isLoading = false});
 
@@ -3333,11 +3427,13 @@ class _FilterButton extends StatelessWidget {
     required this.activeCount,
     required this.onPressed,
     this.compact = false,
+    this.iconOnly = false,
   });
 
   final int activeCount;
   final VoidCallback? onPressed;
   final bool compact;
+  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -3352,6 +3448,13 @@ class _FilterButton extends StatelessWidget {
               onPressed: onPressed,
               icon: const Icon(Icons.tune),
             ),
+          )
+        : iconOnly
+        ? IconButton(
+            key: const Key('sales-filter-button'),
+            tooltip: 'Filters',
+            onPressed: onPressed,
+            icon: const Icon(Icons.tune),
           )
         : TextButton.icon(
             key: const Key('sales-filter-button'),
@@ -3379,11 +3482,13 @@ class _ActiveFilterChips extends StatelessWidget {
     required this.filters,
     required this.onChanged,
     required this.onClear,
+    this.inline = false,
   });
 
   final ShopperFilters filters;
   final ValueChanged<ShopperFilters> onChanged;
   final VoidCallback? onClear;
+  final bool inline;
 
   @override
   Widget build(BuildContext context) {
@@ -3431,10 +3536,12 @@ class _ActiveFilterChips extends StatelessWidget {
     ];
 
     return SizedBox(
-      height: 52,
+      height: inline ? 40 : 52,
       child: ListView.separated(
         key: const Key('active-filter-chips'),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: inline
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         scrollDirection: Axis.horizontal,
         itemCount: chips.length + 1,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
@@ -3630,7 +3737,9 @@ class _FilterSectionTitle extends StatelessWidget {
   }
 }
 
-class SalesListScreen extends StatelessWidget {
+enum SalesViewMode { list, grid }
+
+class SalesListScreen extends StatefulWidget {
   const SalesListScreen({
     super.key,
     required this.sales,
@@ -3657,67 +3766,148 @@ class SalesListScreen extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
+  State<SalesListScreen> createState() => _SalesListScreenState();
+}
+
+class _SalesListScreenState extends State<SalesListScreen> {
+  SalesViewMode? _selectedView;
+
+  SalesViewMode _effectiveView(double width) =>
+      _selectedView ?? (width >= 700 ? SalesViewMode.grid : SalesViewMode.list);
+
+  @override
   Widget build(BuildContext context) {
     Widget body;
-    if (isLoading) {
+    if (widget.isLoading) {
       body = const _SalesStateView(
         icon: Icons.cloud_download_outlined,
         title: 'Loading sales…',
         message: 'Checking for current and upcoming listings.',
         showProgress: true,
       );
-    } else if (error != null && sales.isEmpty) {
+    } else if (widget.error != null && widget.sales.isEmpty) {
       body = _SalesStateView(
         icon: Icons.cloud_off_outlined,
         title: 'Could not load sales',
         message: 'Check your connection and try again.',
         actionLabel: 'Try again',
-        onAction: onRetry,
+        onAction: widget.onRetry,
       );
-    } else if (isOffline && sales.isEmpty) {
+    } else if (widget.isOffline && widget.sales.isEmpty) {
       body = _SalesStateView(
         icon: Icons.wifi_off_outlined,
         title: 'You appear to be offline',
         message: 'Connect to the internet to find current sales.',
         actionLabel: 'Try again',
-        onAction: onRetry,
+        onAction: widget.onRetry,
       );
-    } else if (sales.isEmpty) {
+    } else if (widget.sales.isEmpty) {
       body = _SalesStateView(
-        icon: filters.isEmpty || !hasUpcomingSales
+        icon: widget.filters.isEmpty || !widget.hasUpcomingSales
             ? Icons.storefront_outlined
             : Icons.filter_alt_off_outlined,
-        title: filters.isEmpty || !hasUpcomingSales
+        title: widget.filters.isEmpty || !widget.hasUpcomingSales
             ? 'No upcoming sales yet'
             : 'No sales match these filters',
-        message: filters.isEmpty || !hasUpcomingSales
+        message: widget.filters.isEmpty || !widget.hasUpcomingSales
             ? 'Newly posted sales will appear here.'
             : 'Try changing or clearing your filters.',
-        actionLabel: filters.isEmpty || !hasUpcomingSales
+        actionLabel: widget.filters.isEmpty || !widget.hasUpcomingSales
             ? null
             : 'Clear filters',
-        onAction: filters.isEmpty || !hasUpcomingSales ? null : onClearFilters,
+        onAction: widget.filters.isEmpty || !widget.hasUpcomingSales
+            ? null
+            : widget.onClearFilters,
       );
     } else {
       body = Column(
         children: [
-          if (isOffline || error != null)
+          if (widget.isOffline || widget.error != null)
             _ConnectionNotice(
-              text: error != null
+              text: widget.error != null
                   ? 'Could not refresh. Showing saved results.'
                   : 'Showing saved results. They may be out of date.',
-              onRetry: onRetry,
+              onRetry: widget.onRetry,
             ),
           Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              itemCount: sales.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                final sale = sales[index];
-                return SaleCard(
-                  sale: sale,
-                  onTap: () => openSale(context, sale),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final view = _effectiveView(constraints.maxWidth);
+                final toolbar = _SalesToolbar(
+                  selectedView: view,
+                  onViewSelected: (nextView) =>
+                      setState(() => _selectedView = nextView),
+                  filters: widget.filters,
+                  onOpenFilters: widget.onOpenFilters,
+                  onFiltersChanged: widget.onFiltersChanged,
+                  onClearFilters: widget.onClearFilters,
+                );
+                if (view == SalesViewMode.list) {
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 900),
+                      child: CustomScrollView(
+                        slivers: [
+                          SliverToBoxAdapter(child: toolbar),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            sliver: SliverList(
+                              delegate: SliverChildBuilderDelegate((
+                                context,
+                                index,
+                              ) {
+                                if (index.isOdd) {
+                                  return const SizedBox(height: 12);
+                                }
+                                final sale = widget.sales[index ~/ 2];
+                                return SaleCard(
+                                  sale: sale,
+                                  onTap: () => openSale(context, sale),
+                                );
+                              }, childCount: widget.sales.length * 2 - 1),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                final isCompactGrid = constraints.maxWidth < 700;
+                final columnCount = constraints.maxWidth >= 1100 ? 3 : 2;
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1280),
+                    child: CustomScrollView(
+                      slivers: [
+                        SliverToBoxAdapter(child: toolbar),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+                          sliver: SliverGrid(
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: columnCount,
+                                  crossAxisSpacing: 16,
+                                  mainAxisSpacing: 16,
+                                  mainAxisExtent: isCompactGrid ? 304 : 360,
+                                ),
+                            delegate: SliverChildBuilderDelegate((
+                              context,
+                              index,
+                            ) {
+                              final sale = widget.sales[index];
+                              return SaleCard(
+                                sale: sale,
+                                gridLayout: true,
+                                compactGrid: isCompactGrid,
+                                onTap: () => openSale(context, sale),
+                              );
+                            }, childCount: widget.sales.length),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 );
               },
             ),
@@ -3732,24 +3922,108 @@ class SalesListScreen extends StatelessWidget {
           'Upcoming sales',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
-        actions: [
-          _FilterButton(
-            activeCount: filters.activeCount,
-            onPressed: onOpenFilters,
-          ),
-          const BetaInfoButton(),
-        ],
       ),
-      body: Column(
-        children: [
-          if (!filters.isEmpty && onFiltersChanged != null)
-            _ActiveFilterChips(
-              filters: filters,
-              onChanged: onFiltersChanged!,
-              onClear: onClearFilters,
+      body: widget.sales.isNotEmpty
+          ? body
+          : Column(
+              children: [
+                LayoutBuilder(
+                  builder: (context, constraints) => _SalesToolbar(
+                    selectedView: _effectiveView(constraints.maxWidth),
+                    onViewSelected: (view) =>
+                        setState(() => _selectedView = view),
+                    filters: widget.filters,
+                    onOpenFilters: widget.onOpenFilters,
+                    onFiltersChanged: widget.onFiltersChanged,
+                    onClearFilters: widget.onClearFilters,
+                  ),
+                ),
+                Expanded(child: body),
+              ],
             ),
-          Expanded(child: body),
-        ],
+    );
+  }
+}
+
+class _SalesToolbar extends StatelessWidget {
+  const _SalesToolbar({
+    required this.selectedView,
+    required this.onViewSelected,
+    required this.filters,
+    this.onOpenFilters,
+    this.onFiltersChanged,
+    this.onClearFilters,
+  });
+
+  final SalesViewMode selectedView;
+  final ValueChanged<SalesViewMode> onViewSelected;
+  final ShopperFilters filters;
+  final VoidCallback? onOpenFilters;
+  final ValueChanged<ShopperFilters>? onFiltersChanged;
+  final VoidCallback? onClearFilters;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            _FilterButton(
+              activeCount: filters.activeCount,
+              onPressed: onOpenFilters,
+              iconOnly: constraints.maxWidth < 500,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: filters.isEmpty || onFiltersChanged == null
+                  ? const SizedBox.shrink()
+                  : _ActiveFilterChips(
+                      filters: filters,
+                      onChanged: onFiltersChanged!,
+                      onClear: onClearFilters,
+                      inline: true,
+                    ),
+            ),
+            const SizedBox(width: 8),
+            _SalesViewToggle(
+              selected: selectedView,
+              onSelected: onViewSelected,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SalesViewToggle extends StatelessWidget {
+  const _SalesViewToggle({required this.selected, required this.onSelected});
+
+  final SalesViewMode selected;
+  final ValueChanged<SalesViewMode> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SegmentedButton<SalesViewMode>(
+      key: const Key('sales-view-toggle'),
+      segments: const [
+        ButtonSegment(
+          value: SalesViewMode.list,
+          icon: Icon(Icons.view_agenda_outlined, size: 18),
+          tooltip: 'List view',
+        ),
+        ButtonSegment(
+          value: SalesViewMode.grid,
+          icon: Icon(Icons.grid_view_outlined, size: 18),
+          tooltip: 'Grid view',
+        ),
+      ],
+      selected: {selected},
+      showSelectedIcon: false,
+      onSelectionChanged: (selection) => onSelected(selection.first),
+      style: const ButtonStyle(
+        visualDensity: VisualDensity(horizontal: -2, vertical: -2),
       ),
     );
   }
@@ -4401,25 +4675,34 @@ class DailyScheduleView extends StatelessWidget {
     this.fallbackText,
     this.showIcon = true,
     this.compact = false,
+    this.summarizeForCard = false,
+    this.reservedLineCount = 0,
   });
 
   final List<SaleDayHours> schedule;
   final String? fallbackText;
   final bool showIcon;
   final bool compact;
+  final bool summarizeForCard;
+  final int reservedLineCount;
 
   @override
   Widget build(BuildContext context) {
-    final lines = schedule.isEmpty
+    final lines = summarizeForCard
+        ? formatSaleCardScheduleLines(schedule, fallbackText: fallbackText)
+        : schedule.isEmpty
         ? [?fallbackText]
         : formatSaleScheduleLines(schedule);
+    final fontSize = compact ? 13.0 : 16.0;
+    const textHeight = 1.35;
     final textStyle = TextStyle(
       color: Theme.of(context).colorScheme.primary,
       fontWeight: FontWeight.w700,
-      fontSize: compact ? 13 : 16,
-      height: 1.35,
+      fontSize: fontSize,
+      height: textHeight,
     );
-    final scheduleText = Column(
+    final scheduleColumn = Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: lines
           .map(
@@ -4439,6 +4722,12 @@ class DailyScheduleView extends StatelessWidget {
           )
           .toList(),
     );
+    final scheduleText = reservedLineCount > 0
+        ? SizedBox(
+            height: fontSize * textHeight * reservedLineCount + 10,
+            child: scheduleColumn,
+          )
+        : scheduleColumn;
 
     if (!showIcon) return scheduleText;
     return Row(
@@ -4457,10 +4746,18 @@ class DailyScheduleView extends StatelessWidget {
 }
 
 class SaleCard extends StatelessWidget {
-  const SaleCard({super.key, required this.sale, required this.onTap});
+  const SaleCard({
+    super.key,
+    required this.sale,
+    required this.onTap,
+    this.gridLayout = false,
+    this.compactGrid = false,
+  });
 
   final Sale sale;
   final VoidCallback onTap;
+  final bool gridLayout;
+  final bool compactGrid;
 
   @override
   Widget build(BuildContext context) {
@@ -4468,89 +4765,371 @@ class SaleCard extends StatelessWidget {
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       elevation: 0,
-      color: Theme.of(context).colorScheme.surface,
+      color: Theme.of(context).cardTheme.color,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: SizedBox(
-                  width: 84,
-                  height: 84,
-                  child: sale.photoUrls.isEmpty
-                      ? ColoredBox(
-                          color: sale.color.withValues(alpha: .15),
-                          child: Center(
-                            child: SaleTypeSymbol(
-                              saleType: sale.type,
-                              color: mapMarkerColorForSaleType(sale.type),
-                              size: 38,
+        child: gridLayout
+            ? compactGrid
+                  ? Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SaleTypeLabel(
+                            key: Key('sale-card-type-${sale.id}'),
+                            saleType: sale.type,
+                            fontSize: 12,
+                          ),
+                          const SizedBox(height: 8),
+                          Expanded(
+                            child: _SaleCardFeaturedPhoto(
+                              key: Key('sale-card-photo-${sale.id}'),
+                              sale: sale,
                             ),
                           ),
-                        )
-                      : Image.network(
-                          sale.photoUrls.first,
-                          fit: BoxFit.cover,
-                          webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-                          errorBuilder: (_, _, _) => ColoredBox(
-                            color: sale.color.withValues(alpha: .15),
-                            child: Icon(
-                              Icons.broken_image_outlined,
-                              color: sale.color,
-                              size: 34,
-                            ),
+                          const SizedBox(height: 10),
+                          _SaleCardDetails(
+                            sale: sale,
+                            compact: true,
+                            showSaleType: false,
+                          ),
+                        ],
+                      ),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _SaleCardPhotoCarousel(
+                            key: Key('sale-card-photo-${sale.id}'),
+                            sale: sale,
+                            showControls: true,
+                            showCounter: true,
                           ),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: _SaleCardDetails(sale: sale),
+                        ),
+                      ],
+                    )
+            : Padding(
+                padding: const EdgeInsets.all(14),
+                child: SizedBox(
+                  height: 122,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 104,
+                        height: 104,
+                        child: _SaleCardFeaturedPhoto(
+                          key: Key('sale-card-photo-${sale.id}'),
+                          sale: sale,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(child: _SaleCardDetails(sale: sale)),
+                      const SizedBox(
+                        height: 104,
+                        child: Center(child: Icon(Icons.chevron_right)),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      sale.title,
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
+      ),
+    );
+  }
+}
+
+class _SaleCardDetails extends StatelessWidget {
+  const _SaleCardDetails({
+    required this.sale,
+    this.compact = false,
+    this.showSaleType = true,
+  });
+
+  final Sale sale;
+  final bool compact;
+  final bool showSaleType;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: compact ? (showSaleType ? 98 : 76) : 104,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (showSaleType)
+            SaleTypeLabel(
+              key: Key('sale-card-type-${sale.id}'),
+              saleType: sale.type,
+              fontSize: compact ? 12 : 14,
+            ),
+          Text(
+            sale.title,
+            key: Key('sale-card-title-${sale.id}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: compact ? 15 : 17,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          Text(
+            formatSaleCardScheduleLine(
+              sale.effectiveSchedule,
+              fallbackText: sale.time,
+            ),
+            key: Key('sale-card-schedule-${sale.id}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.primary,
+              fontSize: compact ? 12 : 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Text(
+            formatSaleCardLocation(sale.displayAddress),
+            key: Key('sale-card-address-${sale.id}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: mutedTextColor(context),
+              fontSize: compact ? 12 : 14,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SaleCardFeaturedPhoto extends StatelessWidget {
+  const _SaleCardFeaturedPhoto({super.key, required this.sale});
+
+  final Sale sale;
+
+  @override
+  Widget build(BuildContext context) {
+    final photo = sale.photoUrls.firstOrNull;
+    return Container(
+      key: Key('sale-card-photo-frame-${sale.id}'),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+      child: photo == null
+          ? ColoredBox(
+              color: sale.color.withValues(alpha: .15),
+              child: Center(
+                child: SaleTypeSymbol(
+                  saleType: sale.type,
+                  color: mapMarkerColorForSaleType(sale.type),
+                  size: 38,
+                ),
+              ),
+            )
+          : Image.network(
+              photo,
+              width: double.infinity,
+              height: double.infinity,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => ColoredBox(
+                color: sale.color.withValues(alpha: .15),
+                child: Icon(
+                  Icons.broken_image_outlined,
+                  color: sale.color,
+                  size: 34,
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _SaleCardPhotoCarousel extends StatefulWidget {
+  const _SaleCardPhotoCarousel({
+    super.key,
+    required this.sale,
+    this.showControls = false,
+    this.showCounter = false,
+  });
+
+  final Sale sale;
+  final bool showControls;
+  final bool showCounter;
+
+  @override
+  State<_SaleCardPhotoCarousel> createState() => _SaleCardPhotoCarouselState();
+}
+
+class _SaleCardPhotoCarouselState extends State<_SaleCardPhotoCarousel> {
+  late final PageController _controller;
+  var _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = PageController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _showPhoto(int index) {
+    _controller.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = widget.sale.photoUrls;
+    return Container(
+      key: Key('sale-card-photo-frame-${widget.sale.id}'),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+      child: photos.isEmpty
+          ? ColoredBox(
+              color: widget.sale.color.withValues(alpha: .15),
+              child: Center(
+                child: SaleTypeSymbol(
+                  saleType: widget.sale.type,
+                  color: mapMarkerColorForSaleType(widget.sale.type),
+                  size: 38,
+                ),
+              ),
+            )
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                PageView.builder(
+                  controller: _controller,
+                  itemCount: photos.length,
+                  onPageChanged: (index) => setState(() => _index = index),
+                  itemBuilder: (context, index) => Image.network(
+                    photos[index],
+                    fit: BoxFit.cover,
+                    webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                    errorBuilder: (_, _, _) => ColoredBox(
+                      color: widget.sale.color.withValues(alpha: .15),
+                      child: Icon(
+                        Icons.broken_image_outlined,
+                        color: widget.sale.color,
+                        size: 34,
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    SaleTypeLabel(saleType: sale.type),
-                    const SizedBox(height: 3),
-                    DailyScheduleView(
-                      schedule: sale.effectiveSchedule,
-                      fallbackText: sale.time,
-                      showIcon: false,
-                      compact: true,
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      sale.displayAddress,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: mutedTextColor(context)),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              const Icon(Icons.chevron_right),
-            ],
-          ),
-        ),
+                if (widget.showControls && photos.length > 1) ...[
+                  Positioned(
+                    left: 8,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _SaleCardPhotoButton(
+                        key: const Key('sale-card-photo-previous'),
+                        icon: Icons.chevron_left,
+                        onPressed: _index == 0
+                            ? null
+                            : () => _showPhoto(_index - 1),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: 8,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _SaleCardPhotoButton(
+                        key: const Key('sale-card-photo-next'),
+                        icon: Icons.chevron_right,
+                        onPressed: _index == photos.length - 1
+                            ? null
+                            : () => _showPhoto(_index + 1),
+                      ),
+                    ),
+                  ),
+                ],
+                if (widget.showCounter && photos.length > 1)
+                  Positioned(
+                    right: 10,
+                    bottom: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: .65),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        '${_index + 1}/${photos.length}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
+class _SaleCardPhotoButton extends StatelessWidget {
+  const _SaleCardPhotoButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.black.withValues(alpha: onPressed == null ? .25 : .6),
+      shape: const CircleBorder(),
+      child: IconButton(
+        onPressed: onPressed,
+        visualDensity: VisualDensity.compact,
+        icon: Icon(icon, color: Colors.white),
       ),
     );
   }
 }
 
 class SaleTypeLabel extends StatelessWidget {
-  const SaleTypeLabel({super.key, required this.saleType, this.compact = true});
+  const SaleTypeLabel({
+    super.key,
+    required this.saleType,
+    this.compact = true,
+    this.fontSize,
+  });
 
   final String saleType;
   final bool compact;
+  final double? fontSize;
 
   @override
   Widget build(BuildContext context) {
@@ -4571,7 +5150,7 @@ class SaleTypeLabel extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: color,
-              fontSize: compact ? 12 : 14,
+              fontSize: fontSize ?? (compact ? 12 : 14),
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -7776,7 +8355,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           isEditing ? 'Edit sale' : 'Post a sale',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
-        actions: const [BetaInfoButton()],
       ),
       body: Form(
         key: formKey,
