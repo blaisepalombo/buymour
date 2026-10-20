@@ -9,6 +9,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:google_places_sdk_plus/google_places_sdk_plus.dart' as places;
 import 'package:geolocator/geolocator.dart';
@@ -18,6 +19,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
+import 'motion.dart';
 import 'web_image_drop_bridge.dart';
 
 const buymourPlacesApiKey = String.fromEnvironment('BUYMOUR_PLACES_API_KEY');
@@ -142,6 +144,7 @@ ThemeData buymourTheme(Brightness brightness) {
       backgroundColor: colors.surfaceContainer,
       indicatorColor: colors.secondaryContainer,
     ),
+    pageTransitionsTheme: buymourPageTransitionsTheme,
     useMaterial3: true,
   );
 }
@@ -1738,6 +1741,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void selectDestination(int index) {
+    if (index != selectedIndex || isPosting) {
+      unawaited(HapticFeedback.selectionClick());
+    }
     if (isPosting) {
       final postState = postSaleKey.currentState;
       if (postState != null) unawaited(postState.saveDraftNow());
@@ -2101,7 +2107,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ];
 
         return Scaffold(
-          body: IndexedStack(
+          body: FadeIndexedStack(
             index: isPosting ? 3 : selectedIndex,
             children: pages,
           ),
@@ -2110,18 +2116,30 @@ class _HomeScreenState extends State<HomeScreen> {
             onDestinationSelected: selectDestination,
             destinations: const [
               NavigationDestination(
-                icon: Icon(Icons.view_list_outlined),
-                selectedIcon: Icon(Icons.view_list),
+                icon: AnimatedNavIcon(kind: NavIconKind.sales, selected: false),
+                selectedIcon: AnimatedNavIcon(
+                  kind: NavIconKind.sales,
+                  selected: true,
+                ),
                 label: 'Sales',
               ),
               NavigationDestination(
-                icon: Icon(Icons.map_outlined),
-                selectedIcon: Icon(Icons.map),
+                icon: AnimatedNavIcon(kind: NavIconKind.map, selected: false),
+                selectedIcon: AnimatedNavIcon(
+                  kind: NavIconKind.map,
+                  selected: true,
+                ),
                 label: 'Map',
               ),
               NavigationDestination(
-                icon: Icon(Icons.inventory_2_outlined),
-                selectedIcon: Icon(Icons.inventory_2),
+                icon: AnimatedNavIcon(
+                  kind: NavIconKind.myListings,
+                  selected: false,
+                ),
+                selectedIcon: AnimatedNavIcon(
+                  kind: NavIconKind.myListings,
+                  selected: true,
+                ),
                 label: 'My sales',
               ),
             ],
@@ -3826,6 +3844,14 @@ class SalesListScreen extends StatefulWidget {
 
 class _SalesListScreenState extends State<SalesListScreen> {
   SalesViewMode? _selectedView;
+  final _enteredSaleIds = <String>{};
+
+  @override
+  void didUpdateWidget(SalesListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // New filter results ease in again; live updates only animate new sales.
+    if (!identical(oldWidget.filters, widget.filters)) _enteredSaleIds.clear();
+  }
 
   SalesViewMode _effectiveView(double width) =>
       _selectedView ?? (width >= 700 ? SalesViewMode.grid : SalesViewMode.list);
@@ -3890,15 +3916,19 @@ class _SalesListScreenState extends State<SalesListScreen> {
                 final view = _effectiveView(constraints.maxWidth);
                 final toolbar = _SalesToolbar(
                   selectedView: view,
-                  onViewSelected: (nextView) =>
-                      setState(() => _selectedView = nextView),
+                  // Cards ease in again in the new layout; the toolbar stays put.
+                  onViewSelected: (nextView) => setState(() {
+                    _selectedView = nextView;
+                    _enteredSaleIds.clear();
+                  }),
                   filters: widget.filters,
                   onOpenFilters: widget.onOpenFilters,
                   onFiltersChanged: widget.onFiltersChanged,
                   onClearFilters: widget.onClearFilters,
                 );
+                late final Widget content;
                 if (view == SalesViewMode.list) {
-                  return Center(
+                  content = Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 900),
                       child: CustomScrollView(
@@ -3915,9 +3945,15 @@ class _SalesListScreenState extends State<SalesListScreen> {
                                   return const SizedBox(height: 12);
                                 }
                                 final sale = widget.sales[index ~/ 2];
-                                return SaleCard(
-                                  sale: sale,
-                                  onTap: () => openSale(context, sale),
+                                return EntranceMotion(
+                                  animate: _enteredSaleIds.add(
+                                    sale.id ?? sale.title,
+                                  ),
+                                  order: index ~/ 2,
+                                  child: SaleCard(
+                                    sale: sale,
+                                    onTap: () => openSale(context, sale),
+                                  ),
                                 );
                               }, childCount: widget.sales.length * 2 - 1),
                             ),
@@ -3926,61 +3962,68 @@ class _SalesListScreenState extends State<SalesListScreen> {
                       ),
                     ),
                   );
-                }
-
-                final isCompactGrid = constraints.maxWidth < 700;
-                final columnCount = constraints.maxWidth >= 1100 ? 3 : 2;
-                final tileWidth =
-                    (math.min(constraints.maxWidth, 1280) -
-                        40 -
-                        16 * (columnCount - 1)) /
-                    columnCount;
-                // Phone tiles keep a square photo: photo side plus the
-                // card padding, type chip, gaps, and details below it.
-                final compactTileHeight =
-                    (tileWidth - 20) +
-                    20 +
-                    MediaQuery.textScalerOf(context).scale(12) * 1.2 +
-                    4 +
-                    8 +
-                    10 +
-                    76;
-                return Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1280),
-                    child: CustomScrollView(
-                      slivers: [
-                        SliverToBoxAdapter(child: toolbar),
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-                          sliver: SliverGrid(
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: columnCount,
-                                  crossAxisSpacing: 16,
-                                  mainAxisSpacing: 16,
-                                  mainAxisExtent: isCompactGrid
-                                      ? compactTileHeight
-                                      : 360,
-                                ),
-                            delegate: SliverChildBuilderDelegate((
-                              context,
-                              index,
-                            ) {
-                              final sale = widget.sales[index];
-                              return SaleCard(
-                                sale: sale,
-                                gridLayout: true,
-                                compactGrid: isCompactGrid,
-                                onTap: () => openSale(context, sale),
-                              );
-                            }, childCount: widget.sales.length),
+                } else {
+                  final isCompactGrid = constraints.maxWidth < 700;
+                  final columnCount = constraints.maxWidth >= 1100 ? 3 : 2;
+                  final tileWidth =
+                      (math.min(constraints.maxWidth, 1280) -
+                          40 -
+                          16 * (columnCount - 1)) /
+                      columnCount;
+                  // Phone tiles keep a square photo: photo side plus the
+                  // card padding, type chip, gaps, and details below it.
+                  final compactTileHeight =
+                      (tileWidth - 20) +
+                      20 +
+                      MediaQuery.textScalerOf(context).scale(12) * 1.2 +
+                      4 +
+                      8 +
+                      10 +
+                      76;
+                  content = Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1280),
+                      child: CustomScrollView(
+                        slivers: [
+                          SliverToBoxAdapter(child: toolbar),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+                            sliver: SliverGrid(
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: columnCount,
+                                    crossAxisSpacing: 16,
+                                    mainAxisSpacing: 16,
+                                    mainAxisExtent: isCompactGrid
+                                        ? compactTileHeight
+                                        : 360,
+                                  ),
+                              delegate: SliverChildBuilderDelegate((
+                                context,
+                                index,
+                              ) {
+                                final sale = widget.sales[index];
+                                return EntranceMotion(
+                                  animate: _enteredSaleIds.add(
+                                    sale.id ?? sale.title,
+                                  ),
+                                  order: index,
+                                  child: SaleCard(
+                                    sale: sale,
+                                    gridLayout: true,
+                                    compactGrid: isCompactGrid,
+                                    onTap: () => openSale(context, sale),
+                                  ),
+                                );
+                              }, childCount: widget.sales.length),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                );
+                  );
+                }
+                return content;
               },
             ),
           ),
@@ -4093,7 +4136,10 @@ class _SalesViewToggle extends StatelessWidget {
       ],
       selected: {selected},
       showSelectedIcon: false,
-      onSelectionChanged: (selection) => onSelected(selection.first),
+      onSelectionChanged: (selection) {
+        unawaited(HapticFeedback.selectionClick());
+        onSelected(selection.first);
+      },
       style: const ButtonStyle(
         visualDensity: VisualDensity(horizontal: -2, vertical: -2),
       ),
@@ -4833,6 +4879,10 @@ class SaleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return PressableScale(child: _buildCard(context));
+  }
+
+  Widget _buildCard(BuildContext context) {
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
