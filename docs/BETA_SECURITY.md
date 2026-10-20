@@ -5,9 +5,12 @@
 - Use a separate Google Maps key for each platform.
 - Restrict the Android key to the Android app `com.buymour.app` and the
   signing certificate SHA-1 used by the beta build. Restrict its API access to
-  Maps SDK for Android.
+  Maps SDK for Android and Places API (New).
 - Restrict the iOS key to the iOS bundle identifier `com.buymour.app`.
-  Restrict its API access to Maps SDK for iOS.
+  Restrict its API access to Maps SDK for iOS and Places API (New).
+- Each platform's Maps key is also its address-suggestion key (the beta builds
+  pass it as `BUYMOUR_PLACES_API_KEY`). Without Places API (New), the posting
+  form shows "Address suggestions are unavailable" (#59).
 - The restricted Cloud Console key is named `BuyMour iOS`. Use **Show key**
   when preparing a Mac build; do not copy the value into a tracked file.
 - Never commit either mobile key. Android reads
