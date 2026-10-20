@@ -1594,7 +1594,7 @@ String? postingValidationMessage({
   List<SaleDayHours> schedule = const [],
 }) {
   if (step == 0 && photoCount == 0) {
-    return 'Add a featured photo before continuing.';
+    return 'Add at least one photo before continuing.';
   }
 
   if (step == 1) {
@@ -5611,12 +5611,19 @@ bool shouldShowOfflineSales({
 class SalePhotoViewer extends StatefulWidget {
   const SalePhotoViewer({
     super.key,
-    required this.photoUrls,
+    this.photoUrls = const [],
+    this.photos,
     required this.initialIndex,
     required this.fallbackColor,
   });
 
   final List<String> photoUrls;
+
+  /// Photos from the posting form, which may not be uploaded yet. When set,
+  /// these are shown in place of [photoUrls].
+  final List<SelectedPhoto>? photos;
+
+  int get photoCount => photos?.length ?? photoUrls.length;
   final int initialIndex;
   final Color fallbackColor;
 
@@ -5652,7 +5659,7 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
   }
 
   void showNextPhoto() {
-    if (currentIndex >= widget.photoUrls.length - 1) return;
+    if (currentIndex >= widget.photoCount - 1) return;
     controller.nextPage(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,
@@ -5662,7 +5669,7 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final showDesktopArrows = size.width >= 700 && widget.photoUrls.length > 1;
+    final showDesktopArrows = size.width >= 700 && widget.photoCount > 1;
     final pageWidth = showDesktopArrows
         ? (size.width * .72).clamp(560.0, 960.0).toDouble()
         : size.width;
@@ -5688,7 +5695,7 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
                   controller: controller,
                   physics: const PageScrollPhysics(),
                   pageSnapping: true,
-                  itemCount: widget.photoUrls.length,
+                  itemCount: widget.photoCount,
                   onPageChanged: (index) =>
                       setState(() => currentIndex = index),
                   itemBuilder: (context, index) => GestureDetector(
@@ -5702,34 +5709,42 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
                         child: GestureDetector(
                           behavior: HitTestBehavior.deferToChild,
                           onTap: () {},
-                          child: Image.network(
-                            widget.photoUrls[index],
-                            key: ValueKey('full-screen-photo-$index'),
-                            fit: BoxFit.contain,
-                            webHtmlElementStrategy:
-                                WebHtmlElementStrategy.prefer,
-                            loadingBuilder: (context, child, progress) {
-                              if (progress == null) return child;
-                              return const SizedBox(
-                                width: 48,
-                                height: 48,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
+                          child: widget.photos != null
+                              ? KeyedSubtree(
+                                  key: ValueKey('full-screen-photo-$index'),
+                                  child: selectedPhotoImage(
+                                    widget.photos![index],
+                                    fit: BoxFit.contain,
+                                  ),
+                                )
+                              : Image.network(
+                                  widget.photoUrls[index],
+                                  key: ValueKey('full-screen-photo-$index'),
+                                  fit: BoxFit.contain,
+                                  webHtmlElementStrategy:
+                                      WebHtmlElementStrategy.prefer,
+                                  loadingBuilder: (context, child, progress) {
+                                    if (progress == null) return child;
+                                    return const SizedBox(
+                                      width: 48,
+                                      height: 48,
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                      ),
+                                    );
+                                  },
+                                  errorBuilder: (_, error, _) {
+                                    debugPrint(
+                                      'Could not display full-screen sale photo: '
+                                      '$error',
+                                    );
+                                    return Icon(
+                                      Icons.broken_image_outlined,
+                                      size: 72,
+                                      color: widget.fallbackColor,
+                                    );
+                                  },
                                 ),
-                              );
-                            },
-                            errorBuilder: (_, error, _) {
-                              debugPrint(
-                                'Could not display full-screen sale photo: '
-                                '$error',
-                              );
-                              return Icon(
-                                Icons.broken_image_outlined,
-                                size: 72,
-                                color: widget.fallbackColor,
-                              );
-                            },
-                          ),
                         ),
                       ),
                     ),
@@ -5764,7 +5779,7 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
                   padding: const EdgeInsets.only(right: 20),
                   child: IconButton.filled(
                     key: const Key('next-full-screen-photo'),
-                    onPressed: currentIndex < widget.photoUrls.length - 1
+                    onPressed: currentIndex < widget.photoCount - 1
                         ? showNextPhoto
                         : null,
                     icon: const Icon(Icons.chevron_right, size: 34),
@@ -5809,7 +5824,7 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Text(
-                    '${currentIndex + 1}/${widget.photoUrls.length}',
+                    '${currentIndex + 1}/${widget.photoCount}',
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w700,
@@ -7216,92 +7231,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     }
   }
 
-  Future<void> setFeaturedPhoto(XFile? file) async {
-    if (file == null) return;
-    final bytes = await file.readAsBytes();
-    if (bytes.lengthInBytes > 10 * 1024 * 1024) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Choose a photo under 10 MB.')),
-      );
-      return;
-    }
-
-    if (!mounted) return;
-    final featured = SelectedPhoto.local(file: file, bytes: bytes);
-    setState(() {
-      if (selectedPhotos.isEmpty) {
-        selectedPhotos.add(featured);
-      } else {
-        selectedPhotos[0] = featured;
-      }
-      photoPreviewIndex = 0;
-    });
-    if (photoPreviewController.hasClients) {
-      photoPreviewController.animateToPage(
-        0,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOut,
-      );
-    }
-    scheduleDraftSave();
-  }
-
-  Future<void> pickFeaturedFromLibrary() async {
-    try {
-      final file = await imagePicker.pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1600,
-        imageQuality: 82,
-      );
-      await setFeaturedPhoto(file);
-    } catch (error) {
-      showPhotoPickerError(error);
-    }
-  }
-
-  Future<void> takeFeaturedPhoto() async {
-    try {
-      final file = await imagePicker.pickImage(
-        source: ImageSource.camera,
-        maxWidth: 1600,
-        imageQuality: 82,
-      );
-      await setFeaturedPhoto(file);
-    } catch (error) {
-      showPhotoPickerError(error);
-    }
-  }
-
-  Future<void> showFeaturedPhotoPicker() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Choose from library'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                pickFeaturedFromLibrary();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('Take a photo'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                takeFeaturedPhoto();
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   String? validationMessageForStep(int step) {
     if (step == 1 && saleType == null) return 'Choose a sale type.';
     final schedule = buildDailySchedule();
@@ -7605,7 +7534,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       'Review your sale',
     ];
     const subtitles = [
-      'Choose the photo shoppers will see first.',
+      'Add up to 10 photos. The first one is the featured photo.',
       'Tell shoppers what they can expect.',
       'Help shoppers find the sale.',
       'Let shoppers know when to arrive.',
@@ -7686,11 +7615,13 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                 ),
               ],
             ),
-            const SizedBox(height: 6),
-            Text(
-              'The featured photo appears first. Browse with the arrows, thumbnails, or a swipe.',
-              style: TextStyle(color: mutedTextColor(context)),
-            ),
+            if (selectedPhotos.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'The featured photo appears first. Browse with the arrows, thumbnails, or a swipe.',
+                style: TextStyle(color: mutedTextColor(context)),
+              ),
+            ],
             const SizedBox(height: 12),
             Center(
               child: ConstrainedBox(
@@ -7708,19 +7639,28 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                     clipBehavior: Clip.antiAlias,
                     child: selectedPhotos.isEmpty
                         ? InkWell(
-                            onTap: showFeaturedPhotoPicker,
-                            child: const Column(
+                            key: const Key('add-photos-empty'),
+                            onTap: showPhotoPicker,
+                            child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(
+                                const Icon(
                                   Icons.add_photo_alternate_outlined,
                                   size: 48,
                                   color: buymourGreen,
                                 ),
-                                SizedBox(height: 10),
-                                Text(
-                                  'Add featured photo',
+                                const SizedBox(height: 10),
+                                const Text(
+                                  'Tap to add photos',
                                   style: TextStyle(fontWeight: FontWeight.w800),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'The first one you pick is the featured photo.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: mutedTextColor(context),
+                                  ),
                                 ),
                               ],
                             ),
@@ -7835,144 +7775,154 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             ),
             if (selectedPhotos.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (photoPreviewIndex == 0)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.star,
-                            size: 17,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                          const SizedBox(width: 6),
-                          const Text(
-                            'Featured photo',
-                            style: TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          final selected = selectedPhotos.removeAt(
-                            photoPreviewIndex,
+              // Fixed height so swiping between the featured photo and the
+              // others never shifts the thumbnails below.
+              SizedBox(
+                key: const Key('featured-photo-row'),
+                height: 48,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (photoPreviewIndex == 0)
+                      Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.star,
+                              size: 17,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            const Text(
+                              'Featured photo',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            final selected = selectedPhotos.removeAt(
+                              photoPreviewIndex,
+                            );
+                            selectedPhotos.insert(0, selected);
+                            photoPreviewIndex = 0;
+                          });
+                          photoPreviewController.animateToPage(
+                            0,
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOut,
                           );
-                          selectedPhotos.insert(0, selected);
-                          photoPreviewIndex = 0;
-                        });
-                        photoPreviewController.animateToPage(
-                          0,
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOut,
-                        );
-                        scheduleDraftSave();
-                      },
-                      icon: const Icon(Icons.star_outline, size: 18),
-                      label: const Text('Set as featured'),
-                    ),
-                ],
+                          scheduleDraftSave();
+                        },
+                        icon: const Icon(Icons.star_outline, size: 18),
+                        label: const Text('Set as featured'),
+                      ),
+                  ],
+                ),
               ),
             ],
-            const SizedBox(height: 18),
-            SizedBox(
-              height: 88,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 10),
-                    child: OutlinedButton(
-                      key: const Key('add-photo-tile'),
-                      onPressed: selectedPhotos.isEmpty
-                          ? showFeaturedPhotoPicker
-                          : showPhotoPicker,
-                      style: OutlinedButton.styleFrom(
-                        fixedSize: const Size(88, 88),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      child: const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.add_photo_alternate_outlined),
-                          SizedBox(height: 4),
-                          Text('Add'),
-                        ],
-                      ),
-                    ),
-                  ),
-                  for (var index = 0; index < selectedPhotos.length; index++)
+            if (selectedPhotos.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              SizedBox(
+                height: 88,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
                     Padding(
                       padding: const EdgeInsets.only(right: 10),
-                      child: SizedBox(
-                        width: 88,
-                        child: Stack(
-                          fit: StackFit.expand,
+                      child: OutlinedButton(
+                        key: const Key('add-photo-tile'),
+                        onPressed: showPhotoPicker,
+                        style: OutlinedButton.styleFrom(
+                          fixedSize: const Size(88, 88),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: const Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            InkWell(
-                              onTap: () => photoPreviewController.animateToPage(
-                                index,
-                                duration: const Duration(milliseconds: 220),
-                                curve: Curves.easeOut,
-                              ),
-                              borderRadius: BorderRadius.circular(14),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: photoPreviewIndex == index
-                                        ? Theme.of(context).colorScheme.primary
-                                        : Theme.of(
-                                            context,
-                                          ).colorScheme.outlineVariant,
-                                    width: photoPreviewIndex == index ? 3 : 1,
+                            Icon(Icons.add_photo_alternate_outlined),
+                            SizedBox(height: 4),
+                            Text('Add'),
+                          ],
+                        ),
+                      ),
+                    ),
+                    for (var index = 0; index < selectedPhotos.length; index++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: SizedBox(
+                          width: 88,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              InkWell(
+                                onTap: () =>
+                                    photoPreviewController.animateToPage(
+                                      index,
+                                      duration: const Duration(
+                                        milliseconds: 220,
+                                      ),
+                                      curve: Curves.easeOut,
+                                    ),
+                                borderRadius: BorderRadius.circular(14),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: photoPreviewIndex == index
+                                          ? Theme.of(
+                                              context,
+                                            ).colorScheme.primary
+                                          : Theme.of(
+                                              context,
+                                            ).colorScheme.outlineVariant,
+                                      width: photoPreviewIndex == index ? 3 : 1,
+                                    ),
+                                    borderRadius: BorderRadius.circular(14),
                                   ),
-                                  borderRadius: BorderRadius.circular(14),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: selectedPhotoImage(
+                                      selectedPhotos[index],
+                                    ),
+                                  ),
                                 ),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(11),
-                                  child: selectedPhotoImage(
-                                    selectedPhotos[index],
+                              ),
+                              if (index == 0)
+                                Align(
+                                  alignment: Alignment.bottomLeft,
+                                  child: Container(
+                                    margin: const EdgeInsets.all(5),
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xCC201D27),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.star,
+                                      color: Colors.white,
+                                      size: 14,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ),
-                            if (index == 0)
-                              Align(
-                                alignment: Alignment.bottomLeft,
-                                child: Container(
-                                  margin: const EdgeInsets.all(5),
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xCC201D27),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.star,
-                                    color: Colors.white,
-                                    size: 14,
-                                  ),
-                                ),
-                              ),
-                            Align(
-                              alignment: Alignment.topRight,
-                              child: Padding(
-                                padding: const EdgeInsets.all(4),
-                                child: IconButton.filled(
+                              // The visible circle sits in the corner; the 44px
+                              // touch area extends inward so it stays easy to hit.
+                              Positioned(
+                                top: 0,
+                                right: 0,
+                                child: _PhotoRemoveButton(
+                                  key: Key('remove-photo-$index'),
                                   onPressed: () {
                                     setState(() {
                                       selectedPhotos.removeAt(index);
@@ -7997,24 +7947,16 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                                         });
                                     scheduleDraftSave();
                                   },
-                                  icon: const Icon(Icons.close, size: 14),
-                                  style: IconButton.styleFrom(
-                                    minimumSize: const Size(28, 28),
-                                    fixedSize: const Size(28, 28),
-                                    backgroundColor: const Color(0xCC201D27),
-                                    foregroundColor: Colors.white,
-                                  ),
-                                  tooltip: 'Remove photo',
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -8445,17 +8387,19 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                     Row(
                       children: [
                         Expanded(
-                          child: OutlinedButton(
+                          child: _DayTimeButton(
+                            label: 'Opens',
+                            time: formatTime(hours.opens),
                             onPressed: () => pickDayTime(date, isOpening: true),
-                            child: Text('Opens ${formatTime(hours.opens)}'),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: OutlinedButton(
+                          child: _DayTimeButton(
+                            label: 'Closes',
+                            time: formatTime(hours.closes),
                             onPressed: () =>
                                 pickDayTime(date, isOpening: false),
-                            child: Text('Closes ${formatTime(hours.closes)}'),
                           ),
                         ),
                       ],
@@ -8780,6 +8724,95 @@ class _SalePostedSuccessDialogState extends State<_SalePostedSuccessDialog> {
   }
 }
 
+class _PhotoRemoveButton extends StatelessWidget {
+  const _PhotoRemoveButton({super.key, required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Remove photo',
+      child: Semantics(
+        button: true,
+        label: 'Remove photo',
+        excludeSemantics: true,
+        child: InkResponse(
+          onTap: onPressed,
+          radius: 22,
+          child: const SizedBox.square(
+            dimension: 44,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: EdgeInsets.all(4),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0xCC201D27),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.all(5),
+                    child: Icon(Icons.close, size: 14, color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A day's opening or closing time: a small label above a tinted button that
+/// shows only the time, so it fits on one line at phone width.
+class _DayTimeButton extends StatelessWidget {
+  const _DayTimeButton({
+    required this.label,
+    required this.time,
+    required this.onPressed,
+  });
+
+  final String label;
+  final String time;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: mutedTextColor(context),
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonal(
+              onPressed: onPressed,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                textStyle: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              child: Text(time, maxLines: 1),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class ReviewPhotoGallery extends StatefulWidget {
   const ReviewPhotoGallery({super.key, required this.photos});
 
@@ -8799,6 +8832,25 @@ class _ReviewPhotoGalleryState extends State<ReviewPhotoGallery> {
     super.dispose();
   }
 
+  void openPhotoViewer(int index) {
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close photo viewer',
+      barrierColor: Colors.black.withValues(alpha: .92),
+      transitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (context, _, _) => SalePhotoViewer(
+        photos: widget.photos,
+        initialIndex: index,
+        fallbackColor: buymourGreen,
+      ),
+      transitionBuilder: (context, animation, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        child: child,
+      ),
+    );
+  }
+
   void showPhoto(int index) {
     if (index < 0 || index >= widget.photos.length) return;
     controller.animateToPage(
@@ -8812,8 +8864,9 @@ class _ReviewPhotoGalleryState extends State<ReviewPhotoGallery> {
   Widget build(BuildContext context) {
     final hasMultiple = widget.photos.length > 1;
 
+    // Same frame as the published sale page, showing each whole photo.
     return AspectRatio(
-      aspectRatio: 16 / 9,
+      aspectRatio: 16 / 10,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
         child: Stack(
@@ -8823,8 +8876,17 @@ class _ReviewPhotoGalleryState extends State<ReviewPhotoGallery> {
               controller: controller,
               itemCount: widget.photos.length,
               onPageChanged: (index) => setState(() => currentIndex = index),
-              itemBuilder: (context, index) =>
-                  selectedPhotoImage(widget.photos[index]),
+              itemBuilder: (context, index) => Material(
+                color: buymourGreen.withValues(alpha: .08),
+                child: InkWell(
+                  key: ValueKey('review-photo-$index'),
+                  onTap: () => openPhotoViewer(index),
+                  child: selectedPhotoImage(
+                    widget.photos[index],
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
             ),
             if (hasMultiple) ...[
               Align(
