@@ -13,7 +13,9 @@ concurrency:
 jobs:
   build-and-upload:
     name: Build and upload iPhone beta
-    runs-on: macos-26
+    # Intel macOS 26 has the same Xcode 26 toolchain Apple requires, and
+    # more spare capacity than the Apple-silicon pool.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     env:
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
