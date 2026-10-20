@@ -127,7 +127,7 @@ jobs:
             --export-options-plist=ios/ExportOptions.plist
 
       - name: Preserve signed IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: buymour-ios-${{ github.run_number }}
           path: build/ios/ipa/*.ipa
