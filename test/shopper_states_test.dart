@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:buymour2/main.dart';
 import 'package:flutter/material.dart';
@@ -127,19 +128,60 @@ void main() {
 
     expect(theme.brightness, Brightness.dark);
     expect(theme.colorScheme.brightness, Brightness.dark);
-    expect(theme.scaffoldBackgroundColor, const Color(0xFF121016));
-    expect(theme.cardTheme.color, const Color(0xFF211E26));
+    expect(theme.scaffoldBackgroundColor, const Color(0xFF171512));
+    expect(theme.cardTheme.color, const Color(0xFF211E1A));
     final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
-    expect(cardShape.side.color, const Color(0xFF514A59));
+    expect(cardShape.side.color, const Color(0xFF433C35));
   });
 
   test('BuyMour cards remain distinct in light mode', () {
     final theme = buymourTheme(Brightness.light);
 
-    expect(theme.cardTheme.color, const Color(0xFFFFFFFF));
+    expect(theme.cardTheme.color, const Color(0xFFFFFCF7));
     final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
-    expect(cardShape.side.color, const Color(0xFFD5D0DE));
+    expect(cardShape.side.color, const Color(0xFFE3D9CC));
     expect(theme.cardTheme.color, isNot(theme.scaffoldBackgroundColor));
+  });
+
+  test('palette meets WCAG AA contrast in light and dark mode', () {
+    double contrast(Color a, Color b) {
+      final la = a.computeLuminance();
+      final lb = b.computeLuminance();
+      return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+    }
+
+    for (final brightness in Brightness.values) {
+      final theme = buymourTheme(brightness);
+      final scheme = theme.colorScheme;
+      final card = theme.cardTheme.color!;
+      final page = theme.scaffoldBackgroundColor;
+
+      expect(contrast(scheme.onPrimary, scheme.primary), greaterThan(4.5));
+      expect(contrast(scheme.primary, card), greaterThan(4.5));
+      expect(contrast(scheme.onSurfaceVariant, card), greaterThan(4.5));
+      expect(contrast(scheme.onSurfaceVariant, page), greaterThan(4.5));
+      expect(contrast(scheme.primary, page), greaterThan(4.5));
+      expect(contrast(scheme.outline, card), greaterThan(3));
+      for (final type in [
+        'Garage sale',
+        'Yard sale',
+        'Estate sale',
+        'Community sale',
+        'Moving sale',
+        'Church sale',
+        'Other',
+      ]) {
+        final color = mapMarkerColorForSaleType(type);
+        expect(contrast(color, card), greaterThan(3), reason: type);
+        expect(contrast(color, page), greaterThan(3), reason: type);
+        expect(contrast(Colors.white, color), greaterThan(3), reason: type);
+        final label = saleTypeTextColor(scheme, type);
+        final tint = saleTypeTintColor(scheme, type);
+        expect(contrast(label, card), greaterThan(4.5), reason: type);
+        expect(contrast(label, tint), greaterThan(4.5), reason: type);
+        expect(contrast(color, tint), greaterThan(3), reason: type);
+      }
+    }
   });
 
   testWidgets('sales list shows its loading state', (tester) async {
@@ -289,12 +331,21 @@ void main() {
   });
 
   test('map pin colors are stable and unknown types use the fallback', () {
-    expect(mapMarkerHueForSaleType('Garage sale'), BitmapDescriptor.hueViolet);
-    expect(mapMarkerHueForSaleType('Yard sale'), BitmapDescriptor.hueGreen);
-    expect(mapMarkerHueForSaleType('Estate sale'), BitmapDescriptor.hueOrange);
+    for (final type in [
+      'Garage sale',
+      'Yard sale',
+      'Estate sale',
+      'Community sale',
+      'Moving sale',
+      'Church sale',
+      'Other',
+    ]) {
+      final colorHue = HSVColor.fromColor(mapMarkerColorForSaleType(type)).hue;
+      expect(mapMarkerHueForSaleType(type), closeTo(colorHue, 3), reason: type);
+    }
     expect(
       mapMarkerHueForSaleType('Something new'),
-      BitmapDescriptor.hueYellow,
+      mapMarkerHueForSaleType('Other'),
     );
     expect(mapPinSaleType('Something new'), 'Other');
   });
@@ -455,7 +506,7 @@ void main() {
     expect(find.text('Get directions'), findsOneWidget);
   });
 
-  testWidgets('sales cards label the sale type with its custom symbol', (
+  testWidgets('sales cards label the sale type with a colored dot', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -470,9 +521,10 @@ void main() {
     );
 
     expect(find.text('Moving Sale'), findsOneWidget);
+    expect(find.byKey(const Key('sale-type-dot-Moving sale')), findsOneWidget);
     expect(
       find.byKey(const Key('sale-type-symbol-Moving sale')),
-      findsNWidgets(2),
+      findsOneWidget,
     );
   });
 
@@ -648,6 +700,7 @@ void main() {
         sales: [
           detailSale(
             id: 'mobile-1',
+            type: 'Other',
             photoUrls: const [
               'https://example.com/first.jpg',
               'https://example.com/second.jpg',
@@ -677,6 +730,16 @@ void main() {
       find.byKey(const Key('sale-card-photo-mobile-1')),
     );
     expect(type.bottom, lessThan(photo.top));
+    expect(photo.height, closeTo(photo.width, 3));
+    final chip = tester.getRect(
+      find
+          .descendant(
+            of: find.byKey(const Key('sale-card-type-mobile-1')),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect(chip.width, lessThan(photo.width * .75));
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.byTooltip('List view'));

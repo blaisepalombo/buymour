@@ -25,6 +25,12 @@ const buymourImageProxyUrl = String.fromEnvironment('BUYMOUR_IMAGE_PROXY_URL');
 const maxSalePhotos = 10;
 const maxSaleDescriptionLength = 2000;
 
+// Brand palette. Values are checked against WCAG 2.2 AA: text pairs reach
+// 4.5:1 and sale-type colors reach 3:1 on light and dark cards.
+const buymourGreen = Color(0xFF3D6B50);
+const buymourGreenDark = Color(0xFF9FCBAE);
+const buymourInk = Color(0xFF16201A);
+
 class PilotMeasurement {
   PilotMeasurement._();
 
@@ -85,19 +91,45 @@ class BuymourApp extends StatelessWidget {
 }
 
 ThemeData buymourTheme(Brightness brightness) {
-  const seed = Color(0xFF6C4CF1);
-  final colors = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
-  final cardColor = brightness == Brightness.light
-      ? const Color(0xFFFFFFFF)
-      : const Color(0xFF211E26);
-  final cardBorderColor = brightness == Brightness.light
-      ? const Color(0xFFD5D0DE)
-      : const Color(0xFF514A59);
+  final isLight = brightness == Brightness.light;
+  // Green is the accent only; surfaces and text stay warm cream neutrals.
+  final cardColor = isLight ? const Color(0xFFFFFCF7) : const Color(0xFF211E1A);
+  final cardBorderColor = isLight
+      ? const Color(0xFFE3D9CC)
+      : const Color(0xFF433C35);
+  final colors = ColorScheme.fromSeed(
+    seedColor: buymourGreen,
+    brightness: brightness,
+    primary: isLight ? buymourGreen : buymourGreenDark,
+    onPrimary: isLight ? Colors.white : const Color(0xFF0E2A1A),
+    surface: cardColor,
+    onSurface: isLight ? const Color(0xFF2B2520) : const Color(0xFFEDE7DF),
+    onSurfaceVariant: isLight
+        ? const Color(0xFF6B6158)
+        : const Color(0xFFB8AEA3),
+    outline: isLight ? const Color(0xFF8C8177) : const Color(0xFF8E847A),
+    outlineVariant: cardBorderColor,
+    surfaceContainerLowest: isLight
+        ? const Color(0xFFFFFFFF)
+        : const Color(0xFF12100E),
+    surfaceContainerLow: isLight
+        ? const Color(0xFFFAF6F0)
+        : const Color(0xFF1C1A17),
+    surfaceContainer: isLight
+        ? const Color(0xFFF2ECE3)
+        : const Color(0xFF25221E),
+    surfaceContainerHigh: isLight
+        ? const Color(0xFFEDE5DA)
+        : const Color(0xFF2E2A25),
+    surfaceContainerHighest: isLight
+        ? const Color(0xFFE7DED1)
+        : const Color(0xFF38332D),
+  );
   return ThemeData(
     colorScheme: colors,
-    scaffoldBackgroundColor: brightness == Brightness.light
-        ? const Color(0xFFF7F6FB)
-        : const Color(0xFF121016),
+    scaffoldBackgroundColor: isLight
+        ? const Color(0xFFF6F1EA)
+        : const Color(0xFF171512),
     cardTheme: CardThemeData(
       color: cardColor,
       elevation: 0,
@@ -116,6 +148,11 @@ ThemeData buymourTheme(Brightness brightness) {
 
 Color mutedTextColor(BuildContext context) =>
     Theme.of(context).colorScheme.onSurfaceVariant;
+
+Color successColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.light
+    ? const Color(0xFF2E6B47)
+    : const Color(0xFF8FCB9F);
 
 class SaleDayHours {
   const SaleDayHours({required this.startsAt, required this.endsAt});
@@ -458,7 +495,7 @@ class Sale {
       time: data['timeLabel'] as String,
       description: data['description'] as String,
       categories: List<String>.from(data['categories'] as List),
-      color: const Color(0xFF6C4CF1),
+      color: buymourGreen,
       pinAlignment: Alignment(pinX, pinY),
       type: data['type'] as String? ?? 'Garage sale',
       status: data['status'] as String? ?? 'active',
@@ -2785,6 +2822,18 @@ String mapPinSaleType(String saleType) {
   );
 }
 
+/// Sale-type colors are tuned for icons (3:1). Text needs 4.5:1, so labels
+/// blend the type color toward the theme's text color.
+Color saleTypeTextColor(ColorScheme scheme, String saleType) =>
+    Color.lerp(mapMarkerColorForSaleType(saleType), scheme.onSurface, .4)!;
+
+/// Soft tint of a sale type over the card surface, for chips and placeholders.
+Color saleTypeTintColor(ColorScheme scheme, String saleType) =>
+    Color.alphaBlend(
+      mapMarkerColorForSaleType(saleType).withValues(alpha: .14),
+      scheme.surface,
+    );
+
 String saleTypeDisplayLabel(String saleType) {
   final normalized = mapPinSaleType(saleType);
   if (!normalized.endsWith(' sale')) return normalized;
@@ -2793,25 +2842,25 @@ String saleTypeDisplayLabel(String saleType) {
 
 double mapMarkerHueForSaleType(String saleType) {
   return switch (mapPinSaleType(saleType)) {
-    'Garage sale' => BitmapDescriptor.hueViolet,
-    'Yard sale' => BitmapDescriptor.hueGreen,
-    'Estate sale' => BitmapDescriptor.hueOrange,
-    'Community sale' => BitmapDescriptor.hueAzure,
-    'Moving sale' => BitmapDescriptor.hueRose,
-    'Church sale' => BitmapDescriptor.hueCyan,
-    _ => BitmapDescriptor.hueYellow,
+    'Garage sale' => 264.0,
+    'Yard sale' => 93.0,
+    'Estate sale' => 27.0,
+    'Community sale' => 212.0,
+    'Moving sale' => 340.0,
+    'Church sale' => 178.0,
+    _ => 45.0,
   };
 }
 
 Color mapMarkerColorForSaleType(String saleType) {
   return switch (mapPinSaleType(saleType)) {
-    'Garage sale' => const Color(0xFF7B45C7),
-    'Yard sale' => const Color(0xFF32A852),
-    'Estate sale' => const Color(0xFFF28C28),
-    'Community sale' => const Color(0xFF2389DA),
-    'Moving sale' => const Color(0xFFE64A8B),
-    'Church sale' => const Color(0xFF19A7AE),
-    _ => const Color(0xFFE0B51B),
+    'Garage sale' => const Color(0xFF8467B0),
+    'Yard sale' => const Color(0xFF5F8A3E),
+    'Estate sale' => const Color(0xFFB8733A),
+    'Community sale' => const Color(0xFF4A7DB5),
+    'Moving sale' => const Color(0xFFB85E7C),
+    'Church sale' => const Color(0xFF2E8582),
+    _ => const Color(0xFF9A8130),
   };
 }
 
@@ -3059,7 +3108,7 @@ Future<BitmapDescriptor> createMapMarkerIcon(
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xFF241F2B)
+        ..color = buymourInk
         ..style = PaintingStyle.stroke
         ..strokeWidth = 9,
     );
@@ -3158,7 +3207,7 @@ class _MapPinLegend extends StatelessWidget {
                   if (hasSelection)
                     const _MapPinLegendRow(
                       label: 'Outline = selected',
-                      color: Color(0xFF241F2B),
+                      color: buymourInk,
                       icon: Icons.radio_button_checked,
                     ),
                 ],
@@ -3247,10 +3296,13 @@ class _MapSalePreviewCard extends StatelessWidget {
                     height: 82,
                     child: sale.photoUrls.isEmpty
                         ? ColoredBox(
-                            color: sale.color.withValues(alpha: .15),
+                            color: saleTypeTintColor(
+                              Theme.of(context).colorScheme,
+                              sale.type,
+                            ),
                             child: Icon(
                               Icons.sell,
-                              color: sale.color,
+                              color: mapMarkerColorForSaleType(sale.type),
                               size: 34,
                             ),
                           )
@@ -3261,10 +3313,13 @@ class _MapSalePreviewCard extends StatelessWidget {
                             webHtmlElementStrategy:
                                 WebHtmlElementStrategy.prefer,
                             errorBuilder: (_, _, _) => ColoredBox(
-                              color: sale.color.withValues(alpha: .15),
+                              color: saleTypeTintColor(
+                                Theme.of(context).colorScheme,
+                                sale.type,
+                              ),
                               child: Icon(
                                 Icons.broken_image_outlined,
-                                color: sale.color,
+                                color: mapMarkerColorForSaleType(sale.type),
                                 size: 32,
                               ),
                             ),
@@ -3875,6 +3930,21 @@ class _SalesListScreenState extends State<SalesListScreen> {
 
                 final isCompactGrid = constraints.maxWidth < 700;
                 final columnCount = constraints.maxWidth >= 1100 ? 3 : 2;
+                final tileWidth =
+                    (math.min(constraints.maxWidth, 1280) -
+                        40 -
+                        16 * (columnCount - 1)) /
+                    columnCount;
+                // Phone tiles keep a square photo: photo side plus the
+                // card padding, type chip, gaps, and details below it.
+                final compactTileHeight =
+                    (tileWidth - 20) +
+                    20 +
+                    MediaQuery.textScalerOf(context).scale(12) * 1.2 +
+                    4 +
+                    8 +
+                    10 +
+                    76;
                 return Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1280),
@@ -3889,7 +3959,9 @@ class _SalesListScreenState extends State<SalesListScreen> {
                                   crossAxisCount: columnCount,
                                   crossAxisSpacing: 16,
                                   mainAxisSpacing: 16,
-                                  mainAxisExtent: isCompactGrid ? 304 : 360,
+                                  mainAxisExtent: isCompactGrid
+                                      ? compactTileHeight
+                                      : 360,
                                 ),
                             delegate: SliverChildBuilderDelegate((
                               context,
@@ -4556,8 +4628,8 @@ class MyListingCard extends StatelessWidget {
     final statusColor = ended
         ? mutedTextColor(context)
         : active
-        ? const Color(0xFF287A50)
-        : Theme.of(context).colorScheme.primary;
+        ? successColor(context)
+        : Theme.of(context).colorScheme.tertiary;
 
     return Card(
       margin: EdgeInsets.zero,
@@ -4926,7 +4998,10 @@ class _SaleCardFeaturedPhoto extends StatelessWidget {
       ),
       child: photo == null
           ? ColoredBox(
-              color: sale.color.withValues(alpha: .15),
+              color: saleTypeTintColor(
+                Theme.of(context).colorScheme,
+                sale.type,
+              ),
               child: Center(
                 child: SaleTypeSymbol(
                   saleType: sale.type,
@@ -4940,11 +5015,15 @@ class _SaleCardFeaturedPhoto extends StatelessWidget {
               width: double.infinity,
               height: double.infinity,
               fit: BoxFit.cover,
+              webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
               errorBuilder: (_, _, _) => ColoredBox(
-                color: sale.color.withValues(alpha: .15),
+                color: saleTypeTintColor(
+                  Theme.of(context).colorScheme,
+                  sale.type,
+                ),
                 child: Icon(
                   Icons.broken_image_outlined,
-                  color: sale.color,
+                  color: mapMarkerColorForSaleType(sale.type),
                   size: 34,
                 ),
               ),
@@ -5006,7 +5085,10 @@ class _SaleCardPhotoCarouselState extends State<_SaleCardPhotoCarousel> {
       ),
       child: photos.isEmpty
           ? ColoredBox(
-              color: widget.sale.color.withValues(alpha: .15),
+              color: saleTypeTintColor(
+                Theme.of(context).colorScheme,
+                widget.sale.type,
+              ),
               child: Center(
                 child: SaleTypeSymbol(
                   saleType: widget.sale.type,
@@ -5027,10 +5109,13 @@ class _SaleCardPhotoCarouselState extends State<_SaleCardPhotoCarousel> {
                     fit: BoxFit.cover,
                     webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
                     errorBuilder: (_, _, _) => ColoredBox(
-                      color: widget.sale.color.withValues(alpha: .15),
+                      color: saleTypeTintColor(
+                        Theme.of(context).colorScheme,
+                        widget.sale.type,
+                      ),
                       child: Icon(
                         Icons.broken_image_outlined,
-                        color: widget.sale.color,
+                        color: mapMarkerColorForSaleType(widget.sale.type),
                         size: 34,
                       ),
                     ),
@@ -5133,29 +5218,50 @@ class SaleTypeLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = mapMarkerColorForSaleType(saleType);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SaleTypeSymbol(
-          saleType: saleType,
-          color: color,
-          size: compact ? 15 : 18,
+    final scheme = Theme.of(context).colorScheme;
+    final dotSize = compact ? 7.0 : 8.0;
+    // Hug the label even when a parent column stretches its children.
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      widthFactor: 1,
+      heightFactor: 1,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 8 : 10,
+          vertical: compact ? 2 : 4,
         ),
-        const SizedBox(width: 5),
-        Flexible(
-          child: Text(
-            saleTypeDisplayLabel(saleType),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: color,
-              fontSize: fontSize ?? (compact ? 12 : 14),
-              fontWeight: FontWeight.w700,
+        decoration: BoxDecoration(
+          color: saleTypeTintColor(scheme, saleType),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              key: Key('sale-type-dot-${mapPinSaleType(saleType)}'),
+              width: dotSize,
+              height: dotSize,
+              decoration: BoxDecoration(
+                color: mapMarkerColorForSaleType(saleType),
+                shape: BoxShape.circle,
+              ),
             ),
-          ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                saleTypeDisplayLabel(saleType),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: saleTypeTextColor(scheme, saleType),
+                  fontSize: fontSize ?? (compact ? 12 : 14),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -6408,7 +6514,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       time: formatSaleScheduleSummary(schedule),
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
-      color: const Color(0xFF6C4CF1),
+      color: buymourGreen,
       pinAlignment: Alignment.center,
       type: saleType ?? 'Other',
       status: widget.initialSale?.status ?? 'active',
@@ -7314,7 +7420,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       time: formatSaleScheduleSummary(schedule),
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
-      color: const Color(0xFF6C4CF1),
+      color: buymourGreen,
       pinAlignment: Alignment(
         ((titleLength % 7) - 3) / 4,
         ((titleLength % 5) - 2) / 3,
@@ -7503,7 +7609,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                                 Icon(
                                   Icons.add_photo_alternate_outlined,
                                   size: 48,
-                                  color: Color(0xFF6C4CF1),
+                                  color: buymourGreen,
                                 ),
                                 SizedBox(height: 10),
                                 Text(
@@ -7989,7 +8095,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                       hasPin
                           ? Icons.location_on
                           : Icons.add_location_alt_outlined,
-                      color: hasPin ? const Color(0xFF247A45) : null,
+                      color: hasPin ? successColor(context) : null,
                     ),
                   )
                 : null,
@@ -8071,10 +8177,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               ? Row(
                   key: const ValueKey('pin-placed'),
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.check_circle,
                       size: 18,
-                      color: Color(0xFF247A45),
+                      color: successColor(context),
                     ),
                     const SizedBox(width: 7),
                     Expanded(
@@ -8082,8 +8188,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                         pinWasAutomatic
                             ? 'Pin placed automatically'
                             : 'Pin location confirmed',
-                        style: const TextStyle(
-                          color: Color(0xFF247A45),
+                        style: TextStyle(
+                          color: successColor(context),
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -8665,7 +8771,7 @@ class _ReviewPhotoGalleryState extends State<ReviewPhotoGallery> {
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xCC6C4CF1),
+                  color: buymourGreen.withValues(alpha: .85),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Text(
@@ -8724,9 +8830,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                 Marker(
                   markerId: const MarkerId('selected-sale-location'),
                   position: selectedLocation,
-                  icon: BitmapDescriptor.defaultMarkerWithHue(
-                    BitmapDescriptor.hueViolet,
-                  ),
+                  icon: BitmapDescriptor.defaultMarkerWithHue(145),
                 ),
               },
               mapToolbarEnabled: false,
@@ -8776,7 +8880,7 @@ class FormSectionTitle extends StatelessWidget {
           const SizedBox(height: 3),
           Text(
             subtitle,
-            style: const TextStyle(color: Color(0xFF716D79), height: 1.3),
+            style: TextStyle(color: mutedTextColor(context), height: 1.3),
           ),
         ],
       ),
