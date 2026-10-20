@@ -528,7 +528,7 @@ void main() {
     test('requires a featured photo', () {
       expect(
         validate(step: 0, photoCount: 0),
-        'Add a featured photo before continuing.',
+        'Add at least one photo before continuing.',
       );
     });
 

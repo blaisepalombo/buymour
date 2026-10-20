@@ -226,7 +226,9 @@ void main() {
       find.textContaining("The first day's hours are copied to every day"),
       findsOneWidget,
     );
-    expect(find.textContaining('Opens '), findsNWidgets(2));
-    expect(find.textContaining('Closes '), findsNWidgets(2));
+    expect(find.text('Opens'), findsNWidgets(2));
+    expect(find.text('Closes'), findsNWidgets(2));
+    expect(find.text('9:00 AM'), findsOneWidget);
+    expect(find.text('1:00 PM'), findsOneWidget);
   });
 }

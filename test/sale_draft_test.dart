@@ -597,4 +597,115 @@ void main() {
     expect(tester.widget<FilterChip>(chip).showCheckmark, isFalse);
     expect(tester.getSize(chip).width, widthBefore);
   });
+
+  testWidgets('remove buttons sit in the thumbnail corner with a full touch '
+      'area', (tester) async {
+    await tester.pumpWidget(
+      buildPostForm(draft: buildDraft(currentStep: 0, photoCount: 2)),
+    );
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const Key('remove-photo-0'));
+    final buttonRect = tester.getRect(button);
+    final thumbnail = tester.getRect(
+      find.ancestor(of: button, matching: find.byType(Stack)).first,
+    );
+    final circle = tester.getRect(
+      find.descendant(of: button, matching: find.byType(DecoratedBox)),
+    );
+
+    expect(buttonRect.width, greaterThanOrEqualTo(44));
+    expect(buttonRect.height, greaterThanOrEqualTo(44));
+    expect(thumbnail.right - circle.right, lessThanOrEqualTo(4));
+    expect(circle.top - thumbnail.top, lessThanOrEqualTo(4));
+  });
+
+  testWidgets('browsing photos keeps the thumbnails in place', (tester) async {
+    await tester.pumpWidget(
+      buildPostForm(draft: buildDraft(currentStep: 0, photoCount: 2)),
+    );
+    await tester.pumpAndSettle();
+
+    final addTile = find.byKey(const Key('add-photo-tile'));
+    final row = find.byKey(const Key('featured-photo-row'));
+    expect(find.text('Featured photo'), findsOneWidget);
+    final rowHeight = tester.getSize(row).height;
+
+    await tester.ensureVisible(find.byTooltip('Next photo'));
+    await tester.pumpAndSettle();
+    final tileTopVisible = tester.getTopLeft(addTile).dy;
+    await tester.tap(find.byTooltip('Next photo'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Set as featured'), findsOneWidget);
+    expect(tester.getSize(row).height, rowHeight);
+    expect(tester.getTopLeft(addTile).dy, tileTopVisible);
+  });
+
+  testWidgets('schedule time buttons show only the time under a label', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildPostForm(draft: buildDraft(currentStep: 3)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Opens'), findsOneWidget);
+    expect(find.text('Closes'), findsOneWidget);
+    final opens = find.widgetWithText(FilledButton, '8:00 AM');
+    final closes = find.widgetWithText(FilledButton, '2:00 PM');
+    expect(opens, findsOneWidget);
+    expect(closes, findsOneWidget);
+    expect(tester.getSize(opens).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.widget<Text>(find.text('8:00 AM')).maxLines,
+      1,
+      reason: 'times must not wrap at phone width',
+    );
+  });
+
+  testWidgets('review photos open the full-screen viewer', (tester) async {
+    await tester.pumpWidget(
+      buildPostForm(draft: buildDraft(currentStep: 4, photoCount: 2)),
+    );
+    await tester.pumpAndSettle();
+
+    final reviewPhoto = find.byKey(const ValueKey('review-photo-0'));
+    expect(
+      tester
+          .widget<Image>(
+            find.descendant(of: reviewPhoto, matching: find.byType(Image)),
+          )
+          .fit,
+      BoxFit.contain,
+    );
+
+    await tester.tap(reviewPhoto);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('full-screen-photo-0')), findsOneWidget);
+  });
+
+  testWidgets('the empty photo box opens the multi-photo picker', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      buildPostForm(draft: buildDraft(currentStep: 0, photoCount: 0)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tap to add photos'), findsOneWidget);
+    expect(find.textContaining('first one you pick'), findsOneWidget);
+    expect(
+      find.byKey(const Key('add-photo-tile')),
+      findsNothing,
+      reason: 'with no photos, the big box is the only way to add them',
+    );
+
+    await tester.ensureVisible(find.text('Tap to add photos'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tap to add photos'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choose from library'), findsOneWidget);
+    expect(find.text('Take a photo'), findsOneWidget);
+  });
 }
