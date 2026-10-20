@@ -162,6 +162,22 @@ void main() {
       expect(contrast(scheme.onSurfaceVariant, page), greaterThan(4.5));
       expect(contrast(scheme.primary, page), greaterThan(4.5));
       expect(contrast(scheme.outline, card), greaterThan(3));
+
+      const selected = {WidgetState.selected};
+      final picker = theme.timePickerTheme;
+      final periodFill = picker.dayPeriodColor!;
+      final periodText = picker.dayPeriodTextColor!;
+      expect(
+        (periodFill as WidgetStateColor).resolve(selected),
+        scheme.primary,
+      );
+      expect(
+        contrast(
+          (periodText as WidgetStateColor).resolve(selected),
+          periodFill.resolve(selected),
+        ),
+        greaterThan(4.5),
+      );
       for (final type in [
         'Garage sale',
         'Yard sale',

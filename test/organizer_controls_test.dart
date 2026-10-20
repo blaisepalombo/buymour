@@ -223,7 +223,7 @@ void main() {
     expect(find.text('Sale dates'), findsOneWidget);
     expect(find.text('Daily hours'), findsOneWidget);
     expect(
-      find.textContaining('New days start with the same hours'),
+      find.textContaining("The first day's hours are copied to every day"),
       findsOneWidget,
     );
     expect(find.textContaining('Opens '), findsNWidgets(2));
