@@ -543,4 +543,58 @@ void main() {
     await tester.pumpAndSettle();
     expect(discarded, isTrue);
   });
+
+  testWidgets('each posting step opens scrolled to the top', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(430, 600);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      buildPostForm(draft: buildDraft(currentStep: 0, photoCount: 3)),
+    );
+    await tester.pumpAndSettle();
+
+    ScrollPosition formPosition() => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byWidgetPredicate(
+                  (widget) => widget is ListView && widget.controller != null,
+                ),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+
+    formPosition().jumpTo(formPosition().maxScrollExtent);
+    await tester.pump();
+    expect(formPosition().pixels, greaterThan(0));
+
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(formPosition().pixels, 0);
+  });
+
+  testWidgets('selecting a category tag does not resize it', (tester) async {
+    await tester.pumpWidget(buildPostForm(draft: buildDraft(currentStep: 1)));
+    await tester.pumpAndSettle();
+
+    final unselected = tester
+        .widgetList<FilterChip>(find.byType(FilterChip))
+        .firstWhere((chip) => !chip.selected);
+    final label = (unselected.label as Text).data!;
+    final chip = find.widgetWithText(FilterChip, label);
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    final widthBefore = tester.getSize(chip).width;
+
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<FilterChip>(chip).selected, isTrue);
+    expect(tester.widget<FilterChip>(chip).showCheckmark, isFalse);
+    expect(tester.getSize(chip).width, widthBefore);
+  });
 }

@@ -394,24 +394,69 @@ void main() {
       );
     });
 
-    test('changing one day leaves the other days unchanged', () {
+    group('day hours', () {
       final tuesday = DateTime(2026, 10, 13);
       final wednesday = DateTime(2026, 10, 14);
+      final thursday = DateTime(2026, 10, 15);
       const originalHours = (
         opens: TimeOfDay(hour: 9, minute: 0),
         closes: TimeOfDay(hour: 17, minute: 0),
       );
-      final updated = updateOneSaleDayHours(
-        {tuesday: originalHours, wednesday: originalHours},
-        tuesday,
-        const (
-          opens: TimeOfDay(hour: 10, minute: 0),
-          closes: TimeOfDay(hour: 16, minute: 0),
-        ),
+      const newHours = (
+        opens: TimeOfDay(hour: 10, minute: 0),
+        closes: TimeOfDay(hour: 16, minute: 0),
+      );
+      const customHours = (
+        opens: TimeOfDay(hour: 12, minute: 0),
+        closes: TimeOfDay(hour: 15, minute: 0),
       );
 
-      expect(updated[tuesday]!.opens, const TimeOfDay(hour: 10, minute: 0));
-      expect(updated[wednesday], originalHours);
+      test('changing the first day sets every day to its hours', () {
+        final updated = updateSaleDayHours(
+          {
+            tuesday: originalHours,
+            wednesday: originalHours,
+            thursday: originalHours,
+          },
+          tuesday,
+          newHours,
+          firstDay: tuesday,
+          laterDaysCustomized: false,
+        );
+
+        expect(updated.values, everyElement(newHours));
+      });
+
+      test('changing a later day leaves the other days unchanged', () {
+        final updated = updateSaleDayHours(
+          {tuesday: originalHours, wednesday: originalHours},
+          wednesday,
+          newHours,
+          firstDay: tuesday,
+          laterDaysCustomized: false,
+        );
+
+        expect(updated[tuesday], originalHours);
+        expect(updated[wednesday], newHours);
+      });
+
+      test('after a later day changes, the first day changes alone', () {
+        final updated = updateSaleDayHours(
+          {
+            tuesday: originalHours,
+            wednesday: customHours,
+            thursday: originalHours,
+          },
+          tuesday,
+          newHours,
+          firstDay: tuesday,
+          laterDaysCustomized: true,
+        );
+
+        expect(updated[tuesday], newHours);
+        expect(updated[wednesday], customHours);
+        expect(updated[thursday], originalHours);
+      });
     });
 
     test('keeps separate lines when a day has different hours', () {

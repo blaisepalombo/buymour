@@ -144,6 +144,21 @@ ThemeData buymourTheme(Brightness brightness) {
       backgroundColor: colors.surfaceContainer,
       indicatorColor: colors.secondaryContainer,
     ),
+    // Selected AM/PM matches the dial's green rather than the generated
+    // tertiary color, which reads as an unrelated blue.
+    timePickerTheme: TimePickerThemeData(
+      dayPeriodColor: WidgetStateColor.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? colors.primary
+            : Colors.transparent,
+      ),
+      dayPeriodTextColor: WidgetStateColor.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? colors.onPrimary
+            : colors.onSurfaceVariant,
+      ),
+      dayPeriodBorderSide: BorderSide(color: colors.outline),
+    ),
     pageTransitionsTheme: buymourPageTransitionsTheme,
     useMaterial3: true,
   );
@@ -178,11 +193,21 @@ class SaleDayHours {
 
 typedef EditableSaleDayHours = ({TimeOfDay opens, TimeOfDay closes});
 
-Map<DateTime, EditableSaleDayHours> updateOneSaleDayHours(
+/// Updates one day's hours. Until any later day has been changed, changing
+/// the first day sets every day to the same hours; after that, each day is
+/// independent.
+Map<DateTime, EditableSaleDayHours> updateSaleDayHours(
   Map<DateTime, EditableSaleDayHours> current,
   DateTime date,
-  EditableSaleDayHours updated,
-) => {...current, date: updated};
+  EditableSaleDayHours updated, {
+  required DateTime firstDay,
+  required bool laterDaysCustomized,
+}) {
+  if (date != firstDay || laterDaysCustomized) {
+    return {...current, date: updated};
+  }
+  return {for (final day in current.keys) day: updated};
+}
 
 DateTime dateOnly(DateTime value) =>
     DateTime(value.year, value.month, value.day);
@@ -6331,6 +6356,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   final imagePicker = ImagePicker();
   final selectedPhotos = <SelectedPhoto>[];
   final photoPreviewController = PageController();
+  final formScrollController = ScrollController();
 
   String? saleType;
   bool posting = false;
@@ -6495,6 +6521,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     descriptionController.dispose();
     customCategoryController.dispose();
     photoPreviewController.dispose();
+    formScrollController.dispose();
     super.dispose();
   }
 
@@ -6922,11 +6949,19 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       final updated = isOpening
           ? (opens: picked, closes: hours.closes)
           : (opens: hours.opens, closes: picked);
-      final nextHours = updateOneSaleDayHours(dayHours, date, updated);
+      final firstDay = startDate ?? date;
+      final nextHours = updateSaleDayHours(
+        dayHours,
+        date,
+        updated,
+        firstDay: firstDay,
+        laterDaysCustomized: hasCustomizedDailyHours,
+      );
       dayHours
         ..clear()
         ..addAll(nextHours);
-      hasCustomizedDailyHours = true;
+      // Only editing a later day ends copying from the first day.
+      if (date != firstDay) hasCustomizedDailyHours = true;
     });
     scheduleDraftSave();
     scheduleEarlyDuplicateCheck();
@@ -7300,6 +7335,15 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     return schedule;
   }
 
+  /// Shows a step from its top. All steps share one scroll view, so without
+  /// this the next step would open at the previous step's scroll offset.
+  void showStep(int step) {
+    setState(() => currentStep = step);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (formScrollController.hasClients) formScrollController.jumpTo(0);
+    });
+  }
+
   void continueToNextStep() {
     final message = validationMessageForStep(currentStep);
     if (message != null) {
@@ -7308,14 +7352,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       ).showSnackBar(SnackBar(content: Text(message)));
       return;
     }
-    setState(() => currentStep++);
+    showStep(currentStep + 1);
     scheduleDraftSave();
     scheduleEarlyDuplicateCheck(immediate: true);
   }
 
   void returnToPreviousStep() {
     if (currentStep > 0) {
-      setState(() => currentStep--);
+      showStep(currentStep - 1);
       scheduleDraftSave();
     }
   }
@@ -7449,7 +7493,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     for (var step = 0; step < 4; step++) {
       final message = validationMessageForStep(step);
       if (message != null) {
-        setState(() => currentStep = step);
+        showStep(step);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(message)));
@@ -7610,9 +7654,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   Widget buildPhotosStep() {
+    // Match the preview's width so the heading, preview, and thumbnail row
+    // share one left edge on wide screens.
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
+        constraints: const BoxConstraints(maxWidth: 640),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -8067,6 +8113,15 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               return FilterChip(
                 label: Text(category),
                 selected: selected,
+                // A checkmark would widen the chip and shift its neighbors;
+                // the green fill marks the selection instead.
+                showCheckmark: false,
+                selectedColor: Theme.of(context).colorScheme.primary,
+                labelStyle: TextStyle(
+                  color: selected
+                      ? Theme.of(context).colorScheme.onPrimary
+                      : Theme.of(context).colorScheme.onSurface,
+                ),
                 onSelected: (value) {
                   setState(() {
                     if (value) {
@@ -8083,6 +8138,12 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               (category) => InputChip(
                 label: Text(category),
                 selected: true,
+                showCheckmark: false,
+                selectedColor: Theme.of(context).colorScheme.primary,
+                labelStyle: TextStyle(
+                  color: Theme.of(context).colorScheme.onPrimary,
+                ),
+                deleteIconColor: Theme.of(context).colorScheme.onPrimary,
                 onDeleted: () {
                   setState(() => customCategories.remove(category));
                   scheduleDraftSave();
@@ -8412,8 +8473,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               const SizedBox(width: 12),
               const Expanded(
                 child: Text(
-                  'New days start with the same hours. Adjust any day below without '
-                  'changing the others. The listing disappears after the final closing time.',
+                  "The first day's hours are copied to every day. Changing "
+                  'another day only changes that day. After the final day, the '
+                  'listing is automatically hidden from shoppers.',
                 ),
               ),
             ],
@@ -8515,6 +8577,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       body: Form(
         key: formKey,
         child: ListView(
+          controller: formScrollController,
           padding: const EdgeInsets.fromLTRB(18, 4, 18, 32),
           children: [
             Center(
