@@ -1,0 +1,492 @@
+/* Light, paper-and-ink palette drawn from the app theme. Text pairs meet
+   WCAG AA: 4.5:1 for body text, 3:1 for large text and UI edges. */
+:root {
+  --paper: #F4EEE4;
+  --paper-deep: #EBE2D4;
+  --card: #FFFCF7;
+  --ink: #221D19;
+  --ink-soft: #5E554D;
+  --rule: #D9CDBC;
+  --green: #3D6B50;
+  --green-deep: #2F5640;
+  --cardboard: #D6B27A;
+  --cardboard-edge: #B98F55;
+  --display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --marker: "Permanent Marker", "Comic Sans MS", cursive;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+a {
+  color: var(--green-deep);
+  text-underline-offset: 3px;
+}
+
+a:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 3px;
+}
+
+.wrap {
+  width: min(1100px, 100% - 40px);
+  margin-inline: auto;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  padding: 8px 12px;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.skip-link:focus {
+  left: 8px;
+  z-index: 10;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+
+/* Header: a plain wordmark and text links. */
+.site-header {
+  border-bottom: 1px solid var(--rule);
+}
+
+.header-inner {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 0 16px;
+}
+
+.wordmark {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.6rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.site-header nav {
+  display: flex;
+  gap: 22px;
+}
+
+.site-header nav a {
+  color: var(--ink-soft);
+  text-decoration: none;
+  font-weight: 600;
+  padding: 6px 0;
+}
+
+.site-header nav a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+@media (max-width: 520px) {
+  .site-header nav a:not(:last-child) {
+    display: none;
+  }
+}
+
+/* Hero: big left-aligned serif and one screenshot with a yard sign. */
+.hero {
+  padding: 72px 0 96px;
+  /* The tilted sign may overhang the screenshot; never let it widen the page. */
+  overflow-x: clip;
+}
+
+.hero-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
+  gap: 56px;
+  align-items: center;
+}
+
+h1 {
+  font-size: clamp(2.6rem, 6.4vw, 4.9rem);
+  font-variation-settings: "opsz" 144;
+  max-width: 12ch;
+}
+
+.lede {
+  margin: 26px 0 32px;
+  max-width: 31rem;
+  font-size: 1.25rem;
+  color: var(--ink-soft);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 20px;
+  margin: 0;
+}
+
+.button {
+  display: inline-block;
+  padding: 14px 24px;
+  background: var(--green);
+  color: #FFFFFF;
+  font-weight: 700;
+  text-decoration: none;
+  border-radius: 6px;
+  box-shadow: 0 3px 0 var(--green-deep);
+  transition: transform 100ms ease-out, box-shadow 100ms ease-out;
+}
+
+.button:hover {
+  background: var(--green-deep);
+}
+
+.button:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--green-deep);
+}
+
+.hero-note {
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.hero-visual {
+  position: relative;
+  justify-self: center;
+  width: min(300px, 100%);
+}
+
+.shot {
+  border-radius: 26px;
+  border: 7px solid #1E1A17;
+  background: #1E1A17;
+  box-shadow: 0 24px 48px -20px rgba(34, 29, 25, 0.45);
+}
+
+.shot-hero {
+  transform: rotate(2deg);
+}
+
+/* A cardboard yard-sale sign, the one hand-made element on the page. */
+.sign {
+  position: absolute;
+  left: -84px;
+  bottom: 70px;
+  margin: 0;
+  padding: 12px 18px 10px;
+  background: var(--cardboard);
+  border: 2px solid var(--cardboard-edge);
+  border-radius: 3px;
+  transform: rotate(-6deg);
+  font-family: var(--marker);
+  font-size: 1.7rem;
+  line-height: 1.05;
+  color: #1D1916;
+  text-transform: uppercase;
+  box-shadow: 0 10px 18px -10px rgba(34, 29, 25, 0.6);
+}
+
+.sign span {
+  display: block;
+  font-size: 1.15rem;
+  text-transform: none;
+}
+
+@media (max-width: 860px) {
+  .hero {
+    padding: 48px 0 72px;
+  }
+
+  .hero-inner {
+    grid-template-columns: 1fr;
+  }
+
+  .sign {
+    left: -24px;
+    bottom: 40px;
+    font-size: 1.4rem;
+  }
+}
+
+/* Shoppers: numbered steps that alternate sides. */
+.shoppers {
+  padding: 96px 0;
+  background: var(--card);
+  border-block: 1px solid var(--rule);
+}
+
+h2 {
+  font-size: clamp(2rem, 4.4vw, 3.2rem);
+  font-variation-settings: "opsz" 144;
+  max-width: 18ch;
+}
+
+.steps {
+  max-width: 860px;
+  list-style: none;
+  margin: 56px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 72px;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 48px;
+  align-items: center;
+}
+
+.step-flip {
+  grid-template-columns: 240px minmax(0, 1fr);
+}
+
+.step-flip .step-text {
+  order: 2;
+}
+
+.step-text {
+  max-width: 30rem;
+}
+
+.step-number {
+  display: block;
+  font-family: var(--display);
+  font-size: 4.5rem;
+  line-height: 1;
+  color: var(--green);
+}
+
+.step h3 {
+  margin: 6px 0 12px;
+  font-size: 1.8rem;
+}
+
+.step p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+}
+
+@media (max-width: 720px) {
+  .step,
+  .step-flip {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+
+  .step-flip .step-text {
+    order: 0;
+  }
+
+  .step .shot {
+    width: min(240px, 80%);
+  }
+}
+
+/* Sellers: a pasted post turning into a listing. */
+.sellers {
+  padding: 96px 0;
+}
+
+.sellers h2 {
+  max-width: 20ch;
+}
+
+.sellers-lede {
+  margin: 20px 0 48px;
+  max-width: 36rem;
+  font-size: 1.15rem;
+  color: var(--ink-soft);
+}
+
+.paste-demo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 28px;
+  align-items: center;
+}
+
+.paste-demo figure {
+  margin: 0;
+}
+
+.paste-demo figcaption {
+  margin-bottom: 10px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.pasted blockquote {
+  margin: 0;
+  padding: 18px 20px;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--cardboard-edge);
+  font-size: 1.05rem;
+}
+
+.pasted blockquote p {
+  margin: 0;
+}
+
+.paste-arrow {
+  font-family: var(--display);
+  font-size: 2.6rem;
+  color: var(--green);
+}
+
+/* Shows only the moving-sale card from the list screenshot. */
+.crop {
+  aspect-ratio: 430 / 158;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.crop img {
+  width: 100%;
+  margin-top: -66.5%;
+}
+
+@media (max-width: 760px) {
+  .paste-demo {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .paste-arrow {
+    transform: rotate(90deg);
+    justify-self: start;
+    margin-left: 12px;
+  }
+}
+
+.seller-notes {
+  margin: 56px 0 0;
+  padding: 0;
+  list-style: none;
+  max-width: 44rem;
+}
+
+.seller-notes li {
+  padding: 16px 0;
+  border-top: 1px solid var(--rule);
+  color: var(--ink-soft);
+}
+
+.seller-notes strong {
+  color: var(--ink);
+}
+
+/* Try it: plain words, an email link, and the fine print beside it. */
+.try {
+  padding: 88px 0 96px;
+  background: var(--paper-deep);
+  border-top: 1px solid var(--rule);
+}
+
+.try-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+  gap: 24px 64px;
+  align-items: start;
+}
+
+.try h2 {
+  grid-column: 1;
+}
+
+.try-inner > p {
+  grid-column: 1;
+  margin: 0;
+  max-width: 34rem;
+  font-size: 1.2rem;
+}
+
+.fine-print {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding: 18px 20px;
+  border: 1px dashed var(--cardboard-edge);
+  font-size: 0.95rem;
+  color: var(--ink-soft);
+}
+
+.fine-print h3 {
+  margin-bottom: 6px;
+  font-size: 1.15rem;
+  color: var(--ink);
+}
+
+.fine-print p {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .try-inner {
+    grid-template-columns: 1fr;
+  }
+
+  .fine-print {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
+.site-footer {
+  padding: 24px 0 36px;
+  font-size: 0.95rem;
+  color: var(--ink-soft);
+}
+
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    transition: none;
+  }
+
+  .button:active {
+    transform: none;
+  }
+}

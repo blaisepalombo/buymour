@@ -24,6 +24,11 @@ import 'web_image_drop_bridge.dart';
 
 const buymourPlacesApiKey = String.fromEnvironment('BUYMOUR_PLACES_API_KEY');
 const buymourImageProxyUrl = String.fromEnvironment('BUYMOUR_IMAGE_PROXY_URL');
+
+/// Developer-only: points the app at the local Firebase emulators so demo
+/// data (see tool/seed-demo-sales.mjs) never touches production. Off unless
+/// built with --dart-define=BUYMOUR_USE_EMULATORS=true.
+const buymourUseEmulators = bool.fromEnvironment('BUYMOUR_USE_EMULATORS');
 const maxSalePhotos = 10;
 const maxSaleDescriptionLength = 2000;
 
@@ -39,6 +44,7 @@ class PilotMeasurement {
   static final instance = PilotMeasurement._();
 
   bool get isSupported =>
+      !buymourUseEmulators &&
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
@@ -59,6 +65,10 @@ Future<void> main() async {
   final draftBox = await Hive.openBox<dynamic>('saleDrafts');
   final appStore = HiveSaleDraftStore(draftBox);
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  if (buymourUseEmulators) {
+    await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
+    FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
+  }
   if (FirebaseAuth.instance.currentUser == null) {
     await FirebaseAuth.instance.signInAnonymously();
   }
