@@ -17,6 +17,13 @@ $keystorePath = Join-Path $env:USERPROFILE 'OneDrive\Documents\BuyMour\Signing\b
 try {
     Set-Location $repositoryRoot
 
+    $versionLine = Select-String -Path 'pubspec.yaml' -Pattern '^version:\s*(\S+)\+(\d+)' | Select-Object -First 1
+    if (-not $versionLine) {
+        throw 'Could not read the version from pubspec.yaml.'
+    }
+    $betaLabel = "$($versionLine.Matches[0].Groups[1].Value) ($($versionLine.Matches[0].Groups[2].Value))"
+    $releaseNotes = "BuyMour beta ${betaLabel}: address suggestions, posting form fixes, multi-photo picking, shopper filters, and a new map sale preview."
+
     if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_MAPS_API_KEY)) {
         $env:BUYMOUR_ANDROID_MAPS_API_KEY = Read-PlainTextSecret 'Enter the Android Maps API key'
     }
@@ -32,7 +39,7 @@ try {
     $env:BUYMOUR_ANDROID_KEY_PASSWORD = $uploadPassword
 
     Write-Host ''
-    Write-Host 'Building signed BuyMour beta 1.0.0 (2)...'
+    Write-Host "Building signed BuyMour beta ${betaLabel}..."
     flutter build apk --release `
         --dart-define="BUYMOUR_PLACES_API_KEY=$env:BUYMOUR_ANDROID_MAPS_API_KEY"
     if ($LASTEXITCODE -ne 0) {
@@ -45,13 +52,13 @@ try {
         'build/app/outputs/flutter-apk/app-release.apk' `
         --app '1:888228261697:android:c313500010383748223bc0' `
         --groups 'buymour-beta-testers' `
-        --release-notes 'BuyMour beta 1.0.0 (2): feedback, privacy disclosure, and pilot measurement.'
+        --release-notes $releaseNotes
     if ($LASTEXITCODE -ne 0) {
         throw 'Firebase App Distribution upload failed.'
     }
 
     Write-Host ''
-    Write-Host 'SUCCESS: BuyMour beta 1.0.0 (2) is signed and uploaded.' -ForegroundColor Green
+    Write-Host "SUCCESS: BuyMour beta ${betaLabel} is signed and uploaded." -ForegroundColor Green
 }
 catch {
     Write-Host ''
