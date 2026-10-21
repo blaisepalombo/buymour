@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -20,6 +21,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'accounts.dart';
 import 'firebase_options.dart';
 import 'motion.dart';
 import 'web_image_drop_bridge.dart';
@@ -31,6 +33,12 @@ const buymourImageProxyUrl = String.fromEnvironment('BUYMOUR_IMAGE_PROXY_URL');
 /// data (see tool/seed-demo-sales.mjs) never touches production. Off unless
 /// built with --dart-define=BUYMOUR_USE_EMULATORS=true.
 const buymourUseEmulators = bool.fromEnvironment('BUYMOUR_USE_EMULATORS');
+const buymourRecaptchaSiteKey = String.fromEnvironment(
+  'BUYMOUR_RECAPTCHA_SITE_KEY',
+);
+const buymourAndroidRecaptchaSiteKey = String.fromEnvironment(
+  'BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY',
+);
 const maxSalePhotos = 10;
 const maxSaleDescriptionLength = 2000;
 
@@ -61,6 +69,33 @@ class PilotMeasurement {
   }
 }
 
+/// Lets Firebase tell the real BuyMour apps apart from scripts. Requests are
+/// only rejected once enforcement is turned on in the Firebase console (see
+/// docs/BETA_SECURITY.md).
+Future<void> activateAppCheck() async {
+  if (buymourUseEmulators) return;
+  if (kIsWeb && buymourRecaptchaSiteKey.isEmpty) return;
+  try {
+    await FirebaseAppCheck.instance.activate(
+      providerWeb: kIsWeb
+          ? ReCaptchaEnterpriseProvider(buymourRecaptchaSiteKey)
+          : null,
+      // Play Integrity only vouches for installs from Google Play, so builds
+      // shared through App Distribution can use reCAPTCHA instead.
+      providerAndroid: kDebugMode
+          ? const AndroidDebugProvider()
+          : buymourAndroidRecaptchaSiteKey.isNotEmpty
+          ? const AndroidReCaptchaProvider(buymourAndroidRecaptchaSiteKey)
+          : const AndroidPlayIntegrityProvider(),
+      providerApple: kDebugMode
+          ? const AppleDebugProvider()
+          : const AppleAppAttestWithDeviceCheckFallbackProvider(),
+    );
+  } catch (error) {
+    debugPrint('App Check is unavailable: $error');
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
@@ -71,9 +106,11 @@ Future<void> main() async {
     await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
     FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
   }
+  await activateAppCheck();
   if (FirebaseAuth.instance.currentUser == null) {
     await FirebaseAuth.instance.signInAnonymously();
   }
+  await AccountController.instance.start();
   await DirectionsPreferences.instance.initialize(
     appStore,
     FirebaseAuth.instance.currentUser!.uid,
@@ -458,6 +495,7 @@ class Sale {
     this.ownerId,
     this.photoUrls = const [],
     this.schedule = const [],
+    this.organizerName,
   });
 
   final String? id;
@@ -478,6 +516,9 @@ class Sale {
   final double? longitude;
   final List<String> photoUrls;
   final List<SaleDayHours> schedule;
+
+  /// The organizer's public account name, on sales posted after accounts.
+  final String? organizerName;
 
   List<SaleDayHours> get effectiveSchedule {
     if (schedule.isNotEmpty) return schedule;
@@ -548,6 +589,7 @@ class Sale {
           (data['photoUrls'] as List?)?.whereType<String>().toList() ??
           const [],
       schedule: schedule,
+      organizerName: data['organizerName'] as String?,
     );
   }
 
@@ -555,6 +597,7 @@ class Sale {
     String uid, {
     List<String>? uploadedPhotoUrls,
     bool includeCreatedAt = true,
+    String? organizerName,
   }) {
     final data = <String, dynamic>{
       'title': title,
@@ -578,6 +621,7 @@ class Sale {
           .toList(growable: false),
     };
     if (includeCreatedAt) data['createdAt'] = FieldValue.serverTimestamp();
+    if (organizerName != null) data['organizerName'] = organizerName;
     return data;
   }
 }
@@ -1670,6 +1714,18 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     salesStream = createSalesStream();
     loadSavedState();
+    AccountController.instance.addListener(onAccountChanged);
+  }
+
+  @override
+  void dispose() {
+    AccountController.instance.removeListener(onAccountChanged);
+    super.dispose();
+  }
+
+  // My sales follows whoever is signed in.
+  void onAccountChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> loadSavedState() async {
@@ -1708,7 +1764,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() => saleDraft = null);
   }
 
-  void startPosting() {
+  Future<void> startPosting() async {
+    if (!await ensurePostingAccount(context) || !mounted) return;
     setState(() {
       selectedIndex = 2;
       isPosting = true;
@@ -1717,6 +1774,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> startImporting() async {
+    if (!await ensurePostingAccount(context) || !mounted) return;
     if (saleDraft?.hasContent ?? false) {
       final replace = await showDialog<bool>(
         context: context,
@@ -1906,6 +1964,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (sale.ownerId != null && sale.ownerId != user.uid) {
       throw StateError('This sale belongs to a different user.');
     }
+    final account = AccountController.instance;
+    if (!account.canPost) {
+      throw const AccountException('Sign in to your account to post sales.');
+    }
 
     final isEditing = sale.id != null;
     final saleReference = isEditing
@@ -1947,11 +2009,17 @@ class _HomeScreenState extends State<HomeScreen> {
         user.uid,
         uploadedPhotoUrls: photoUrls,
         includeCreatedAt: !isEditing,
+        organizerName: account.displayName,
       );
       if (isEditing) {
         await saleReference.update(saleData);
       } else {
-        await saleReference.set(saleData);
+        await createSaleWithPostingStamp(
+          firestore: FirebaseFirestore.instance,
+          uid: user.uid,
+          saleReference: saleReference,
+          saleData: saleData,
+        );
         unawaited(PilotMeasurement.instance.record('listing_submission'));
       }
     } catch (error) {
@@ -2014,6 +2082,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> editSale(Sale sale) async {
+    if (!await ensurePostingAccount(context) || !mounted) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) =>
@@ -2207,9 +2276,14 @@ class BetaInfoButton extends StatelessWidget {
 }
 
 class FeedbackPrivacyScreen extends StatelessWidget {
-  const FeedbackPrivacyScreen({super.key, this.onSendFeedback});
+  const FeedbackPrivacyScreen({
+    super.key,
+    this.onSendFeedback,
+    this.accountController,
+  });
 
   final Future<bool> Function(Uri uri)? onSendFeedback;
+  final AccountController? accountController;
 
   Future<void> chooseAppearance(BuildContext context) async {
     final selected = await showModalBottomSheet<ThemeMode>(
@@ -2281,6 +2355,13 @@ class FeedbackPrivacyScreen extends StatelessWidget {
         builder: (context, _) => ListView(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
           children: [
+            const Text(
+              'Account',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 10),
+            AccountSettingsSection(accountController: accountController),
+            const SizedBox(height: 30),
             const Text(
               'Preferences',
               style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
@@ -2362,7 +2443,7 @@ class FeedbackPrivacyScreen extends StatelessWidget {
               icon: Icons.person_outline,
               title: 'Account',
               text:
-                  'BuyMour creates an anonymous Firebase account for this app installation. You do not need to provide a name, email address, or password to browse or post.',
+                  'You can browse without an account. To post, you sign in with Apple, Google, or an email and password. Your public name appears on your sales; your email address stays private. You can delete your account and all of your sales in Settings at any time.',
             ),
             const _PrivacyItem(
               icon: Icons.public_outlined,
@@ -5762,6 +5843,13 @@ List<Widget> saleDetailsSections(
       ),
       text: saleTypeDisplayLabel(sale.type),
     ),
+    if (sale.organizerName != null) ...[
+      const SizedBox(height: 12),
+      DetailRow(
+        icon: Icons.person_outline,
+        text: 'Posted by ${sale.organizerName}',
+      ),
+    ],
     const SizedBox(height: 20),
     Wrap(
       spacing: 8,
@@ -7907,8 +7995,12 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       if (!mounted) return;
       setState(() => posting = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not save the sale. Please try again.'),
+        SnackBar(
+          content: Text(
+            error is AccountException
+                ? error.message
+                : 'Could not save the sale. Please try again.',
+          ),
         ),
       );
     }

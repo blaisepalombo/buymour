@@ -5,8 +5,10 @@ service firebase.storage {
     match /salePhotos/{userId}/{saleId}/{fileName} {
       allow read: if true;
 
+      // Only verified accounts upload, matching who may post a sale.
       allow create: if request.auth != null
         && request.auth.uid == userId
+        && request.auth.token.get('email_verified', false) == true
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
 

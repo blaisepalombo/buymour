@@ -102,6 +102,7 @@ void main() {
       ),
     );
 
+    await tester.scrollUntilVisible(find.text('Send beta feedback'), 200);
     await tester.tap(find.text('Send beta feedback'));
     await tester.pump();
 
