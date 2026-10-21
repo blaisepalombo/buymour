@@ -3157,13 +3157,15 @@ Future<BitmapDescriptor> createMapMarkerIcon(
       ..color = mapMarkerColorForSaleType(saleType)
       ..style = PaintingStyle.fill,
   );
+  // Selected pins get a slim dark ring under the usual white edge: enough to
+  // stand out on both map styles without looking heavy.
   if (selected) {
     canvas.drawPath(
       path,
       Paint()
         ..color = buymourInk
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 9,
+        ..strokeWidth = 6,
     );
   }
   canvas.drawPath(
@@ -3171,7 +3173,7 @@ Future<BitmapDescriptor> createMapMarkerIcon(
     Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
-      ..strokeWidth = selected ? 5 : 3,
+      ..strokeWidth = 3,
   );
 
   _paintSaleTypeSymbol(
@@ -3338,96 +3340,108 @@ class _MapSalePreviewCard extends StatelessWidget {
         color: Theme.of(context).colorScheme.surface,
         child: InkWell(
           onTap: onOpen,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: SizedBox(
-                    width: 82,
-                    height: 82,
-                    child: sale.photoUrls.isEmpty
-                        ? ColoredBox(
-                            color: saleTypeTintColor(
-                              Theme.of(context).colorScheme,
-                              sale.type,
-                            ),
-                            child: Icon(
-                              Icons.sell,
-                              color: mapMarkerColorForSaleType(sale.type),
-                              size: 34,
-                            ),
-                          )
-                        : Image.network(
-                            sale.photoUrls.first,
-                            key: const Key('map-sale-featured-photo'),
-                            fit: BoxFit.cover,
-                            webHtmlElementStrategy:
-                                WebHtmlElementStrategy.prefer,
-                            errorBuilder: (_, _, _) => ColoredBox(
-                              color: saleTypeTintColor(
-                                Theme.of(context).colorScheme,
-                                sale.type,
+          // The close button sits in the card's top-right corner, over the
+          // content; the chevron stays centered as the "open details" hint.
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: SizedBox(
+                        width: 82,
+                        height: 82,
+                        child: sale.photoUrls.isEmpty
+                            ? ColoredBox(
+                                color: saleTypeTintColor(
+                                  Theme.of(context).colorScheme,
+                                  sale.type,
+                                ),
+                                child: Icon(
+                                  Icons.sell,
+                                  color: mapMarkerColorForSaleType(sale.type),
+                                  size: 34,
+                                ),
+                              )
+                            : Image.network(
+                                sale.photoUrls.first,
+                                key: const Key('map-sale-featured-photo'),
+                                fit: BoxFit.cover,
+                                webHtmlElementStrategy:
+                                    WebHtmlElementStrategy.prefer,
+                                errorBuilder: (_, _, _) => ColoredBox(
+                                  color: saleTypeTintColor(
+                                    Theme.of(context).colorScheme,
+                                    sale.type,
+                                  ),
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    color: mapMarkerColorForSaleType(sale.type),
+                                    size: 32,
+                                  ),
+                                ),
                               ),
-                              child: Icon(
-                                Icons.broken_image_outlined,
-                                color: mapMarkerColorForSaleType(sale.type),
-                                size: 32,
-                              ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            sale.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
                             ),
                           ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        sale.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                        ),
+                          const SizedBox(height: 3),
+                          SaleTypeLabel(saleType: sale.type),
+                          const SizedBox(height: 3),
+                          DailyScheduleView(
+                            schedule: sale.effectiveSchedule,
+                            fallbackText: sale.time,
+                            showIcon: false,
+                            compact: true,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            sale.displayAddress,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: mutedTextColor(context)),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 3),
-                      SaleTypeLabel(saleType: sale.type),
-                      const SizedBox(height: 3),
-                      DailyScheduleView(
-                        schedule: sale.effectiveSchedule,
-                        fallbackText: sale.time,
-                        showIcon: false,
-                        compact: true,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        sale.displayAddress,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: mutedTextColor(context)),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      key: const Key('close-map-sale-preview'),
-                      tooltip: 'Close sale preview',
-                      onPressed: onClose,
-                      icon: const Icon(Icons.close),
                     ),
-                    Icon(Icons.chevron_right, color: colorScheme.primary),
+                    // Leaves room for the corner close button above.
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 28,
+                      child: Icon(
+                        Icons.chevron_right,
+                        color: colorScheme.primary,
+                      ),
+                    ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              Positioned(
+                top: 0,
+                right: 0,
+                child: IconButton(
+                  key: const Key('close-map-sale-preview'),
+                  tooltip: 'Close sale preview',
+                  onPressed: onClose,
+                  icon: const Icon(Icons.close, size: 22),
+                ),
+              ),
+            ],
           ),
         ),
       ),

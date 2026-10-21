@@ -431,6 +431,15 @@ void main() {
     map.markers.single.onTap!();
     await tester.pump();
 
+    // The close button sits in the card's top-right corner, not mid-height.
+    final card = tester.getRect(find.byKey(const Key('map-sale-preview')));
+    final close = tester.getRect(
+      find.byKey(const Key('close-map-sale-preview')),
+    );
+    expect(card.right - close.right, lessThanOrEqualTo(1));
+    expect(close.top - card.top, lessThanOrEqualTo(1));
+    expect(close.width, greaterThanOrEqualTo(44));
+
     await tester.tap(find.byKey(const Key('close-map-sale-preview')));
     await tester.pump();
 
