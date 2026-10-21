@@ -102,6 +102,7 @@ Widget listApp({
 
 Widget mapApp(
   Sale sale, {
+  List<Sale> moreSales = const [],
   LatLng? shopperLocation,
   Future<LatLng?> Function()? onLocateMe,
   ThemeData? theme,
@@ -110,7 +111,7 @@ Widget mapApp(
     theme: theme,
     home: Scaffold(
       body: MapScreen(
-        sales: [sale],
+        sales: [sale, ...moreSales],
         shopperLocation: shopperLocation,
         onLocateMe: onLocateMe,
         isLoading: false,
@@ -424,26 +425,199 @@ void main() {
     expect(find.text('1 upcoming sale'), findsOneWidget);
   });
 
-  testWidgets('map sale preview has an explicit close action', (tester) async {
-    await tester.pumpWidget(mapApp(detailSale()));
+  group('map sale sheet', () {
+    Finder visible(String text) => find.text(text).hitTestable();
+    final handle = find.byKey(const Key('map-sale-sheet-handle'));
+    final sheet = find.byKey(const Key('map-sale-preview'));
 
-    final map = tester.widget<GoogleMap>(find.byType(GoogleMap));
-    map.markers.single.onTap!();
-    await tester.pump();
+    Future<void> openSheet(WidgetTester tester) async {
+      await tester.pumpWidget(mapApp(detailSale()));
+      tester.widget<GoogleMap>(find.byType(GoogleMap)).markers.single.onTap!();
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget);
+      expect(visible('About this sale'), findsNothing);
+    }
 
-    // The close button sits in the card's top-right corner, not mid-height.
-    final card = tester.getRect(find.byKey(const Key('map-sale-preview')));
-    final close = tester.getRect(
-      find.byKey(const Key('close-map-sale-preview')),
+    bool pinSelected(WidgetTester tester) =>
+        tester
+            .widget<GoogleMap>(find.byType(GoogleMap, skipOffstage: false))
+            .markers
+            .single
+            .zIndexInt ==
+        1;
+
+    testWidgets('the handle grows the preview into the full sale page', (
+      tester,
+    ) async {
+      await openSheet(tester);
+      final mapHeight = tester.getSize(find.byType(MapScreen)).height;
+
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+
+      expect(visible('About this sale'), findsOneWidget);
+      expect(find.byType(BackButton).hitTestable(), findsOneWidget);
+      expect(tester.getSize(sheet).height, closeTo(mapHeight, 1));
+    });
+
+    testWidgets('the back arrow shrinks it back to the preview', (
+      tester,
+    ) async {
+      await openSheet(tester);
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      expect(visible('About this sale'), findsNothing);
+      expect(handle.hitTestable(), findsOneWidget);
+      expect(pinSelected(tester), isTrue);
+    });
+
+    testWidgets('system Back shrinks it back to the preview', (tester) async {
+      await openSheet(tester);
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(visible('About this sale'), findsNothing);
+      expect(handle.hitTestable(), findsOneWidget);
+      expect(pinSelected(tester), isTrue);
+    });
+
+    testWidgets(
+      'swiping up grows it and dragging the top bar down shrinks it',
+      (tester) async {
+        await openSheet(tester);
+
+        await tester.fling(handle, const Offset(0, -200), 1500);
+        await tester.pumpAndSettle();
+        expect(visible('About this sale'), findsOneWidget);
+
+        await tester.fling(find.byType(AppBar), const Offset(0, 300), 1500);
+        await tester.pumpAndSettle();
+        expect(visible('About this sale'), findsNothing);
+        expect(handle.hitTestable(), findsOneWidget);
+      },
     );
-    expect(card.right - close.right, lessThanOrEqualTo(1));
-    expect(close.top - card.top, lessThanOrEqualTo(1));
-    expect(close.width, greaterThanOrEqualTo(44));
 
-    await tester.tap(find.byKey(const Key('close-map-sale-preview')));
-    await tester.pump();
+    testWidgets('a small drag follows the finger, then settles back', (
+      tester,
+    ) async {
+      await openSheet(tester);
+      final collapsedHeight = tester.getSize(sheet).height;
 
-    expect(find.byKey(const Key('map-sale-preview')), findsNothing);
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      for (var i = 0; i < 6; i++) {
+        await gesture.moveBy(const Offset(0, -10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(tester.getSize(sheet).height, greaterThan(collapsedHeight + 20));
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tester.getSize(sheet).height, closeTo(collapsedHeight, 1));
+      expect(visible('About this sale'), findsNothing);
+    });
+
+    testWidgets('swiping the preview down dismisses it', (tester) async {
+      await openSheet(tester);
+
+      await tester.fling(handle, const Offset(0, 200), 1500);
+      await tester.pumpAndSettle();
+
+      expect(sheet, findsNothing);
+      expect(find.text('1 upcoming sale'), findsOneWidget);
+    });
+
+    testWidgets('screen readers can dismiss the preview', (tester) async {
+      await openSheet(tester);
+      final dismissible = tester.widget<Semantics>(
+        find.ancestor(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.properties.onDismiss != null,
+          ),
+        ),
+      );
+
+      dismissible.properties.onDismiss!();
+      await tester.pumpAndSettle();
+
+      expect(sheet, findsNothing);
+    });
+
+    testWidgets('stray map taps while open or right after Back keep the sale', (
+      tester,
+    ) async {
+      await openSheet(tester);
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+
+      // A click on the open page that also reaches the map underneath.
+      tester.widget<GoogleMap>(find.byType(GoogleMap)).onTap!(
+        const LatLng(43.8, -111.8),
+      );
+      await tester.pump();
+      await tester.tap(find.byType(BackButton));
+      // The Back click reaching the map right after.
+      tester.widget<GoogleMap>(find.byType(GoogleMap)).onTap!(
+        const LatLng(43.8, -111.8),
+      );
+      await tester.pumpAndSettle();
+
+      expect(sheet, findsOneWidget);
+      expect(pinSelected(tester), isTrue);
+    });
+
+    testWidgets('choosing another pin shows the new sale photo', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        mapApp(
+          detailSale(id: 'sale-1', photoUrls: const ['https://e.com/a.jpg']),
+          moreSales: [
+            detailSale(id: 'sale-2', photoUrls: const ['https://e.com/b.jpg']),
+          ],
+        ),
+      );
+      Marker marker(String id) => tester
+          .widget<GoogleMap>(find.byType(GoogleMap))
+          .markers
+          .firstWhere((m) => m.markerId.value == id);
+
+      marker('sale-1').onTap!();
+      await tester.pumpAndSettle();
+      marker('sale-2').onTap!();
+      await tester.pumpAndSettle();
+
+      final photos = tester.widgetList<Image>(
+        find.byKey(const Key('map-sale-featured-photo')),
+      );
+      expect(photos.map((image) => (image.image as NetworkImage).url), [
+        'https://e.com/b.jpg',
+      ]);
+    });
+
+    testWidgets('with Reduce Motion it opens without animating', (
+      tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await openSheet(tester);
+
+      await tester.tap(handle);
+      await tester.pump();
+
+      expect(visible('About this sale'), findsOneWidget);
+    });
   });
 
   testWidgets('map offers a control that requests and centers on location', (

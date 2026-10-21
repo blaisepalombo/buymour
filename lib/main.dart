@@ -9,6 +9,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:google_places_sdk_plus/google_places_sdk_plus.dart' as places;
@@ -16,6 +17,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
@@ -2541,7 +2543,29 @@ class _MapScreenState extends State<MapScreen> {
     setState(() => selectedSale = sale);
   }
 
+  /// On web the map is an HTML element under the Flutter content, so clicks
+  /// on the preview, the sale page, or its Back arrow can also reach the map
+  /// and look like "tapped the map". Those must not dismiss the preview.
+  DateTime _ignoreMapTapsUntil = DateTime(0);
+
+  void _ignoreMapTapsBriefly() {
+    _ignoreMapTapsUntil = DateTime.now().add(const Duration(milliseconds: 600));
+  }
+
+  bool _sheetExpanded = false;
+
+  void _onMapTap() {
+    final mapIsOnTop = ModalRoute.of(context)?.isCurrent ?? true;
+    if (!mapIsOnTop ||
+        _sheetExpanded ||
+        DateTime.now().isBefore(_ignoreMapTapsUntil)) {
+      return;
+    }
+    dismissSalePreview();
+  }
+
   void dismissSalePreview() {
+    _sheetExpanded = false;
     if (selectedSale == null) return;
     setState(() => selectedSale = null);
   }
@@ -2694,7 +2718,7 @@ class _MapScreenState extends State<MapScreen> {
               compassEnabled: true,
               myLocationEnabled: widget.shopperLocation != null,
               myLocationButtonEnabled: false,
-              onTap: (_) => dismissSalePreview(),
+              onTap: (_) => _onMapTap(),
               onMapCreated: (controller) {
                 mapController = controller;
                 final location = widget.shopperLocation;
@@ -2787,17 +2811,6 @@ class _MapScreenState extends State<MapScreen> {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-              )
-            else
-              Positioned(
-                left: 12,
-                right: 12,
-                bottom: 16,
-                child: _MapSalePreviewCard(
-                  sale: selectedSale!,
-                  onClose: dismissSalePreview,
-                  onOpen: () => openSale(context, selectedSale!),
-                ),
               ),
           ],
           Positioned(
@@ -2826,6 +2839,38 @@ class _MapScreenState extends State<MapScreen> {
             child: _MapLocationButton(
               onPressed: centerOnShopper,
               isLoading: isLocating,
+            ),
+          ),
+          // Last, so the expanded sheet covers the map controls.
+          Positioned.fill(
+            child: AnimatedSwitcher(
+              duration: reduceMotionOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 340),
+              reverseDuration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.fastEaseInToSlowEaseOut,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (current, previous) => Stack(
+                fit: StackFit.expand,
+                children: [...previous, ?current],
+              ),
+              transitionBuilder: (child, animation) => SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 1),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+              child: selectedSale == null
+                  ? const SizedBox.shrink(key: ValueKey('no-sale-sheet'))
+                  : _MapSaleSheet(
+                      key: const ValueKey('sale-sheet'),
+                      sale: selectedSale!,
+                      onClose: dismissSalePreview,
+                      onInteraction: _ignoreMapTapsBriefly,
+                      onExpandedChanged: (expanded) =>
+                          _sheetExpanded = expanded,
+                    ),
             ),
           ),
         ],
@@ -3142,12 +3187,14 @@ Future<BitmapDescriptor> createMapMarkerIcon(
   const height = 100.0;
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
+  // The classic map pin (Material's "place" icon, scaled up): a round head
+  // centered at (42, 40) with radius 30, tapering to a point at the bottom.
   final path = Path()
-    ..moveTo(42, 96)
-    ..cubicTo(38, 82, 12, 65, 12, 40)
-    ..cubicTo(12, 18, 25, 6, 42, 6)
-    ..cubicTo(59, 6, 72, 18, 72, 40)
-    ..cubicTo(72, 65, 46, 82, 42, 96)
+    ..moveTo(42, 10)
+    ..cubicTo(25.41, 10, 12, 23.41, 12, 40)
+    ..cubicTo(12, 62.5, 42, 95.71, 42, 95.71)
+    ..cubicTo(42, 95.71, 72, 62.5, 72, 40)
+    ..cubicTo(72, 23.41, 58.59, 10, 42, 10)
     ..close();
 
   canvas.drawShadow(path, const Color(0x55000000), 5, true);
@@ -3178,7 +3225,7 @@ Future<BitmapDescriptor> createMapMarkerIcon(
 
   _paintSaleTypeSymbol(
     canvas,
-    const Rect.fromLTWH(25, 22, 34, 34),
+    const Rect.fromLTWH(25, 23, 34, 34),
     saleType,
     Colors.white,
   );
@@ -3188,10 +3235,11 @@ Future<BitmapDescriptor> createMapMarkerIcon(
     height.toInt(),
   );
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  // The selected pin is drawn about a quarter larger so it stands out.
   return BitmapDescriptor.bytes(
     data!.buffer.asUint8List(),
-    width: 42,
-    height: 50,
+    width: selected ? 52 : 42,
+    height: selected ? 62 : 50,
   );
 }
 
@@ -3315,37 +3363,206 @@ class _MapPinLegendRow extends StatelessWidget {
   }
 }
 
-class _MapSalePreviewCard extends StatelessWidget {
-  const _MapSalePreviewCard({
+/// The selected sale on the map: a compact preview that grows, with the
+/// finger, into the full sale page. Fully open it looks exactly like the sale
+/// page; Back or dragging down shrinks it back into the preview. Swiping down
+/// on the preview or tapping the map dismisses it, and screen readers can
+/// dismiss it with their escape gesture.
+class _MapSaleSheet extends StatefulWidget {
+  const _MapSaleSheet({
+    super.key,
     required this.sale,
     required this.onClose,
-    required this.onOpen,
+    required this.onInteraction,
+    required this.onExpandedChanged,
   });
 
   final Sale sale;
   final VoidCallback onClose;
-  final VoidCallback onOpen;
+
+  /// Called whenever the sheet is touched, so stray map taps are ignored.
+  final VoidCallback onInteraction;
+  final ValueChanged<bool> onExpandedChanged;
 
   @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      label: 'Open details for ${sale.title}',
-      child: Card(
-        key: const Key('map-sale-preview'),
-        margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
-        elevation: 8,
-        color: Theme.of(context).colorScheme.surface,
-        child: InkWell(
-          onTap: onOpen,
-          // The close button sits in the card's top-right corner, over the
-          // content; the chevron stays centered as the "open details" hint.
-          child: Stack(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(12),
+  State<_MapSaleSheet> createState() => _MapSaleSheetState();
+}
+
+class _MapSaleSheetState extends State<_MapSaleSheet>
+    with TickerProviderStateMixin {
+  static const _handleHeight = 28.0;
+  static const _dismissDistance = 56.0;
+  static const _flingVelocity = 450.0;
+  // Critically damped: settles quickly and naturally, without bouncing.
+  static final _spring = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 380,
+  );
+
+  /// 0 is the compact preview, 1 is the full sale page.
+  late final AnimationController _expand = AnimationController(vsync: this)
+    ..addListener(_onExpandChanged);
+
+  /// How far the compact preview has been pulled down toward dismissal.
+  late final AnimationController _pull = AnimationController.unbounded(
+    vsync: this,
+  );
+
+  final _previewKey = GlobalKey();
+  double _collapsedHeight = 132;
+  double _available = 0;
+  bool _expanded = false;
+  bool _countedOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measurePreview());
+  }
+
+  @override
+  void didUpdateWidget(_MapSaleSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sale != widget.sale) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measurePreview());
+    }
+  }
+
+  @override
+  void dispose() {
+    _expand.dispose();
+    _pull.dispose();
+    super.dispose();
+  }
+
+  /// The compact sheet is exactly as tall as the handle and preview row.
+  void _measurePreview() {
+    if (!mounted) return;
+    final box = _previewKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    if ((box.size.height - _collapsedHeight).abs() < .5) return;
+    setState(() => _collapsedHeight = box.size.height);
+  }
+
+  void _onExpandChanged() {
+    final expanded = _expand.value > .5;
+    if (expanded != _expanded) {
+      // Rebuild so Back knows whether to shrink the sheet or leave the map.
+      setState(() => _expanded = expanded);
+      widget.onExpandedChanged(expanded);
+    }
+    // Count a sale-detail view once each time the page is fully open.
+    if (_expand.value >= 1 && !_countedOpen) {
+      _countedOpen = true;
+      unawaited(PilotMeasurement.instance.record('listing_detail_open'));
+    } else if (_expand.value <= 0) {
+      _countedOpen = false;
+    }
+  }
+
+  double get _range => math.max(1, _available - _collapsedHeight);
+
+  void _settle(double target, {double velocity = 0}) {
+    if (reduceMotionOf(context)) {
+      _expand.value = target;
+      return;
+    }
+    _expand
+        .animateWith(
+          SpringSimulation(_spring, _expand.value, target, -velocity / _range),
+        )
+        .then((_) {
+          // A spring only gets within a hair of its target; land exactly so
+          // the open page takes taps and the preview fully returns.
+          if (mounted) _expand.value = target;
+        });
+  }
+
+  void _expandFully() {
+    widget.onInteraction();
+    _settle(1);
+  }
+
+  void _collapse() {
+    widget.onInteraction();
+    _settle(0);
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    widget.onInteraction();
+    _expand.stop();
+    _pull.stop();
+  }
+
+  void _onDragUpdate(double dy) {
+    // On the compact preview, a downward drag pulls it toward dismissal.
+    if (_expand.value <= 0 && (dy > 0 || _pull.value > 0)) {
+      _pull.value = math.max(0, _pull.value + dy);
+      return;
+    }
+    _expand.value -= dy / _range;
+  }
+
+  void _onDragEnd(double velocity) {
+    if (_pull.value > 0) {
+      if (_pull.value > _dismissDistance || velocity > _flingVelocity) {
+        widget.onClose();
+        return;
+      }
+      if (reduceMotionOf(context)) {
+        _pull.value = 0;
+      } else {
+        _pull.animateWith(SpringSimulation(_spring, _pull.value, 0, 0));
+      }
+      return;
+    }
+    final double target;
+    if (velocity < -_flingVelocity) {
+      target = 1;
+    } else if (velocity > _flingVelocity) {
+      target = 0;
+    } else {
+      target = _expand.value > (_expanded ? .7 : .25) ? 1 : 0;
+    }
+    _settle(target, velocity: velocity);
+  }
+
+  /// Pulling down past the top of the open page shrinks the sheet.
+  bool _onPageScroll(ScrollNotification notification) {
+    if (notification is OverscrollNotification &&
+        notification.dragDetails != null &&
+        notification.overscroll < 0) {
+      _onDragUpdate(-notification.overscroll);
+    } else if (notification is ScrollUpdateNotification &&
+        notification.dragDetails != null &&
+        _expand.value < 1 &&
+        (notification.scrollDelta ?? 0) > 0) {
+      // Pushing back up while partly shrunk grows the sheet first.
+      _onDragUpdate(-(notification.scrollDelta ?? 0));
+    } else if (notification is ScrollEndNotification &&
+        _expand.value > 0 &&
+        _expand.value < 1) {
+      _onDragEnd(notification.dragDetails?.primaryVelocity ?? 0);
+    }
+    return false;
+  }
+
+  Widget _buildPreview(Sale sale) {
+    return Column(
+      key: _previewKey,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _SheetHandle(onTap: _expandFully, height: _handleHeight),
+        KeyedSubtree(
+          key: ValueKey('map-sale-sheet-header-${sale.id ?? sale.title}'),
+          child: Semantics(
+            button: true,
+            label: 'Open details for ${sale.title}',
+            child: InkWell(
+              onTap: _expandFully,
+              child: Padding(
+                // Leaves room on the right for the close button.
+                padding: const EdgeInsets.fromLTRB(12, 0, 48, 12),
                 child: Row(
                   children: [
                     ClipRRect(
@@ -3419,29 +3636,181 @@ class _MapSalePreviewCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    // Leaves room for the corner close button above.
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 28,
-                      child: Icon(
-                        Icons.chevron_right,
-                        color: colorScheme.primary,
-                      ),
-                    ),
                   ],
                 ),
               ),
-              Positioned(
-                top: 0,
-                right: 0,
-                child: IconButton(
-                  key: const Key('close-map-sale-preview'),
-                  tooltip: 'Close sale preview',
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close, size: 22),
-                ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPage(Sale sale) {
+    return Column(
+      children: [
+        GestureDetector(
+          onVerticalDragStart: _onDragStart,
+          onVerticalDragUpdate: (details) => _onDragUpdate(details.delta.dy),
+          onVerticalDragEnd: (details) =>
+              _onDragEnd(details.primaryVelocity ?? 0),
+          child: AppBar(
+            primary: false,
+            automaticallyImplyLeading: false,
+            leading: BackButton(onPressed: _collapse),
+            title: const SizedBox.shrink(),
+          ),
+        ),
+        Expanded(
+          child: ColoredBox(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onPageScroll,
+              child: ListView(
+                // Clamping, so pulling down at the top shrinks the sheet
+                // instead of bouncing the page.
+                physics: const ClampingScrollPhysics(),
+                padding: saleDetailsPadding,
+                children: saleDetailsSections(context, sale),
               ),
-            ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sale = widget.sale;
+    final colorScheme = Theme.of(context).colorScheme;
+    return PopScope(
+      canPop: !_expanded,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _collapse();
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _available = constraints.maxHeight;
+          return AnimatedBuilder(
+            animation: Listenable.merge([_expand, _pull]),
+            builder: (context, _) {
+              final t = _expand.value;
+              final height = ui.lerpDouble(
+                _collapsedHeight,
+                constraints.maxHeight,
+                t,
+              )!;
+              // The preview fades out early; the page fades in after it.
+              final previewOpacity =
+                  1 - Curves.easeOut.transform((t / .35).clamp(0.0, 1.0));
+              final pageOpacity = Curves.easeOut.transform(
+                ((t - .15) / .55).clamp(0.0, 1.0),
+              );
+              return Align(
+                alignment: Alignment.bottomCenter,
+                child: Transform.translate(
+                  offset: Offset(0, _pull.value),
+                  child: SizedBox(
+                    height: height,
+                    width: double.infinity,
+                    child: Semantics(
+                      onDismiss: widget.onClose,
+                      child: GestureDetector(
+                        onVerticalDragStart: _onDragStart,
+                        onVerticalDragUpdate: (details) =>
+                            _onDragUpdate(details.delta.dy),
+                        onVerticalDragEnd: (details) =>
+                            _onDragEnd(details.primaryVelocity ?? 0),
+                        // On web the map is an HTML element; without this,
+                        // touches on the sheet also reach the map.
+                        child: PointerInterceptor(
+                          child: Material(
+                            key: const Key('map-sale-preview'),
+                            color: colorScheme.surface,
+                            elevation: 8,
+                            clipBehavior: Clip.antiAlias,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.vertical(
+                                top: Radius.circular(20 * (1 - t)),
+                              ),
+                            ),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                // Built ahead of time (kept offstage), so
+                                // nothing is created mid-gesture.
+                                Visibility(
+                                  visible: t > 0,
+                                  maintainState: true,
+                                  maintainAnimation: true,
+                                  child: IgnorePointer(
+                                    ignoring: t < 1,
+                                    child: Opacity(
+                                      opacity: pageOpacity,
+                                      child: _buildPage(sale),
+                                    ),
+                                  ),
+                                ),
+                                if (previewOpacity > 0)
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    right: 0,
+                                    child: IgnorePointer(
+                                      ignoring: t > .3,
+                                      child: Opacity(
+                                        opacity: previewOpacity,
+                                        child: _buildPreview(sale),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The small bar at the top of the preview. Tapping it opens the sale page.
+class _SheetHandle extends StatelessWidget {
+  const _SheetHandle({required this.onTap, required this.height});
+
+  final VoidCallback onTap;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Open sale details',
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: const Key('map-sale-sheet-handle'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          height: height,
+          width: double.infinity,
+          child: Center(
+            child: Container(
+              width: 40,
+              height: 5,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.outline,
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
           ),
         ),
       ),
@@ -5365,6 +5734,73 @@ class SaleTypeLabel extends StatelessWidget {
   }
 }
 
+/// The sale page content, shared by the full sale page and the map sheet so
+/// the fully open sheet looks exactly like the page.
+List<Widget> saleDetailsSections(
+  BuildContext context,
+  Sale sale, {
+  DirectionsPreferences? directionsPreferences,
+  Future<bool> Function(Uri uri)? directionsLauncher,
+}) {
+  return [
+    Text(
+      sale.title,
+      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
+    ),
+    const SizedBox(height: 18),
+    DailyScheduleView(
+      schedule: sale.effectiveSchedule,
+      fallbackText: sale.time,
+    ),
+    const SizedBox(height: 12),
+    DetailRow(icon: Icons.location_on_outlined, text: sale.displayAddress),
+    const SizedBox(height: 12),
+    DetailRow(
+      leading: SaleTypeSymbol(
+        saleType: sale.type,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+      text: saleTypeDisplayLabel(sale.type),
+    ),
+    const SizedBox(height: 20),
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: sale.categories
+          .map((category) => Chip(label: Text(category)))
+          .toList(),
+    ),
+    if (sale.photoUrls.isNotEmpty) ...[
+      const SizedBox(height: 26),
+      const Text(
+        'Photos',
+        style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+      ),
+      const SizedBox(height: 10),
+      SalePhotoGallery(photoUrls: sale.photoUrls, fallbackColor: sale.color),
+    ],
+    const SizedBox(height: 26),
+    const Text(
+      'About this sale',
+      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+    ),
+    const SizedBox(height: 8),
+    Text(sale.description, style: const TextStyle(fontSize: 16, height: 1.5)),
+    const SizedBox(height: 32),
+    FilledButton.icon(
+      onPressed: () => openDirections(
+        context,
+        sale,
+        preferences: directionsPreferences ?? DirectionsPreferences.instance,
+        launcher: directionsLauncher,
+      ),
+      icon: const Icon(Icons.directions),
+      label: const Text('Get directions'),
+      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+    ),
+  ];
+}
+
 class SaleDetailScreen extends StatelessWidget {
   const SaleDetailScreen({
     super.key,
@@ -5382,80 +5818,19 @@ class SaleDetailScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const SizedBox.shrink()),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-        children: [
-          Text(
-            sale.title,
-            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 18),
-          DailyScheduleView(
-            schedule: sale.effectiveSchedule,
-            fallbackText: sale.time,
-          ),
-          const SizedBox(height: 12),
-          DetailRow(
-            icon: Icons.location_on_outlined,
-            text: sale.displayAddress,
-          ),
-          const SizedBox(height: 12),
-          DetailRow(
-            leading: SaleTypeSymbol(
-              saleType: sale.type,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            text: saleTypeDisplayLabel(sale.type),
-          ),
-          const SizedBox(height: 20),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: sale.categories
-                .map((category) => Chip(label: Text(category)))
-                .toList(),
-          ),
-          if (sale.photoUrls.isNotEmpty) ...[
-            const SizedBox(height: 26),
-            const Text(
-              'Photos',
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 10),
-            SalePhotoGallery(
-              photoUrls: sale.photoUrls,
-              fallbackColor: sale.color,
-            ),
-          ],
-          const SizedBox(height: 26),
-          const Text(
-            'About this sale',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            sale.description,
-            style: const TextStyle(fontSize: 16, height: 1.5),
-          ),
-          const SizedBox(height: 32),
-          FilledButton.icon(
-            onPressed: () => openDirections(
-              context,
-              sale,
-              preferences:
-                  directionsPreferences ?? DirectionsPreferences.instance,
-              launcher: directionsLauncher,
-            ),
-            icon: const Icon(Icons.directions),
-            label: const Text('Get directions'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-            ),
-          ),
-        ],
+        padding: saleDetailsPadding,
+        children: saleDetailsSections(
+          context,
+          sale,
+          directionsPreferences: directionsPreferences,
+          directionsLauncher: directionsLauncher,
+        ),
       ),
     );
   }
 }
+
+const saleDetailsPadding = EdgeInsets.fromLTRB(20, 12, 20, 32);
 
 class SalePhotoGallery extends StatefulWidget {
   const SalePhotoGallery({
