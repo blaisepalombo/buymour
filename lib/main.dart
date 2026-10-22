@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -20,6 +21,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'accounts.dart';
 import 'firebase_options.dart';
 import 'motion.dart';
 import 'web_image_drop_bridge.dart';
@@ -31,6 +33,12 @@ const buymourImageProxyUrl = String.fromEnvironment('BUYMOUR_IMAGE_PROXY_URL');
 /// data (see tool/seed-demo-sales.mjs) never touches production. Off unless
 /// built with --dart-define=BUYMOUR_USE_EMULATORS=true.
 const buymourUseEmulators = bool.fromEnvironment('BUYMOUR_USE_EMULATORS');
+const buymourRecaptchaSiteKey = String.fromEnvironment(
+  'BUYMOUR_RECAPTCHA_SITE_KEY',
+);
+const buymourAndroidRecaptchaSiteKey = String.fromEnvironment(
+  'BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY',
+);
 const maxSalePhotos = 10;
 const maxSaleDescriptionLength = 2000;
 
@@ -61,6 +69,33 @@ class PilotMeasurement {
   }
 }
 
+/// Lets Firebase tell the real BuyMour apps apart from scripts. Requests are
+/// only rejected once enforcement is turned on in the Firebase console (see
+/// docs/BETA_SECURITY.md).
+Future<void> activateAppCheck() async {
+  if (buymourUseEmulators) return;
+  if (kIsWeb && buymourRecaptchaSiteKey.isEmpty) return;
+  try {
+    await FirebaseAppCheck.instance.activate(
+      providerWeb: kIsWeb
+          ? ReCaptchaEnterpriseProvider(buymourRecaptchaSiteKey)
+          : null,
+      // Play Integrity only vouches for installs from Google Play, so builds
+      // shared through App Distribution can use reCAPTCHA instead.
+      providerAndroid: kDebugMode
+          ? const AndroidDebugProvider()
+          : buymourAndroidRecaptchaSiteKey.isNotEmpty
+          ? const AndroidReCaptchaProvider(buymourAndroidRecaptchaSiteKey)
+          : const AndroidPlayIntegrityProvider(),
+      providerApple: kDebugMode
+          ? const AppleDebugProvider()
+          : const AppleAppAttestWithDeviceCheckFallbackProvider(),
+    );
+  } catch (error) {
+    debugPrint('App Check is unavailable: $error');
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
@@ -71,9 +106,11 @@ Future<void> main() async {
     await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
     FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
   }
+  await activateAppCheck();
   if (FirebaseAuth.instance.currentUser == null) {
     await FirebaseAuth.instance.signInAnonymously();
   }
+  await AccountController.instance.start();
   await DirectionsPreferences.instance.initialize(
     appStore,
     FirebaseAuth.instance.currentUser!.uid,
@@ -458,6 +495,7 @@ class Sale {
     this.ownerId,
     this.photoUrls = const [],
     this.schedule = const [],
+    this.organizerName,
   });
 
   final String? id;
@@ -478,6 +516,9 @@ class Sale {
   final double? longitude;
   final List<String> photoUrls;
   final List<SaleDayHours> schedule;
+
+  /// The organizer's public account name, on sales posted after accounts.
+  final String? organizerName;
 
   List<SaleDayHours> get effectiveSchedule {
     if (schedule.isNotEmpty) return schedule;
@@ -548,6 +589,7 @@ class Sale {
           (data['photoUrls'] as List?)?.whereType<String>().toList() ??
           const [],
       schedule: schedule,
+      organizerName: data['organizerName'] as String?,
     );
   }
 
@@ -555,6 +597,7 @@ class Sale {
     String uid, {
     List<String>? uploadedPhotoUrls,
     bool includeCreatedAt = true,
+    String? organizerName,
   }) {
     final data = <String, dynamic>{
       'title': title,
@@ -578,6 +621,7 @@ class Sale {
           .toList(growable: false),
     };
     if (includeCreatedAt) data['createdAt'] = FieldValue.serverTimestamp();
+    if (organizerName != null) data['organizerName'] = organizerName;
     return data;
   }
 }
@@ -1405,6 +1449,8 @@ abstract class SaleDraftStore {
   ) async {}
   Future<ThemeMode> loadThemeMode() async => ThemeMode.system;
   Future<void> saveThemeMode(ThemeMode themeMode) async {}
+  Future<bool> loadWelcomeSeen() async => false;
+  Future<void> saveWelcomeSeen() async {}
 }
 
 class AppShellState {
@@ -1480,6 +1526,12 @@ class HiveSaleDraftStore implements SaleDraftStore {
   @override
   Future<void> saveThemeMode(ThemeMode themeMode) =>
       box.put('themeMode', themeMode.name);
+
+  @override
+  Future<bool> loadWelcomeSeen() async => box.get('welcomeSeen') == true;
+
+  @override
+  Future<void> saveWelcomeSeen() => box.put('welcomeSeen', true);
 }
 
 String themeModeLabel(ThemeMode mode) => switch (mode) {
@@ -1662,6 +1714,7 @@ class _HomeScreenState extends State<HomeScreen> {
       GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
   bool draftLoaded = false;
+  bool showWelcome = false;
   late Stream<QuerySnapshot<Map<String, dynamic>>> salesStream;
   bool hasReceivedServerSales = false;
 
@@ -1670,18 +1723,37 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     salesStream = createSalesStream();
     loadSavedState();
+    AccountController.instance.addListener(onAccountChanged);
+  }
+
+  @override
+  void dispose() {
+    AccountController.instance.removeListener(onAccountChanged);
+    super.dispose();
+  }
+
+  // My sales follows whoever is signed in.
+  void onAccountChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> loadSavedState() async {
     final draft = await widget.draftStore.load();
-    final shellState = await widget.draftStore.loadShellState();
+    final welcomeSeen = await widget.draftStore.loadWelcomeSeen();
     if (!mounted) return;
+    // The app always opens on Sales. An unfinished sale stays saved as a
+    // draft in My sales instead of reopening the posting form.
     setState(() {
       saleDraft = draft;
-      selectedIndex = shellState.selectedIndex;
-      isPosting = shellState.isPosting;
+      showWelcome = !welcomeSeen && !AccountController.instance.isSignedIn;
       draftLoaded = true;
     });
+  }
+
+  Future<void> finishWelcome({required bool signIn}) async {
+    if (signIn) await openAccountSignIn(context);
+    unawaited(widget.draftStore.saveWelcomeSeen());
+    if (mounted) setState(() => showWelcome = false);
   }
 
   void saveShellState() {
@@ -1708,7 +1780,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() => saleDraft = null);
   }
 
-  void startPosting() {
+  Future<void> startPosting() async {
+    if (!await ensurePostingAccount(context) || !mounted) return;
     setState(() {
       selectedIndex = 2;
       isPosting = true;
@@ -1717,6 +1790,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> startImporting() async {
+    if (!await ensurePostingAccount(context) || !mounted) return;
     if (saleDraft?.hasContent ?? false) {
       final replace = await showDialog<bool>(
         context: context,
@@ -1906,6 +1980,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (sale.ownerId != null && sale.ownerId != user.uid) {
       throw StateError('This sale belongs to a different user.');
     }
+    final account = AccountController.instance;
+    if (!account.canPost) {
+      throw const AccountException('Sign in to your account to post sales.');
+    }
 
     final isEditing = sale.id != null;
     final saleReference = isEditing
@@ -1947,11 +2025,17 @@ class _HomeScreenState extends State<HomeScreen> {
         user.uid,
         uploadedPhotoUrls: photoUrls,
         includeCreatedAt: !isEditing,
+        organizerName: account.displayName,
       );
       if (isEditing) {
         await saleReference.update(saleData);
       } else {
-        await saleReference.set(saleData);
+        await createSaleWithPostingStamp(
+          firestore: FirebaseFirestore.instance,
+          uid: user.uid,
+          saleReference: saleReference,
+          saleData: saleData,
+        );
         unawaited(PilotMeasurement.instance.record('listing_submission'));
       }
     } catch (error) {
@@ -2014,6 +2098,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> editSale(Sale sale) async {
+    if (!await ensurePostingAccount(context) || !mounted) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) =>
@@ -2031,6 +2116,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     if (!draftLoaded) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (showWelcome) {
+      return WelcomeScreen(
+        onBrowse: () => finishWelcome(signIn: false),
+        onSignIn: () => finishWelcome(signIn: true),
+      );
     }
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: salesStream,
@@ -2187,6 +2278,129 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+/// Shown once on first launch. Browsing is the main path; an account is only
+/// needed to post, so signing in is offered but never required.
+class WelcomeScreen extends StatelessWidget {
+  const WelcomeScreen({
+    super.key,
+    required this.onBrowse,
+    required this.onSignIn,
+  });
+
+  final VoidCallback onBrowse;
+  final VoidCallback onSignIn;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final animate = !reduceMotionOf(context);
+    const points = [
+      (
+        Icons.storefront_outlined,
+        'See garage, yard, and estate sales near you',
+      ),
+      (Icons.map_outlined, 'Browse on a list or a map'),
+      (Icons.directions_outlined, 'Get directions in one tap'),
+    ];
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(24, 48, 24, 32),
+              children: [
+                EntranceMotion(
+                  animate: animate,
+                  order: 0,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.sell_outlined,
+                        size: 52,
+                        color: colorScheme.primary,
+                      ),
+                      const SizedBox(height: 18),
+                      Semantics(
+                        header: true,
+                        child: const Text(
+                          'Welcome to BuyMour',
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Find local sales this weekend and the treasures waiting at them.',
+                        style: TextStyle(
+                          fontSize: 17,
+                          height: 1.45,
+                          color: mutedTextColor(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 30),
+                for (var index = 0; index < points.length; index++)
+                  EntranceMotion(
+                    animate: animate,
+                    order: index + 1,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Row(
+                        children: [
+                          Icon(points[index].$1, color: colorScheme.primary),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Text(
+                              points[index].$2,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 26),
+                FilledButton(
+                  key: const Key('welcome-browse'),
+                  onPressed: onBrowse,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(54),
+                  ),
+                  child: const Text('Browse sales'),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  key: const Key('welcome-sign-in'),
+                  onPressed: onSignIn,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(54),
+                  ),
+                  child: const Text('Sign in or create an account'),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'You only need an account to post a sale.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: mutedTextColor(context)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 void openFeedbackAndPrivacy(BuildContext context) {
   Navigator.of(
     context,
@@ -2207,9 +2421,14 @@ class BetaInfoButton extends StatelessWidget {
 }
 
 class FeedbackPrivacyScreen extends StatelessWidget {
-  const FeedbackPrivacyScreen({super.key, this.onSendFeedback});
+  const FeedbackPrivacyScreen({
+    super.key,
+    this.onSendFeedback,
+    this.accountController,
+  });
 
   final Future<bool> Function(Uri uri)? onSendFeedback;
+  final AccountController? accountController;
 
   Future<void> chooseAppearance(BuildContext context) async {
     final selected = await showModalBottomSheet<ThemeMode>(
@@ -2281,6 +2500,13 @@ class FeedbackPrivacyScreen extends StatelessWidget {
         builder: (context, _) => ListView(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
           children: [
+            const Text(
+              'Account',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 10),
+            AccountSettingsSection(accountController: accountController),
+            const SizedBox(height: 30),
             const Text(
               'Preferences',
               style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
@@ -2362,7 +2588,7 @@ class FeedbackPrivacyScreen extends StatelessWidget {
               icon: Icons.person_outline,
               title: 'Account',
               text:
-                  'BuyMour creates an anonymous Firebase account for this app installation. You do not need to provide a name, email address, or password to browse or post.',
+                  'You can browse without an account. To post, you sign in with Apple, Google, or an email and password. Your public name appears on your sales; your email address stays private. You can delete your account and all of your sales in Settings at any time.',
             ),
             const _PrivacyItem(
               icon: Icons.public_outlined,
@@ -5762,6 +5988,13 @@ List<Widget> saleDetailsSections(
       ),
       text: saleTypeDisplayLabel(sale.type),
     ),
+    if (sale.organizerName != null) ...[
+      const SizedBox(height: 12),
+      DetailRow(
+        icon: Icons.person_outline,
+        text: 'Posted by ${sale.organizerName}',
+      ),
+    ],
     const SizedBox(height: 20),
     Wrap(
       spacing: 8,
@@ -7907,8 +8140,12 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       if (!mounted) return;
       setState(() => posting = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not save the sale. Please try again.'),
+        SnackBar(
+          content: Text(
+            error is AccountException
+                ? error.message
+                : 'Could not save the sale. Please try again.',
+          ),
         ),
       );
     }

@@ -13,6 +13,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 
 const projectId = 'demo-buymour-rules';
@@ -61,8 +62,50 @@ function dailySchedule(dayCount) {
   }));
 }
 
-function ownerFirestore(ownerId = 'owner-1') {
-  return testEnvironment.authenticatedContext(ownerId).firestore();
+function ownerFirestore(ownerId = 'owner-1', token = {}) {
+  return testEnvironment.authenticatedContext(ownerId, {
+    email: `${ownerId}@example.com`,
+    email_verified: true,
+    ...token,
+  }).firestore();
+}
+
+function anonymousFirestore(uid = 'owner-1') {
+  return testEnvironment.authenticatedContext(uid, {
+    firebase: { sign_in_provider: 'anonymous' },
+  }).firestore();
+}
+
+const organizerName = 'Pat Seller';
+
+async function seedProfile(uid, profile) {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'users', uid), profile);
+  });
+}
+
+function minutesAgo(minutes) {
+  return Timestamp.fromMillis(Date.now() - minutes * 60 * 1000);
+}
+
+// Posts the way the app does: the sale plus the owner's posting stamp in one
+// batch. By default it starts from a fresh profile so validation tests don't
+// trip the rate limit.
+async function postSale(db, saleId, sale, {
+  uid = sale.ownerId,
+  profile = { displayName: organizerName },
+  stamp,
+} = {}) {
+  if (profile) await seedProfile(uid, profile);
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', uid), stamp ?? {
+    lastPostAt: serverTimestamp(),
+    lastSaleId: saleId,
+    windowStart: serverTimestamp(),
+    postsInWindow: 1,
+  }, { merge: true });
+  batch.set(doc(db, 'sales', saleId), { organizerName, ...sale });
+  return batch.commit();
 }
 
 async function seedSale(data = {}) {
@@ -99,15 +142,13 @@ test('anyone can read a sale', async () => {
 
 test('an authenticated owner can create a valid sale', async () => {
   const db = ownerFirestore();
-  await assertSucceeds(setDoc(doc(db, 'sales', 'sale-1'), validSale('owner-1')));
+  await assertSucceeds(postSale(db, 'sale-1', validSale('owner-1')));
 });
 
 test('an authenticated owner can create a multi-day sale', async () => {
   const db = ownerFirestore();
   const finalClose = Timestamp.fromDate(new Date('2026-10-11T19:00:00Z'));
-  await assertSucceeds(setDoc(
-    doc(db, 'sales', 'multi-day'),
-    validSale('owner-1', {
+  await assertSucceeds(postSale(db, 'multi-day', validSale('owner-1', {
       endsAt: finalClose,
       schedule: [
         {
@@ -126,9 +167,7 @@ test('an authenticated owner can create a multi-day sale', async () => {
 test('an authenticated owner can create up to seven sale days', async () => {
   const db = ownerFirestore();
   const sevenDays = dailySchedule(7);
-  await assertSucceeds(setDoc(
-    doc(db, 'sales', 'seven-day'),
-    validSale('owner-1', {
+  await assertSucceeds(postSale(db, 'seven-day', validSale('owner-1', {
       startsAt: sevenDays[0].startsAt,
       endsAt: sevenDays[6].endsAt,
       schedule: sevenDays,
@@ -136,9 +175,7 @@ test('an authenticated owner can create up to seven sale days', async () => {
   ));
 
   const eightDays = dailySchedule(8);
-  await assertFails(setDoc(
-    doc(db, 'sales', 'eight-day'),
-    validSale('owner-1', {
+  await assertFails(postSale(db, 'eight-day', validSale('owner-1', {
       startsAt: eightDays[0].startsAt,
       endsAt: eightDays[7].endsAt,
       schedule: eightDays,
@@ -150,10 +187,8 @@ test('create accepts a legacy sale but rejects invalid daily hours', async () =>
   const db = ownerFirestore();
   const missingSchedule = validSale('owner-1');
   delete missingSchedule.schedule;
-  await assertSucceeds(setDoc(doc(db, 'sales', 'missing-schedule'), missingSchedule));
-  await assertFails(setDoc(
-    doc(db, 'sales', 'backwards-schedule'),
-    validSale('owner-1', {
+  await assertSucceeds(postSale(db, 'missing-schedule', missingSchedule));
+  await assertFails(postSale(db, 'backwards-schedule', validSale('owner-1', {
       schedule: [{
         startsAt: Timestamp.fromDate(new Date('2026-10-10T20:00:00Z')),
         endsAt: Timestamp.fromDate(new Date('2026-10-10T14:00:00Z')),
@@ -164,55 +199,39 @@ test('create accepts a legacy sale but rejects invalid daily hours', async () =>
 
 test('an unauthenticated visitor cannot create a sale', async () => {
   const db = testEnvironment.unauthenticatedContext().firestore();
-  await assertFails(setDoc(doc(db, 'sales', 'sale-1'), validSale('owner-1')));
+  await assertFails(postSale(db, 'sale-1', validSale('owner-1')));
 });
 
 test('a user cannot create a sale for another owner', async () => {
   const db = ownerFirestore('attacker');
-  await assertFails(setDoc(doc(db, 'sales', 'sale-1'), validSale('owner-1')));
+  await assertFails(postSale(db, 'sale-1', validSale('owner-1')));
 });
 
 test('create rejects unknown fields and invalid sale types', async () => {
   const db = ownerFirestore();
-  await assertFails(setDoc(
-    doc(db, 'sales', 'extra-field'),
-    validSale('owner-1', { admin: true }),
+  await assertFails(postSale(db, 'extra-field', validSale('owner-1', { admin: true }),
   ));
-  await assertFails(setDoc(
-    doc(db, 'sales', 'bad-type'),
-    validSale('owner-1', { type: 'Fake sale' }),
+  await assertFails(postSale(db, 'bad-type', validSale('owner-1', { type: 'Fake sale' }),
   ));
 });
 
 test('create rejects invalid category elements', async () => {
   const db = ownerFirestore();
-  await assertFails(setDoc(
-    doc(db, 'sales', 'non-string-category'),
-    validSale('owner-1', { categories: ['Tools', 42] }),
+  await assertFails(postSale(db, 'non-string-category', validSale('owner-1', { categories: ['Tools', 42] }),
   ));
-  await assertFails(setDoc(
-    doc(db, 'sales', 'long-category'),
-    validSale('owner-1', { categories: ['x'.repeat(41)] }),
+  await assertFails(postSale(db, 'long-category', validSale('owner-1', { categories: ['x'.repeat(41)] }),
   ));
-  await assertFails(setDoc(
-    doc(db, 'sales', 'duplicate-category'),
-    validSale('owner-1', { categories: ['Tools', 'Tools'] }),
+  await assertFails(postSale(db, 'duplicate-category', validSale('owner-1', { categories: ['Tools', 'Tools'] }),
   ));
 });
 
 test('create rejects invalid photo URL elements', async () => {
   const db = ownerFirestore();
-  await assertFails(setDoc(
-    doc(db, 'sales', 'non-string-photo'),
-    validSale('owner-1', { photoUrls: [42] }),
+  await assertFails(postSale(db, 'non-string-photo', validSale('owner-1', { photoUrls: [42] }),
   ));
-  await assertFails(setDoc(
-    doc(db, 'sales', 'external-photo'),
-    validSale('owner-1', { photoUrls: ['https://example.com/photo.jpg'] }),
+  await assertFails(postSale(db, 'external-photo', validSale('owner-1', { photoUrls: ['https://example.com/photo.jpg'] }),
   ));
-  await assertFails(setDoc(
-    doc(db, 'sales', 'other-owner-photo'),
-    validSale('owner-1', { photoUrls: [photoUrl('owner-2')] }),
+  await assertFails(postSale(db, 'other-owner-photo', validSale('owner-1', { photoUrls: [photoUrl('owner-2')] }),
   ));
 });
 
@@ -222,13 +241,9 @@ test('create accepts ten photos and rejects an eleventh', async () => {
     { length: 10 },
     (_, index) => photoUrl('owner-1', `photo-${index}.jpg`),
   );
-  await assertSucceeds(setDoc(
-    doc(db, 'sales', 'ten-photos'),
-    validSale('owner-1', { photoUrls: tenPhotos }),
+  await assertSucceeds(postSale(db, 'ten-photos', validSale('owner-1', { photoUrls: tenPhotos }),
   ));
-  await assertFails(setDoc(
-    doc(db, 'sales', 'eleven-photos'),
-    validSale('owner-1', {
+  await assertFails(postSale(db, 'eleven-photos', validSale('owner-1', {
       photoUrls: [...tenPhotos, photoUrl('owner-1', 'photo-10.jpg')],
     }),
   ));
@@ -241,9 +256,7 @@ test('create accepts a full ten-photo multi-day listing', async () => {
     (_, index) => photoUrl('owner-1', `full-photo-${index}.jpg`),
   );
   const schedule = dailySchedule(3);
-  await assertSucceeds(setDoc(
-    doc(db, 'sales', 'full-listing'),
-    validSale('owner-1', {
+  await assertSucceeds(postSale(db, 'full-listing', validSale('owner-1', {
       title: '🔥 🔥 THIS IS THE ESTATE SALE YOU DO NOT WANT TO MISS! 🔥 🔥',
       description: '🔥'.repeat(100) + ' A full imported sale description. ',
       categories: ['Tools', 'Furniture', 'Collectibles', 'Clothing', 'Household'],
@@ -316,4 +329,173 @@ test('an owner can end and delete a sale', async () => {
   const db = ownerFirestore();
   await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), { status: 'ended' }));
   await assertSucceeds(deleteDoc(doc(db, 'sales', 'sale-1')));
+});
+
+test('anonymous and unverified accounts cannot post a sale', async () => {
+  await assertFails(postSale(anonymousFirestore(), 'anon', validSale('owner-1')));
+  await assertFails(postSale(
+    ownerFirestore('owner-1', { email_verified: false }),
+    'unverified',
+    validSale('owner-1'),
+  ));
+});
+
+test('a sale cannot be posted without the profile posting stamp', async () => {
+  await seedProfile('owner-1', { displayName: organizerName });
+  const db = ownerFirestore();
+  await assertFails(setDoc(
+    doc(db, 'sales', 'unstamped'),
+    { organizerName, ...validSale('owner-1') },
+  ));
+});
+
+test('the organizer name must match the profile', async () => {
+  const db = ownerFirestore();
+  await assertFails(postSale(
+    db,
+    'wrong-name',
+    validSale('owner-1', { organizerName: 'Someone Else' }),
+  ));
+  await assertFails(postSale(
+    db,
+    'no-name',
+    validSale('owner-1', { organizerName: 'Pat Seller' }),
+    { profile: {} },
+  ));
+});
+
+test('posting is limited to one sale a minute', async () => {
+  const db = ownerFirestore();
+  await assertSucceeds(postSale(db, 'first', validSale('owner-1')));
+  await assertFails(postSale(db, 'second', validSale('owner-1'), {
+    profile: null,
+    stamp: {
+      lastPostAt: serverTimestamp(),
+      lastSaleId: 'second',
+      postsInWindow: 2,
+    },
+  }));
+
+  await seedProfile('owner-1', {
+    displayName: organizerName,
+    lastPostAt: minutesAgo(2),
+    lastSaleId: 'first',
+    windowStart: minutesAgo(2),
+    postsInWindow: 1,
+  });
+  await assertSucceeds(postSale(db, 'later', validSale('owner-1'), {
+    profile: null,
+    stamp: {
+      lastPostAt: serverTimestamp(),
+      lastSaleId: 'later',
+      postsInWindow: 2,
+    },
+  }));
+});
+
+test('posting is limited to ten sales a day', async () => {
+  const db = ownerFirestore();
+  const busyProfile = (postsInWindow) => ({
+    displayName: organizerName,
+    lastPostAt: minutesAgo(5),
+    lastSaleId: 'earlier',
+    windowStart: minutesAgo(60),
+    postsInWindow,
+  });
+  const nextStamp = (saleId, postsInWindow) => ({
+    lastPostAt: serverTimestamp(),
+    lastSaleId: saleId,
+    postsInWindow,
+  });
+
+  await seedProfile('owner-1', busyProfile(9));
+  await assertSucceeds(postSale(db, 'tenth', validSale('owner-1'), {
+    profile: null,
+    stamp: nextStamp('tenth', 10),
+  }));
+
+  await seedProfile('owner-1', busyProfile(10));
+  await assertFails(postSale(db, 'eleventh', validSale('owner-1'), {
+    profile: null,
+    stamp: nextStamp('eleventh', 11),
+  }));
+  // The window can't be restarted early.
+  await assertFails(postSale(db, 'restart', validSale('owner-1'), {
+    profile: null,
+    stamp: {
+      lastPostAt: serverTimestamp(),
+      lastSaleId: 'restart',
+      windowStart: serverTimestamp(),
+      postsInWindow: 1,
+    },
+  }));
+
+  await seedProfile('owner-1', {
+    ...busyProfile(10),
+    windowStart: minutesAgo(25 * 60),
+  });
+  await assertSucceeds(postSale(db, 'next-day', validSale('owner-1'), {
+    profile: null,
+  }));
+});
+
+test('profiles are private and validate the display name', async () => {
+  const db = ownerFirestore();
+  await assertSucceeds(setDoc(doc(db, 'users', 'owner-1'), {
+    displayName: organizerName,
+  }));
+  await assertSucceeds(getDoc(doc(db, 'users', 'owner-1')));
+  await assertFails(getDoc(doc(ownerFirestore('owner-2'), 'users', 'owner-1')));
+  await assertFails(setDoc(doc(ownerFirestore('owner-2'), 'users', 'owner-1'), {
+    displayName: 'Hijacked',
+  }));
+
+  await assertFails(setDoc(doc(db, 'users', 'owner-1'), { displayName: 'P' }));
+  await assertFails(setDoc(doc(db, 'users', 'owner-1'), {
+    displayName: 'x'.repeat(41),
+  }));
+  await assertFails(setDoc(doc(db, 'users', 'owner-1'), {
+    displayName: ' Padded ',
+  }));
+  await assertFails(setDoc(doc(db, 'users', 'owner-1'), {
+    displayName: organizerName,
+    isAdmin: true,
+  }));
+});
+
+test('posting fields cannot be rolled back to dodge the limit', async () => {
+  await seedProfile('owner-1', {
+    displayName: organizerName,
+    lastPostAt: minutesAgo(0.2),
+    lastSaleId: 'recent',
+    windowStart: minutesAgo(60),
+    postsInWindow: 10,
+  });
+  const db = ownerFirestore();
+  await assertFails(updateDoc(doc(db, 'users', 'owner-1'), {
+    lastPostAt: minutesAgo(30),
+  }));
+  await assertFails(updateDoc(doc(db, 'users', 'owner-1'), { postsInWindow: 0 }));
+  await assertSucceeds(updateDoc(doc(db, 'users', 'owner-1'), {
+    displayName: 'Pat S.',
+  }));
+});
+
+test('an anonymous pilot owner can still edit and delete an old sale', async () => {
+  await seedSale();
+  const db = anonymousFirestore('owner-1');
+  await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), {
+    title: 'Updated pilot sale',
+  }));
+  await assertSucceeds(deleteDoc(doc(db, 'sales', 'sale-1')));
+});
+
+test('updating the organizer name must match the profile', async () => {
+  await seedSale();
+  await seedProfile('owner-1', { displayName: organizerName });
+  const db = ownerFirestore();
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), {
+    organizerName: 'Someone Else',
+  }));
+  await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), { organizerName }));
 });

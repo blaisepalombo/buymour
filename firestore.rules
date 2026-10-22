@@ -21,7 +21,8 @@ service cloud.firestore {
         'longitude',
         'photoUrls',
         'createdAt',
-        'schedule'
+        'schedule',
+        'organizerName'
       ];
     }
 
@@ -129,6 +130,13 @@ service cloud.firestore {
         && schedule[schedule.size() - 1].endsAt == endsAt;
     }
 
+    function validDisplayName(name) {
+      return name is string
+        && name.size() >= 2
+        && name.size() <= 40
+        && name.matches('^\\S(.*\\S)?$');
+    }
+
     function validSale(data) {
       return data.keys().hasAll(requiredSaleFields())
         && data.keys().hasOnly(saleFields())
@@ -169,20 +177,91 @@ service cloud.firestore {
         && data.longitude is number
         && data.longitude >= -180
         && data.longitude <= 180
-        && validPhotoUrls(data.photoUrls);
+        && validPhotoUrls(data.photoUrls)
+        && (!('organizerName' in data) || validDisplayName(data.organizerName));
+    }
+
+    // Google and Apple accounts arrive verified; email accounts must confirm
+    // their address first. Anonymous visitors have no email at all.
+    function isVerifiedAccount() {
+      return request.auth != null
+        && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function profileAfter() {
+      return getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function organizerNameMatchesProfile(data) {
+      return !('organizerName' in data)
+        || data.organizerName == profileAfter().displayName;
+    }
+
+    function profileFields() {
+      return ['displayName', 'lastPostAt', 'lastSaleId', 'windowStart', 'postsInWindow'];
+    }
+
+    function postingFieldsUnchanged(before, after) {
+      return after.get('lastPostAt', null) == before.get('lastPostAt', null)
+        && after.get('lastSaleId', null) == before.get('lastSaleId', null)
+        && after.get('windowStart', null) == before.get('windowStart', null)
+        && after.get('postsInWindow', null) == before.get('postsInWindow', null);
+    }
+
+    // Posting a sale stamps the owner's profile in the same batch: at most one
+    // new sale a minute and ten in any 24-hour window.
+    function validPostingStamp(before, after) {
+      return after.lastPostAt == request.time
+        && after.lastSaleId is string
+        && (!('lastPostAt' in before)
+          || before.lastPostAt <= request.time - duration.value(1, 'm'))
+        && after.postsInWindow is int
+        && after.postsInWindow <= 10
+        && (
+          (after.windowStart == request.time
+            && after.postsInWindow == 1
+            && (!('windowStart' in before)
+              || before.windowStart <= request.time - duration.value(1, 'd')))
+          || ('windowStart' in before
+            && after.windowStart == before.windowStart
+            && after.postsInWindow == before.postsInWindow + 1)
+        );
+    }
+
+    function validProfileWrite(before, after) {
+      return after.keys().hasOnly(profileFields())
+        && (!('displayName' in after) || validDisplayName(after.displayName))
+        && (postingFieldsUnchanged(before, after)
+          || validPostingStamp(before, after));
+    }
+
+    match /users/{userId} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+
+      allow create: if request.auth != null
+        && request.auth.uid == userId
+        && validProfileWrite({}, request.resource.data);
+
+      allow update: if request.auth != null
+        && request.auth.uid == userId
+        && validProfileWrite(resource.data, request.resource.data);
     }
 
     match /sales/{saleId} {
       allow read: if true;
 
-      allow create: if request.auth != null
+      allow create: if isVerifiedAccount()
         && validSale(request.resource.data)
         && request.resource.data.status == 'active'
-        && request.resource.data.createdAt == request.time;
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.organizerName == profileAfter().displayName
+        && profileAfter().lastSaleId == saleId
+        && profileAfter().lastPostAt == request.time;
 
       allow update: if request.auth != null
         && resource.data.ownerId == request.auth.uid
         && validSale(request.resource.data)
+        && organizerNameMatchesProfile(request.resource.data)
         && request.resource.data.ownerId == resource.data.ownerId
         && request.resource.data.createdAt == resource.data.createdAt
         && (resource.data.status != 'ended'

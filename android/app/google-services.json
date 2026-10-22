@@ -12,7 +12,28 @@
           "package_name": "com.buymour.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "888228261697-1lthq161fdbthn30a131tcvqj4tlndu9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.buymour.app",
+            "certificate_hash": "83362bb344d0c367442543eed5f2cfb4ac9bdc22"
+          }
+        },
+        {
+          "client_id": "888228261697-uks3a9j0utkhni94970mq915m2q2376l.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.buymour.app",
+            "certificate_hash": "f0c7a16a14442c8cbf21c85a36bf2e46e5cc13ff"
+          }
+        },
+        {
+          "client_id": "888228261697-961cvefvg024kr21tq7847caf74q1usa.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyD_w1CA9of44fT1v6q6nkJ5biiKISV17Hw"
@@ -20,7 +41,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "888228261697-961cvefvg024kr21tq7847caf74q1usa.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "888228261697-vkmkrbdiqb1m2jas59hkcrh1h8nqitvj.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.buymour.app"
+              }
+            }
+          ]
         }
       }
     }

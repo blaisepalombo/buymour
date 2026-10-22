@@ -69,6 +69,8 @@ class DefaultFirebaseOptions {
     messagingSenderId: '888228261697',
     projectId: 'buymour',
     storageBucket: 'buymour.firebasestorage.app',
+    iosClientId:
+        '888228261697-vkmkrbdiqb1m2jas59hkcrh1h8nqitvj.apps.googleusercontent.com',
     iosBundleId: 'com.buymour.app',
   );
 }

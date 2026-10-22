@@ -221,6 +221,10 @@ void main() {
     expect(shellState.selectedIndex, 2);
     expect(shellState.isPosting, isTrue);
 
+    expect(await store.loadWelcomeSeen(), isFalse);
+    await store.saveWelcomeSeen();
+    expect(await store.loadWelcomeSeen(), isTrue);
+
     await store.clear();
     expect(await store.load(), isNull);
     await box.close();
