@@ -19,6 +19,7 @@ import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
+import 'package:url_launcher/link.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'accounts.dart';
@@ -2435,15 +2436,21 @@ class WelcomeScreen extends StatelessWidget {
   }
 }
 
-Future<void> openExternalPage(BuildContext context, String url) async {
-  final opened = await launchUrl(
-    Uri.parse(url),
-    mode: LaunchMode.externalApplication,
-  );
-  if (!opened && context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('Open $url in your browser.')));
+/// Opens a buymour.com page in a new browser tab. On the web this is a real
+/// link, because browsers block new tabs opened from script as pop-ups.
+class ExternalPageLink extends StatelessWidget {
+  const ExternalPageLink({super.key, required this.url, required this.builder});
+
+  final String url;
+  final Widget Function(BuildContext context, VoidCallback? open) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    return Link(
+      uri: Uri.parse(url),
+      target: LinkTarget.blank,
+      builder: (context, followLink) => builder(context, followLink),
+    );
   }
 }
 
@@ -2676,17 +2683,23 @@ class FeedbackPrivacyScreen extends StatelessWidget {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => openCommunityRules(context),
                   ),
-                  ListTile(
-                    leading: const Icon(Icons.description_outlined),
-                    title: const Text('Terms of use'),
-                    trailing: const Icon(Icons.open_in_new),
-                    onTap: () => openExternalPage(context, buymourTermsUrl),
+                  ExternalPageLink(
+                    url: buymourTermsUrl,
+                    builder: (context, open) => ListTile(
+                      leading: const Icon(Icons.description_outlined),
+                      title: const Text('Terms of use'),
+                      trailing: const Icon(Icons.open_in_new),
+                      onTap: open,
+                    ),
                   ),
-                  ListTile(
-                    leading: const Icon(Icons.privacy_tip_outlined),
-                    title: const Text('Privacy policy'),
-                    trailing: const Icon(Icons.open_in_new),
-                    onTap: () => openExternalPage(context, buymourPrivacyUrl),
+                  ExternalPageLink(
+                    url: buymourPrivacyUrl,
+                    builder: (context, open) => ListTile(
+                      leading: const Icon(Icons.privacy_tip_outlined),
+                      title: const Text('Privacy policy'),
+                      trailing: const Icon(Icons.open_in_new),
+                      onTap: open,
+                    ),
                   ),
                 ],
               ),
@@ -9242,9 +9255,12 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           Wrap(
             spacing: 4,
             children: [
-              TextButton(
-                onPressed: () => openExternalPage(context, buymourTermsUrl),
-                child: const Text('Terms of use'),
+              ExternalPageLink(
+                url: buymourTermsUrl,
+                builder: (context, open) => TextButton(
+                  onPressed: open,
+                  child: const Text('Terms of use'),
+                ),
               ),
               TextButton(
                 onPressed: () => openCommunityRules(context),
