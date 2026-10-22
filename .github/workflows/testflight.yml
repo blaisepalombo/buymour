@@ -2,6 +2,16 @@ name: TestFlight beta
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: >-
+          Mac to build on. Apple silicon is about twice as fast; if the job sits
+          in "Queued" for more than a few minutes, cancel and pick Intel.
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
 
 permissions:
   contents: read
@@ -13,9 +23,9 @@ concurrency:
 jobs:
   build-and-upload:
     name: Build and upload iPhone beta
-    # Intel macOS 26 has the same Xcode 26 toolchain Apple requires, and
-    # more spare capacity than the Apple-silicon pool.
-    runs-on: macos-26-intel
+    # Both runners ship the Xcode 26 toolchain Apple requires. Apple silicon
+    # builds faster; Intel has more spare capacity when that pool is busy.
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 45
     env:
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
