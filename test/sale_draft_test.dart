@@ -225,6 +225,10 @@ void main() {
     await store.saveWelcomeSeen();
     expect(await store.loadWelcomeSeen(), isTrue);
 
+    expect(await store.loadSalesView(), isNull);
+    await store.saveSalesView(SalesViewMode.grid);
+    expect(await store.loadSalesView(), SalesViewMode.grid);
+
     await store.clear();
     expect(await store.load(), isNull);
     await box.close();

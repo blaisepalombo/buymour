@@ -9,6 +9,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 class MemoryPreferenceStore extends SaleDraftStore {
   final providers = <String, DirectionsProvider>{};
   ThemeMode savedThemeMode = ThemeMode.system;
+  SalesViewMode? savedSalesView;
 
   @override
   Future<void> clear() async {}
@@ -37,6 +38,14 @@ class MemoryPreferenceStore extends SaleDraftStore {
   @override
   Future<void> saveThemeMode(ThemeMode themeMode) async {
     savedThemeMode = themeMode;
+  }
+
+  @override
+  Future<SalesViewMode?> loadSalesView() async => savedSalesView;
+
+  @override
+  Future<void> saveSalesView(SalesViewMode view) async {
+    savedSalesView = view;
   }
 }
 
@@ -83,6 +92,7 @@ Widget listApp({
   bool isOffline = false,
   Object? error,
   VoidCallback? onRetry,
+  DisplayPreferences? displayPreferences,
 }) {
   return MaterialApp(
     home: SalesListScreen(
@@ -96,6 +106,8 @@ Widget listApp({
       isOffline: isOffline,
       error: error,
       onRetry: onRetry ?? () {},
+      // A fresh preference per test so a saved list/grid choice can't leak.
+      displayPreferences: displayPreferences ?? DisplayPreferences(),
     ),
   );
 }
@@ -946,6 +958,37 @@ void main() {
 
     expect(find.byType(SliverList), findsOneWidget);
     expect(find.byType(SliverGrid), findsNothing);
+  });
+
+  testWidgets('the list or grid choice is remembered after reopening', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.reset);
+    final store = MemoryPreferenceStore();
+    final preferences = DisplayPreferences();
+    await preferences.initialize(store);
+    final sales = [detailSale(id: 'kept-1'), detailSale(id: 'kept-2')];
+
+    await tester.pumpWidget(
+      listApp(sales: sales, displayPreferences: preferences),
+    );
+    await tester.tap(find.byTooltip('Grid view'));
+    await tester.pumpAndSettle();
+    expect(store.savedSalesView, SalesViewMode.grid);
+
+    // Reopen the app: a new preferences object loads from the same store.
+    await tester.pumpWidget(const SizedBox());
+    final reopened = DisplayPreferences();
+    await reopened.initialize(store);
+    await tester.pumpWidget(
+      listApp(sales: sales, displayPreferences: reopened),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SliverGrid), findsOneWidget);
+    expect(find.byType(SliverList), findsNothing);
   });
 
   testWidgets('grid card photos browse with visible controls', (tester) async {

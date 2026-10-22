@@ -1451,6 +1451,8 @@ abstract class SaleDraftStore {
   Future<void> saveThemeMode(ThemeMode themeMode) async {}
   Future<bool> loadWelcomeSeen() async => false;
   Future<void> saveWelcomeSeen() async {}
+  Future<SalesViewMode?> loadSalesView() async => null;
+  Future<void> saveSalesView(SalesViewMode view) async {}
 }
 
 class AppShellState {
@@ -1532,6 +1534,16 @@ class HiveSaleDraftStore implements SaleDraftStore {
 
   @override
   Future<void> saveWelcomeSeen() => box.put('welcomeSeen', true);
+
+  @override
+  Future<SalesViewMode?> loadSalesView() async {
+    final value = box.get('salesView');
+    return SalesViewMode.values.where((view) => view.name == value).firstOrNull;
+  }
+
+  @override
+  Future<void> saveSalesView(SalesViewMode view) =>
+      box.put('salesView', view.name);
 }
 
 String themeModeLabel(ThemeMode mode) => switch (mode) {
@@ -1553,13 +1565,25 @@ class DisplayPreferences extends ChangeNotifier {
 
   SaleDraftStore? _store;
   ThemeMode _themeMode = ThemeMode.system;
+  SalesViewMode? _salesView;
 
   ThemeMode get themeMode => _themeMode;
+
+  /// The list or grid choice on Sales, or null to pick one by screen width.
+  SalesViewMode? get salesView => _salesView;
 
   Future<void> initialize(SaleDraftStore store) async {
     _store = store;
     _themeMode = await store.loadThemeMode();
+    _salesView = await store.loadSalesView();
     notifyListeners();
+  }
+
+  Future<void> setSalesView(SalesViewMode view) async {
+    if (_salesView == view) return;
+    _salesView = view;
+    notifyListeners();
+    await _store?.saveSalesView(view);
   }
 
   Future<void> setThemeMode(ThemeMode themeMode) async {
@@ -4469,10 +4493,12 @@ class SalesListScreen extends StatefulWidget {
     required this.isOffline,
     required this.error,
     required this.onRetry,
+    this.displayPreferences,
   });
 
   final List<Sale> sales;
   final bool hasUpcomingSales;
+  final DisplayPreferences? displayPreferences;
   final ShopperFilters filters;
   final VoidCallback? onOpenFilters;
   final VoidCallback? onClearFilters;
@@ -4487,8 +4513,17 @@ class SalesListScreen extends StatefulWidget {
 }
 
 class _SalesListScreenState extends State<SalesListScreen> {
-  SalesViewMode? _selectedView;
+  // Remembered across launches, so grid stays grid after reopening the app.
+  late SalesViewMode? _selectedView = _preferences.salesView;
   final _enteredSaleIds = <String>{};
+
+  DisplayPreferences get _preferences =>
+      widget.displayPreferences ?? DisplayPreferences.instance;
+
+  void _selectView(SalesViewMode view) {
+    setState(() => _selectedView = view);
+    unawaited(_preferences.setSalesView(view));
+  }
 
   @override
   void didUpdateWidget(SalesListScreen oldWidget) {
@@ -4561,10 +4596,10 @@ class _SalesListScreenState extends State<SalesListScreen> {
                 final toolbar = _SalesToolbar(
                   selectedView: view,
                   // Cards ease in again in the new layout; the toolbar stays put.
-                  onViewSelected: (nextView) => setState(() {
-                    _selectedView = nextView;
+                  onViewSelected: (nextView) {
                     _enteredSaleIds.clear();
-                  }),
+                    _selectView(nextView);
+                  },
                   filters: widget.filters,
                   onOpenFilters: widget.onOpenFilters,
                   onFiltersChanged: widget.onFiltersChanged,
@@ -4689,8 +4724,7 @@ class _SalesListScreenState extends State<SalesListScreen> {
                 LayoutBuilder(
                   builder: (context, constraints) => _SalesToolbar(
                     selectedView: _effectiveView(constraints.maxWidth),
-                    onViewSelected: (view) =>
-                        setState(() => _selectedView = view),
+                    onViewSelected: _selectView,
                     filters: widget.filters,
                     onOpenFilters: widget.onOpenFilters,
                     onFiltersChanged: widget.onFiltersChanged,
