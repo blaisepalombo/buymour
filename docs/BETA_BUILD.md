@@ -110,3 +110,28 @@ To distribute a beta:
 The workflow also preserves the signed IPA as a private GitHub artifact for 14
 days. Apple signing files exist only temporarily on the runner and are removed
 after every run.
+
+## Web app (app.buymour.com)
+
+The web app is a second Firebase Hosting site, `buymour-app`
+(https://buymour-app.web.app). buymour.com stays the landing page. To publish
+the current branch:
+
+```powershell
+.\tool\deploy_web_app.ps1
+```
+
+The script builds Flutter web with the address-suggestion key from
+`web/index.html` and deploys only `hosting:buymour-app`. Set
+`BUYMOUR_RECAPTCHA_SITE_KEY` first to turn on App Check for the web.
+
+One-time console setup:
+
+1. **Google Cloud > APIs & Services > Credentials:** add
+   `https://buymour-app.web.app/*` and `https://app.buymour.com/*` to the web
+   Maps key's website restrictions, or the map and address search fail.
+2. **Firebase > Authentication > Settings > Authorized domains:** add
+   `buymour-app.web.app` and `app.buymour.com` so sign-in popups work.
+3. **Firebase > Hosting > buymour-app > Add custom domain:** enter
+   `app.buymour.com`, then add the DNS records it shows at the DNS provider
+   (set them to DNS only, not proxied). The certificate can take up to a day.

@@ -38,20 +38,52 @@
     },
     "singleProjectMode": true
   },
-  "hosting": {
-    "site": "buymour",
-    "public": "landing",
-    "cleanUrls": true,
-    "headers": [
-      {
-        "source": "**/*.@(jpg|svg|css)",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "public, max-age=86400"
-          }
-        ]
-      }
-    ]
-  }
+  "hosting": [
+    {
+      "site": "buymour",
+      "public": "landing",
+      "cleanUrls": true,
+      "headers": [
+        {
+          "source": "**/*.@(jpg|svg|css)",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=86400"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "site": "buymour-app",
+      "public": "build/web",
+      "rewrites": [
+        {
+          "source": "**",
+          "destination": "/index.html"
+        }
+      ],
+      "headers": [
+        {
+          "source": "**/*.@(html|js|json|wasm)",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache"
+            }
+          ]
+        },
+        {
+          "source": "**/*.@(png|jpg|svg|otf|ttf|woff2)",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=86400"
+            }
+          ]
+        }
+      ]
+    }
+  ]
 }
