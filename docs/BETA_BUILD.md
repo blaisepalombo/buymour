@@ -100,7 +100,9 @@ To distribute a beta:
 
 1. Open the repository's **Actions** tab on GitHub.
 2. Select **TestFlight beta**.
-3. Choose **Run workflow** from `main`.
+3. Choose **Run workflow** from `main`. The **Mac to build on** menu defaults
+   to Apple silicon (`macos-26`), which is fastest. If the job stays queued for
+   more than a few minutes, cancel it and run again with `macos-26-intel`.
 4. Confirm that **Build and upload iPhone beta** finishes with a green check.
 5. Wait for Apple to process the build, then open BuyMour's **TestFlight** tab
    in App Store Connect and assign the build to the intended internal testers.
