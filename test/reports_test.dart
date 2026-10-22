@@ -190,4 +190,17 @@ void main() {
     expect(find.text('Community rules'), findsOneWidget);
     expect(find.text('Nothing illegal or dangerous'), findsOneWidget);
   });
+
+  testWidgets('settings link to the rules, terms, and privacy policy', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: FeedbackPrivacyScreen()));
+    await tester.scrollUntilVisible(find.text('Privacy policy'), 300);
+
+    expect(find.text('Terms of use'), findsOneWidget);
+    expect(find.text('Privacy policy'), findsOneWidget);
+    await tester.tap(find.text('Community rules'));
+    await tester.pumpAndSettle();
+    expect(find.text('Be honest'), findsOneWidget);
+  });
 }

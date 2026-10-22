@@ -40,6 +40,8 @@ const buymourRecaptchaSiteKey = String.fromEnvironment(
 const buymourAndroidRecaptchaSiteKey = String.fromEnvironment(
   'BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY',
 );
+const buymourTermsUrl = 'https://buymour.com/terms';
+const buymourPrivacyUrl = 'https://buymour.com/privacy';
 const maxSalePhotos = 10;
 const maxSaleDescriptionLength = 2000;
 
@@ -2433,6 +2435,18 @@ class WelcomeScreen extends StatelessWidget {
   }
 }
 
+Future<void> openExternalPage(BuildContext context, String url) async {
+  final opened = await launchUrl(
+    Uri.parse(url),
+    mode: LaunchMode.externalApplication,
+  );
+  if (!opened && context.mounted) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Open $url in your browser.')));
+  }
+}
+
 void openFeedbackAndPrivacy(BuildContext context) {
   Navigator.of(
     context,
@@ -2652,7 +2666,32 @@ class FeedbackPrivacyScreen extends StatelessWidget {
               text:
                   'The feedback button opens your email app. You choose what to send, and the email address you send from will be visible to beta@buymour.com.',
             ),
-            const SizedBox(height: 6),
+            Card(
+              margin: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.rule_outlined),
+                    title: const Text('Community rules'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => openCommunityRules(context),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.description_outlined),
+                    title: const Text('Terms of use'),
+                    trailing: const Icon(Icons.open_in_new),
+                    onTap: () => openExternalPage(context, buymourTermsUrl),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.privacy_tip_outlined),
+                    title: const Text('Privacy policy'),
+                    trailing: const Icon(Icons.open_in_new),
+                    onTap: () => openExternalPage(context, buymourPrivacyUrl),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
             Text(
               'Questions? Email beta@buymour.com',
               style: TextStyle(
@@ -9191,6 +9230,27 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               color: mutedTextColor(context),
               fontWeight: FontWeight.w700,
             ),
+          ),
+        ],
+        if (!isEditing) ...[
+          const SizedBox(height: 24),
+          Text(
+            'Your sale and public name will be visible to everyone. By posting, '
+            'you agree to the BuyMour terms of use and community rules.',
+            style: TextStyle(color: mutedTextColor(context), height: 1.4),
+          ),
+          Wrap(
+            spacing: 4,
+            children: [
+              TextButton(
+                onPressed: () => openExternalPage(context, buymourTermsUrl),
+                child: const Text('Terms of use'),
+              ),
+              TextButton(
+                onPressed: () => openCommunityRules(context),
+                child: const Text('Community rules'),
+              ),
+            ],
           ),
         ],
       ],
