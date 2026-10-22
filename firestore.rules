@@ -22,7 +22,8 @@ service cloud.firestore {
         'photoUrls',
         'createdAt',
         'schedule',
-        'organizerName'
+        'organizerName',
+        'hidden'
       ];
     }
 
@@ -247,6 +248,25 @@ service cloud.firestore {
         && validProfileWrite(resource.data, request.resource.data);
     }
 
+    // Shoppers report sales. Reports are private: only the Firebase console
+    // can read, change, or delete them. One report per person per sale.
+    match /reports/{reportId} {
+      allow create: if request.auth != null
+        && reportId == request.resource.data.saleId + '_' + request.auth.uid
+        && request.resource.data.keys().hasAll(['saleId', 'reporterId', 'reason', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['saleId', 'reporterId', 'reason', 'note', 'createdAt'])
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.saleId is string
+        && request.resource.data.saleId.size() >= 1
+        && request.resource.data.saleId.size() <= 128
+        && exists(/databases/$(database)/documents/sales/$(request.resource.data.saleId))
+        && request.resource.data.reason in ['spam', 'offensive', 'misleading', 'over', 'other']
+        && (!('note' in request.resource.data)
+          || (request.resource.data.note is string
+            && request.resource.data.note.size() <= 500))
+        && request.resource.data.createdAt == request.time;
+    }
+
     match /sales/{saleId} {
       allow read: if true;
 
@@ -254,6 +274,7 @@ service cloud.firestore {
         && validSale(request.resource.data)
         && request.resource.data.status == 'active'
         && request.resource.data.createdAt == request.time
+        && !('hidden' in request.resource.data)
         && request.resource.data.organizerName == profileAfter().displayName
         && profileAfter().lastSaleId == saleId
         && profileAfter().lastPostAt == request.time;
@@ -262,6 +283,7 @@ service cloud.firestore {
         && resource.data.ownerId == request.auth.uid
         && validSale(request.resource.data)
         && organizerNameMatchesProfile(request.resource.data)
+        && request.resource.data.get('hidden', false) == resource.data.get('hidden', false)
         && request.resource.data.ownerId == resource.data.ownerId
         && request.resource.data.createdAt == resource.data.createdAt
         && (resource.data.status != 'ended'

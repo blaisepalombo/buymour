@@ -24,6 +24,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'accounts.dart';
 import 'firebase_options.dart';
 import 'motion.dart';
+import 'reports.dart';
 import 'web_image_drop_bridge.dart';
 
 const buymourPlacesApiKey = String.fromEnvironment('BUYMOUR_PLACES_API_KEY');
@@ -496,6 +497,7 @@ class Sale {
     this.photoUrls = const [],
     this.schedule = const [],
     this.organizerName,
+    this.hidden = false,
   });
 
   final String? id;
@@ -520,6 +522,10 @@ class Sale {
   /// The organizer's public account name, on sales posted after accounts.
   final String? organizerName;
 
+  /// Set by BuyMour from the Firebase console after a report. Hidden sales
+  /// disappear for shoppers; the owner still sees them in My sales.
+  final bool hidden;
+
   List<SaleDayHours> get effectiveSchedule {
     if (schedule.isNotEmpty) return schedule;
     if (startsAt == null || endsAt == null) return const [];
@@ -540,6 +546,7 @@ class Sale {
 
   bool isVisibleAt(DateTime now) {
     return hasLocation &&
+        !hidden &&
         status != 'ended' &&
         (endsAt == null || endsAt!.isAfter(now));
   }
@@ -590,6 +597,7 @@ class Sale {
           const [],
       schedule: schedule,
       organizerName: data['organizerName'] as String?,
+      hidden: data['hidden'] == true,
     );
   }
 
@@ -5344,12 +5352,16 @@ class MyListingCard extends StatelessWidget {
         !sale.endsAt!.isAfter(now);
     final active =
         !ended && sale.startsAt != null && !sale.startsAt!.isAfter(now);
-    final statusText = ended
+    final statusText = sale.hidden
+        ? 'Hidden'
+        : ended
         ? 'Ended'
         : active
         ? 'Active'
         : 'Upcoming';
-    final statusColor = ended
+    final statusColor = sale.hidden
+        ? Theme.of(context).colorScheme.error
+        : ended
         ? mutedTextColor(context)
         : active
         ? successColor(context)
@@ -6001,6 +6013,7 @@ List<Widget> saleDetailsSections(
   Sale sale, {
   DirectionsPreferences? directionsPreferences,
   Future<bool> Function(Uri uri)? directionsLauncher,
+  SaleReportSubmitter? onReport,
 }) {
   return [
     Text(
@@ -6065,7 +6078,36 @@ List<Widget> saleDetailsSections(
       label: const Text('Get directions'),
       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
     ),
+    if (sale.id != null &&
+        sale.ownerId != AccountController.instance.user?.uid) ...[
+      const SizedBox(height: 18),
+      Center(
+        child: TextButton.icon(
+          key: const Key('report-sale'),
+          onPressed: () => showReportSaleSheet(
+            context,
+            onSubmit:
+                onReport ?? (reason, note) => reportSale(sale, reason, note),
+          ),
+          icon: const Icon(Icons.flag_outlined),
+          label: const Text('Report this sale'),
+          style: TextButton.styleFrom(foregroundColor: mutedTextColor(context)),
+        ),
+      ),
+    ],
   ];
+}
+
+Future<bool> reportSale(Sale sale, ReportReason reason, String note) {
+  final reporterId = FirebaseAuth.instance.currentUser?.uid;
+  if (reporterId == null) throw StateError('No signed-in Firebase user.');
+  return submitSaleReport(
+    firestore: FirebaseFirestore.instance,
+    saleId: sale.id!,
+    reporterId: reporterId,
+    reason: reason,
+    note: note,
+  );
 }
 
 class SaleDetailScreen extends StatelessWidget {

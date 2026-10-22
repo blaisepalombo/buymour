@@ -18,21 +18,30 @@
   `BUYMOUR_IOS_MAPS_API_KEY` from the ignored
   `ios/Flutter/Secrets.xcconfig` file.
 
-## Removing an abusive listing during the private beta
+## Reports and hiding listings
 
-1. Record the listing ID and owner ID from the `sales` document in the
-   Firebase console.
-2. Delete the listing document from Firestore immediately so it disappears
-   from the app.
-3. Delete the matching Storage folder at
-   `salePhotos/{ownerId}/{saleId}` so the listing's photos are removed too.
-4. Record the reason, listing ID, owner ID, and removal time in the beta test
-   log. Contact the tester directly and remove them from the beta if needed.
+Shoppers tap **Report this sale** on a sale page and pick a reason (spam or
+scam, offensive, wrong details, sale is over, other) with an optional note.
+Reports land in the private `reports` collection, one per person per sale (the
+document ID is `{saleId}_{reporterUid}`). Only the console can read them. Check
+**Firestore > reports** regularly; there are no email alerts yet.
+
+To handle a report:
+
+1. Open the reported sale in **Firestore > sales > {saleId}**.
+2. To **hide** it, add a field `hidden` (boolean) set to `true`. The sale
+   disappears for shoppers right away. The owner still sees it in My sales,
+   marked **Hidden**, and the rules stop owners from clearing the flag.
+3. To **remove** it entirely, delete the sale document and its Storage folder
+   at `salePhotos/{ownerId}/{saleId}`.
+4. For repeat or serious problems, disable the owner in **Authentication >
+   Users**. Then they can't sign in to post again.
+5. Delete or archive the handled report documents.
 
 Firebase console access is limited to the project owner. App users can delete
 only their own listings; the deployed rules reject client-side removal of
-another user's listing. To stop someone from posting again, disable their user
-in **Authentication > Users**.
+another user's listing. The community rules shown in the app live in
+`lib/reports.dart`.
 
 ## Accounts and posting rules
 
