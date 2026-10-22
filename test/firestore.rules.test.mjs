@@ -499,3 +499,69 @@ test('updating the organizer name must match the profile', async () => {
   }));
   await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), { organizerName }));
 });
+
+function reportFor(uid, overrides = {}) {
+  return {
+    saleId: 'sale-1',
+    reporterId: uid,
+    reason: 'spam',
+    note: 'Asked me to pay a deposit by Venmo.',
+    createdAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
+test('anyone signed in, even anonymously, can report a sale once', async () => {
+  await seedSale();
+  const shopper = anonymousFirestore('shopper-1');
+  await assertSucceeds(setDoc(
+    doc(shopper, 'reports', 'sale-1_shopper-1'),
+    reportFor('shopper-1'),
+  ));
+  // A second report from the same person can't overwrite the first.
+  await assertFails(setDoc(
+    doc(shopper, 'reports', 'sale-1_shopper-1'),
+    reportFor('shopper-1', { reason: 'other' }),
+  ));
+});
+
+test('reports are private and must be well formed', async () => {
+  await seedSale();
+  const shopper = anonymousFirestore('shopper-1');
+  const reportsAs = (db, id, data) => setDoc(doc(db, 'reports', id), data);
+
+  await assertFails(reportsAs(
+    testEnvironment.unauthenticatedContext().firestore(),
+    'sale-1_nobody',
+    reportFor('nobody'),
+  ));
+  await assertFails(reportsAs(shopper, 'sale-1_someone-else', reportFor('someone-else')));
+  await assertFails(reportsAs(shopper, 'sale-1_shopper-1', reportFor('shopper-1', { reason: 'boring' })));
+  await assertFails(reportsAs(shopper, 'sale-1_shopper-1', reportFor('shopper-1', { note: 'x'.repeat(501) })));
+  await assertFails(reportsAs(shopper, 'sale-1_shopper-1', reportFor('shopper-1', { extra: true })));
+  await assertFails(reportsAs(
+    shopper,
+    'missing_shopper-1',
+    reportFor('shopper-1', { saleId: 'missing' }),
+  ));
+
+  await assertSucceeds(reportsAs(shopper, 'sale-1_shopper-1', reportFor('shopper-1')));
+  await assertFails(getDoc(doc(shopper, 'reports', 'sale-1_shopper-1')));
+  await assertFails(getDoc(doc(ownerFirestore(), 'reports', 'sale-1_shopper-1')));
+  await assertFails(deleteDoc(doc(shopper, 'reports', 'sale-1_shopper-1')));
+});
+
+test('only BuyMour can hide a sale, and owners cannot unhide it', async () => {
+  const db = ownerFirestore();
+  await assertFails(postSale(db, 'pre-hidden', validSale('owner-1', { hidden: false })));
+
+  await seedSale({ hidden: true });
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), { hidden: false }));
+  await assertSucceeds(updateDoc(doc(db, 'sales', 'sale-1'), {
+    title: 'Still hidden sale',
+  }));
+  await assertSucceeds(deleteDoc(doc(db, 'sales', 'sale-1')));
+
+  await seedSale();
+  await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), { hidden: true }));
+});
