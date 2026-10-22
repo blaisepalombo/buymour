@@ -1730,12 +1730,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> loadSavedState() async {
     final draft = await widget.draftStore.load();
-    final shellState = await widget.draftStore.loadShellState();
     if (!mounted) return;
+    // The app always opens on Sales. An unfinished sale stays saved as a
+    // draft in My sales instead of reopening the posting form.
     setState(() {
       saleDraft = draft;
-      selectedIndex = shellState.selectedIndex;
-      isPosting = shellState.isPosting;
       draftLoaded = true;
     });
   }
