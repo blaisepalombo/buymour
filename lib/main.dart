@@ -1449,6 +1449,8 @@ abstract class SaleDraftStore {
   ) async {}
   Future<ThemeMode> loadThemeMode() async => ThemeMode.system;
   Future<void> saveThemeMode(ThemeMode themeMode) async {}
+  Future<bool> loadWelcomeSeen() async => false;
+  Future<void> saveWelcomeSeen() async {}
 }
 
 class AppShellState {
@@ -1524,6 +1526,12 @@ class HiveSaleDraftStore implements SaleDraftStore {
   @override
   Future<void> saveThemeMode(ThemeMode themeMode) =>
       box.put('themeMode', themeMode.name);
+
+  @override
+  Future<bool> loadWelcomeSeen() async => box.get('welcomeSeen') == true;
+
+  @override
+  Future<void> saveWelcomeSeen() => box.put('welcomeSeen', true);
 }
 
 String themeModeLabel(ThemeMode mode) => switch (mode) {
@@ -1706,6 +1714,7 @@ class _HomeScreenState extends State<HomeScreen> {
       GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
   bool draftLoaded = false;
+  bool showWelcome = false;
   late Stream<QuerySnapshot<Map<String, dynamic>>> salesStream;
   bool hasReceivedServerSales = false;
 
@@ -1730,13 +1739,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> loadSavedState() async {
     final draft = await widget.draftStore.load();
+    final welcomeSeen = await widget.draftStore.loadWelcomeSeen();
     if (!mounted) return;
     // The app always opens on Sales. An unfinished sale stays saved as a
     // draft in My sales instead of reopening the posting form.
     setState(() {
       saleDraft = draft;
+      showWelcome = !welcomeSeen && !AccountController.instance.isSignedIn;
       draftLoaded = true;
     });
+  }
+
+  Future<void> finishWelcome({required bool signIn}) async {
+    if (signIn) await openAccountSignIn(context);
+    unawaited(widget.draftStore.saveWelcomeSeen());
+    if (mounted) setState(() => showWelcome = false);
   }
 
   void saveShellState() {
@@ -2100,6 +2117,12 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!draftLoaded) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    if (showWelcome) {
+      return WelcomeScreen(
+        onBrowse: () => finishWelcome(signIn: false),
+        onSignIn: () => finishWelcome(signIn: true),
+      );
+    }
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: salesStream,
       builder: (context, snapshot) {
@@ -2251,6 +2274,129 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Shown once on first launch. Browsing is the main path; an account is only
+/// needed to post, so signing in is offered but never required.
+class WelcomeScreen extends StatelessWidget {
+  const WelcomeScreen({
+    super.key,
+    required this.onBrowse,
+    required this.onSignIn,
+  });
+
+  final VoidCallback onBrowse;
+  final VoidCallback onSignIn;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final animate = !reduceMotionOf(context);
+    const points = [
+      (
+        Icons.storefront_outlined,
+        'See garage, yard, and estate sales near you',
+      ),
+      (Icons.map_outlined, 'Browse on a list or a map'),
+      (Icons.directions_outlined, 'Get directions in one tap'),
+    ];
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(24, 48, 24, 32),
+              children: [
+                EntranceMotion(
+                  animate: animate,
+                  order: 0,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.sell_outlined,
+                        size: 52,
+                        color: colorScheme.primary,
+                      ),
+                      const SizedBox(height: 18),
+                      Semantics(
+                        header: true,
+                        child: const Text(
+                          'Welcome to BuyMour',
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Find local sales this weekend and the treasures waiting at them.',
+                        style: TextStyle(
+                          fontSize: 17,
+                          height: 1.45,
+                          color: mutedTextColor(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 30),
+                for (var index = 0; index < points.length; index++)
+                  EntranceMotion(
+                    animate: animate,
+                    order: index + 1,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Row(
+                        children: [
+                          Icon(points[index].$1, color: colorScheme.primary),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Text(
+                              points[index].$2,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 26),
+                FilledButton(
+                  key: const Key('welcome-browse'),
+                  onPressed: onBrowse,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(54),
+                  ),
+                  child: const Text('Browse sales'),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  key: const Key('welcome-sign-in'),
+                  onPressed: onSignIn,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(54),
+                  ),
+                  child: const Text('Sign in or create an account'),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'You only need an account to post a sale.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: mutedTextColor(context)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -600,4 +600,34 @@ void main() {
     expect(data['organizerName'], 'Pat');
     expect(Sale.fromMap(data).organizerName, 'Pat');
   });
+
+  testWidgets('the welcome screen leads with browsing', (tester) async {
+    var browsed = false;
+    var signIn = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WelcomeScreen(
+          onBrowse: () => browsed = true,
+          onSignIn: () => signIn = true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Welcome to BuyMour'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('You only need an account to post a sale.'),
+      200,
+    );
+    expect(
+      find.text('You only need an account to post a sale.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('welcome-browse')));
+    expect(browsed, isTrue);
+    await tester.ensureVisible(find.byKey(const Key('welcome-sign-in')));
+    await tester.tap(find.byKey(const Key('welcome-sign-in')));
+    expect(signIn, isTrue);
+  });
 }
