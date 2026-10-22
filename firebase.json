@@ -66,20 +66,11 @@
       ],
       "headers": [
         {
-          "source": "**/*.@(html|js|json|wasm)",
+          "source": "**",
           "headers": [
             {
               "key": "Cache-Control",
               "value": "no-cache"
-            }
-          ]
-        },
-        {
-          "source": "**/*.@(png|jpg|svg|otf|ttf|woff2)",
-          "headers": [
-            {
-              "key": "Cache-Control",
-              "value": "public, max-age=86400"
             }
           ]
         }
