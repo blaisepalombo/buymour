@@ -59,9 +59,25 @@ class PilotMeasurement {
 
   bool get isSupported =>
       !buymourUseEmulators &&
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
+      (kIsWeb ||
+          defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
+
+  /// The phone apps turn ad features off in their native config; the web app
+  /// does the same here, keeping only the visit counts.
+  Future<void> configure() async {
+    if (!isSupported || !kIsWeb) return;
+    try {
+      await FirebaseAnalytics.instance.setConsent(
+        analyticsStorageConsentGranted: true,
+        adStorageConsentGranted: false,
+        adUserDataConsentGranted: false,
+        adPersonalizationSignalsConsentGranted: false,
+      );
+    } catch (error) {
+      debugPrint('Could not configure web analytics: $error');
+    }
+  }
 
   Future<void> record(String eventName) async {
     if (!isSupported) return;
@@ -120,6 +136,7 @@ Future<void> main() async {
     FirebaseAuth.instance.currentUser!.uid,
   );
   await DisplayPreferences.instance.initialize(appStore);
+  await PilotMeasurement.instance.configure();
   unawaited(PilotMeasurement.instance.record('pilot_app_open'));
   runApp(BuymourApp(draftStore: appStore));
 }

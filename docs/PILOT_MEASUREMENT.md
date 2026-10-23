@@ -48,3 +48,11 @@ On October 8, 2026, an Android 15 emulator running the updated debug build was
 placed in Firebase Analytics debug mode. DebugView received `pilot_app_open`,
 `listing_detail_open`, `directions_request`, and `listing_submission` from the
 expected actions. The active `non_personalized_ads` user property was `1`.
+
+## Web app
+
+Since October 23, 2026 the web app (buymour-app.web.app) records the same four
+events through Firebase Analytics (measurement ID `G-SBJDTDCX69`), with ad
+storage, ad user data, and ad personalization consent turned off. Links from
+buymour.com carry `utm_source=buymour.com` and a `utm_campaign` per city page
+(`rexburg`, `idaho-falls`), so Analytics shows which page each visit came from.
