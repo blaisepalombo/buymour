@@ -23,8 +23,19 @@
 Shoppers tap **Report this sale** on a sale page and pick a reason (spam or
 scam, offensive, wrong details, sale is over, other) with an optional note.
 Reports land in the private `reports` collection, one per person per sale (the
-document ID is `{saleId}_{reporterUid}`). Only the console can read them. Check
-**Firestore > reports** regularly; there are no email alerts yet.
+document ID is `{saleId}_{reporterUid}`). Only the console can read them.
+
+Each new report also triggers the Cloud Function `emailOnSaleReport`
+(`functions/index.js`), which emails **beta@buymour.com** from
+`reports@buymour.com` through Resend. The email has the reason, note, sale
+title, address, organizer name, how many reports the sale has, and links to
+the sale and report in the console. The Resend API key is the Firebase secret
+`RESEND_API_KEY` (`firebase functions:secrets:set RESEND_API_KEY`); buymour.com's
+Resend DNS records (DKIM, the `send`/`rsend` CNAMEs, and DMARC) are in
+Cloudflare. If an email fails, the error appears in **Functions > Logs**, and
+the report itself is still saved. Deploy changes with
+`firebase deploy --only functions` and test the email builder with
+`npm test` in `functions/`.
 
 To handle a report:
 
