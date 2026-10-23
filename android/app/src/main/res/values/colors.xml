@@ -2,4 +2,5 @@
 <resources>
     <color name="launch_background">#F7F6FB</color>
     <color name="brand_purple">#6C4CF1</color>
+	<color name="ic_launcher_background">#3D6B50</color>
 </resources>
