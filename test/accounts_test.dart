@@ -532,6 +532,10 @@ void main() {
 
       // The same pop-up shows progress, then the result.
       expect(find.text('Signing out…'), findsOneWidget);
+      final spinner = tester.getSize(
+        find.byKey(const Key('sign-out-progress')),
+      );
+      expect(spinner.width, spinner.height);
       expect(find.byType(AlertDialog), findsOneWidget);
       gate.complete();
       await tester.pumpAndSettle();

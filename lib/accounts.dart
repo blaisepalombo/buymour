@@ -1674,13 +1674,26 @@ class _SignOutDialogState extends State<_SignOutDialog> {
         ),
         _SignOutStep.signingOut => AlertDialog(
           key: const Key('sign-out-dialog'),
-          icon: const SizedBox.square(
-            dimension: 48,
-            child: CircularProgressIndicator(strokeWidth: 4),
-          ),
-          title: Semantics(
-            liveRegion: true,
-            child: const Text('Signing out…', textAlign: TextAlign.center),
+          // A plain spinner in the body; the dialog's icon slot would
+          // stretch it sideways.
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 8),
+              const SizedBox.square(
+                dimension: 36,
+                child: CircularProgressIndicator(key: Key('sign-out-progress')),
+              ),
+              const SizedBox(height: 20),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  'Signing out…',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+            ],
           ),
         ),
         _SignOutStep.done => AlertDialog(
