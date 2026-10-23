@@ -1,24 +1,23 @@
-// Seeds the local Firestore emulator with BuyMour's owner-made sample sales,
-// moved to the coming days, for screenshots and demos. Reads production
-// sample listings only (IDs starting with "sample-"); never writes to
-// production.
+// Seeds the local Firestore emulator with BuyMour's sample sales, moved to
+// the coming days, for screenshots and demos. The samples live in
+// tool/demo-sales.json (copied from production before they were removed
+// there on October 23, 2026); their photos are still in production Storage.
+// Never writes to production.
 //
 // Usage:
 //   npx firebase-tools emulators:start --only firestore,auth --project buymour
 //   node tool/seed-demo-sales.mjs
 //   flutter run -d web-server --dart-define=BUYMOUR_USE_EMULATORS=true
 
+import { readFile } from 'node:fs/promises';
+
 const project = 'buymour';
-const production = `https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents`;
 const emulator = `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents`;
 const dayMs = 24 * 60 * 60 * 1000;
 
-const response = await fetch(`${production}/sales?pageSize=100`);
-if (!response.ok) throw new Error(`Could not read sample sales: ${response.status}`);
-const { documents = [] } = await response.json();
-const samples = documents
-  .filter((doc) => doc.name.split('/').pop().startsWith('sample-'))
-  .sort((a, b) => a.name.localeCompare(b.name));
+const samples = JSON.parse(
+  await readFile(new URL('./demo-sales.json', import.meta.url), 'utf8'),
+);
 if (samples.length === 0) throw new Error('No sample sales found.');
 
 // Spread the samples over the next few days, starting tomorrow.
@@ -46,7 +45,7 @@ for (const [index, doc] of samples.entries()) {
     day.endsAt = shiftTimestamp(day.endsAt, offset);
   }
 
-  const id = doc.name.split('/').pop();
+  const { id } = doc;
   const write = await fetch(`${emulator}/sales/${id}`, {
     method: 'PATCH',
     // The emulator treats "owner" as an admin token and skips security rules.

@@ -1,0 +1,709 @@
+[
+  {
+    "id": "sample-church-mv8dehxu",
+    "fields": {
+      "pinX": {
+        "integerValue": "0"
+      },
+      "unit": {
+        "stringValue": ""
+      },
+      "categories": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "Clothing"
+            },
+            {
+              "stringValue": "Books"
+            },
+            {
+              "stringValue": "Household"
+            }
+          ]
+        }
+      },
+      "title": {
+        "stringValue": "Community Church Rummage Sale"
+      },
+      "status": {
+        "stringValue": "active"
+      },
+      "longitude": {
+        "doubleValue": -111.7891
+      },
+      "startsAt": {
+        "timestampValue": "2026-10-23T14:00:00Z"
+      },
+      "pinY": {
+        "integerValue": "0"
+      },
+      "address": {
+        "stringValue": "51 N Center St, Rexburg, ID 83440"
+      },
+      "createdAt": {
+        "timestampValue": "2026-10-14T17:15:10.526Z"
+      },
+      "description": {
+        "stringValue": "Demo fundraiser with clean clothing, books, crafts, kitchen items, small furniture, and family bargains."
+      },
+      "type": {
+        "stringValue": "Church sale"
+      },
+      "schedule": {
+        "arrayValue": {
+          "values": [
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-23T14:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-23T21:00:00Z"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "endsAt": {
+        "timestampValue": "2026-10-23T21:00:00Z"
+      },
+      "timeLabel": {
+        "stringValue": "Oct 23â€“Oct 23"
+      },
+      "ownerId": {
+        "stringValue": "9YnDHXpHkKhmjxmj2KVGh6GFtuy2"
+      },
+      "latitude": {
+        "doubleValue": 43.8272
+      },
+      "photoUrls": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "https://firebasestorage.googleapis.com/v0/b/buymour.firebasestorage.app/o/salePhotos%2F9YnDHXpHkKhmjxmj2KVGh6GFtuy2%2Fsample-church-mv8dehxu%2Ffeatured.png?alt=media&token=c8de5374-212b-45e5-85cb-7f4578517249"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "sample-community-mv8dehxu",
+    "fields": {
+      "longitude": {
+        "doubleValue": -111.7928
+      },
+      "schedule": {
+        "arrayValue": {
+          "values": [
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-17T14:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-17T21:00:00Z"
+                  }
+                }
+              }
+            },
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-18T14:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-18T19:00:00Z"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "endsAt": {
+        "timestampValue": "2026-10-18T19:00:00Z"
+      },
+      "type": {
+        "stringValue": "Community sale"
+      },
+      "latitude": {
+        "doubleValue": 43.8197
+      },
+      "address": {
+        "stringValue": "Porter Park, S 2nd W, Rexburg, ID 83440"
+      },
+      "description": {
+        "stringValue": "Demo multi-family sale with clothing, toys, sporting goods, furniture, kitchen items, and plenty of variety."
+      },
+      "createdAt": {
+        "timestampValue": "2026-10-14T17:15:08.289Z"
+      },
+      "status": {
+        "stringValue": "active"
+      },
+      "timeLabel": {
+        "stringValue": "Oct 17â€“Oct 18"
+      },
+      "pinX": {
+        "integerValue": "0"
+      },
+      "unit": {
+        "stringValue": ""
+      },
+      "startsAt": {
+        "timestampValue": "2026-10-17T14:00:00Z"
+      },
+      "ownerId": {
+        "stringValue": "9YnDHXpHkKhmjxmj2KVGh6GFtuy2"
+      },
+      "categories": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "Clothing"
+            },
+            {
+              "stringValue": "Sporting goods"
+            },
+            {
+              "stringValue": "Furniture"
+            },
+            {
+              "stringValue": "Household"
+            }
+          ]
+        }
+      },
+      "photoUrls": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "https://firebasestorage.googleapis.com/v0/b/buymour.firebasestorage.app/o/salePhotos%2F9YnDHXpHkKhmjxmj2KVGh6GFtuy2%2Fsample-community-mv8dehxu%2Ffeatured.png?alt=media&token=2b70c6f1-3fb7-45cf-aaf2-a192d472e28e"
+            }
+          ]
+        }
+      },
+      "title": {
+        "stringValue": "Neighborhood Community Sale"
+      },
+      "pinY": {
+        "integerValue": "0"
+      }
+    }
+  },
+  {
+    "id": "sample-estate-mv8dehxu",
+    "fields": {
+      "unit": {
+        "stringValue": ""
+      },
+      "pinX": {
+        "integerValue": "0"
+      },
+      "longitude": {
+        "doubleValue": -111.7884
+      },
+      "startsAt": {
+        "timestampValue": "2026-10-16T16:00:00Z"
+      },
+      "categories": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "Furniture"
+            },
+            {
+              "stringValue": "Antiques"
+            },
+            {
+              "stringValue": "Collectibles"
+            }
+          ]
+        }
+      },
+      "pinY": {
+        "integerValue": "0"
+      },
+      "ownerId": {
+        "stringValue": "9YnDHXpHkKhmjxmj2KVGh6GFtuy2"
+      },
+      "status": {
+        "stringValue": "active"
+      },
+      "description": {
+        "stringValue": "Demo listing featuring solid wood furniture, vintage lamps, framed art, ceramics, linens, and home dÃ©cor."
+      },
+      "createdAt": {
+        "timestampValue": "2026-10-14T17:15:07.221Z"
+      },
+      "type": {
+        "stringValue": "Estate sale"
+      },
+      "latitude": {
+        "doubleValue": 43.8261
+      },
+      "timeLabel": {
+        "stringValue": "Oct 16â€“Oct 18"
+      },
+      "title": {
+        "stringValue": "Classic Home Furnishings Estate Sale"
+      },
+      "schedule": {
+        "arrayValue": {
+          "values": [
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-16T16:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-16T23:00:00Z"
+                  }
+                }
+              }
+            },
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-17T16:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-17T23:00:00Z"
+                  }
+                }
+              }
+            },
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-18T17:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-18T21:00:00Z"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "endsAt": {
+        "timestampValue": "2026-10-18T21:00:00Z"
+      },
+      "photoUrls": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "https://firebasestorage.googleapis.com/v0/b/buymour.firebasestorage.app/o/salePhotos%2F9YnDHXpHkKhmjxmj2KVGh6GFtuy2%2Fsample-estate-mv8dehxu%2Ffeatured.png?alt=media&token=af4b6940-b43c-483a-81cd-a126e727a015"
+            }
+          ]
+        }
+      },
+      "address": {
+        "stringValue": "2 E Main St, Rexburg, ID 83440"
+      }
+    }
+  },
+  {
+    "id": "sample-garage-mv8dehxu",
+    "fields": {
+      "title": {
+        "stringValue": "Tools, Games & Kitchen Garage Sale"
+      },
+      "schedule": {
+        "arrayValue": {
+          "values": [
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-15T15:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-15T22:00:00Z"
+                  }
+                }
+              }
+            },
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-16T15:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-16T22:00:00Z"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "pinY": {
+        "integerValue": "0"
+      },
+      "photoUrls": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "https://firebasestorage.googleapis.com/v0/b/buymour.firebasestorage.app/o/salePhotos%2F9YnDHXpHkKhmjxmj2KVGh6GFtuy2%2Fsample-garage-mv8dehxu%2Ffeatured.png?alt=media&token=62f38243-2d12-4e63-beef-f8a892815379"
+            }
+          ]
+        }
+      },
+      "unit": {
+        "stringValue": ""
+      },
+      "pinX": {
+        "integerValue": "0"
+      },
+      "timeLabel": {
+        "stringValue": "Oct 15â€“Oct 16"
+      },
+      "latitude": {
+        "doubleValue": 43.8261
+      },
+      "ownerId": {
+        "stringValue": "9YnDHXpHkKhmjxmj2KVGh6GFtuy2"
+      },
+      "status": {
+        "stringValue": "active"
+      },
+      "description": {
+        "stringValue": "Demo listing with hand tools, small appliances, board games, storage bins, and practical household finds."
+      },
+      "createdAt": {
+        "timestampValue": "2026-10-14T17:15:04.468Z"
+      },
+      "endsAt": {
+        "timestampValue": "2026-10-16T22:00:00Z"
+      },
+      "startsAt": {
+        "timestampValue": "2026-10-15T15:00:00Z"
+      },
+      "longitude": {
+        "doubleValue": -111.7907
+      },
+      "type": {
+        "stringValue": "Garage sale"
+      },
+      "address": {
+        "stringValue": "50 W Main St, Rexburg, ID 83440"
+      },
+      "categories": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "Tools"
+            },
+            {
+              "stringValue": "Electronics"
+            },
+            {
+              "stringValue": "Household"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "sample-moving-mv8dehxu",
+    "fields": {
+      "unit": {
+        "stringValue": ""
+      },
+      "pinX": {
+        "integerValue": "0"
+      },
+      "title": {
+        "stringValue": "Moving Sale: Furniture & Home Essentials"
+      },
+      "timeLabel": {
+        "stringValue": "Oct 19â€“Oct 20"
+      },
+      "photoUrls": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "https://firebasestorage.googleapis.com/v0/b/buymour.firebasestorage.app/o/salePhotos%2F9YnDHXpHkKhmjxmj2KVGh6GFtuy2%2Fsample-moving-mv8dehxu%2Ffeatured.png?alt=media&token=704a145e-f983-4b18-b760-e6e03484349c"
+            }
+          ]
+        }
+      },
+      "startsAt": {
+        "timestampValue": "2026-10-19T15:00:00Z"
+      },
+      "pinY": {
+        "integerValue": "0"
+      },
+      "address": {
+        "stringValue": "160 W 2nd S, Rexburg, ID 83440"
+      },
+      "status": {
+        "stringValue": "active"
+      },
+      "schedule": {
+        "arrayValue": {
+          "values": [
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-19T15:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-19T23:00:00Z"
+                  }
+                }
+              }
+            },
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-20T15:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-20T20:00:00Z"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "categories": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "Furniture"
+            },
+            {
+              "stringValue": "Household"
+            },
+            {
+              "stringValue": "Sporting goods"
+            }
+          ]
+        }
+      },
+      "description": {
+        "stringValue": "Demo moving sale with a sofa, accent chair, desk, lamps, bicycle, kitchenware, and other home essentials."
+      },
+      "type": {
+        "stringValue": "Moving sale"
+      },
+      "longitude": {
+        "doubleValue": -111.7929
+      },
+      "latitude": {
+        "doubleValue": 43.8214
+      },
+      "endsAt": {
+        "timestampValue": "2026-10-20T20:00:00Z"
+      },
+      "createdAt": {
+        "timestampValue": "2026-10-14T17:15:09.540Z"
+      },
+      "ownerId": {
+        "stringValue": "9YnDHXpHkKhmjxmj2KVGh6GFtuy2"
+      }
+    }
+  },
+  {
+    "id": "sample-other-mv8dehxu",
+    "fields": {
+      "categories": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "Antiques"
+            },
+            {
+              "stringValue": "Collectibles"
+            },
+            {
+              "stringValue": "Household"
+            }
+          ]
+        }
+      },
+      "status": {
+        "stringValue": "active"
+      },
+      "ownerId": {
+        "stringValue": "9YnDHXpHkKhmjxmj2KVGh6GFtuy2"
+      },
+      "pinX": {
+        "integerValue": "0"
+      },
+      "unit": {
+        "stringValue": ""
+      },
+      "startsAt": {
+        "timestampValue": "2026-10-24T16:00:00Z"
+      },
+      "photoUrls": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "https://firebasestorage.googleapis.com/v0/b/buymour.firebasestorage.app/o/salePhotos%2F9YnDHXpHkKhmjxmj2KVGh6GFtuy2%2Fsample-other-mv8dehxu%2Ffeatured.jpg?alt=media&token=8e45e1be-ef83-4244-8093-9c6fbf358c22"
+            }
+          ]
+        }
+      },
+      "description": {
+        "stringValue": "Demo specialty sale with unusual pottery, vintage dÃ©cor, collectibles, baskets, and one-of-a-kind conversation pieces."
+      },
+      "timeLabel": {
+        "stringValue": "Oct 24â€“Oct 24"
+      },
+      "pinY": {
+        "integerValue": "0"
+      },
+      "title": {
+        "stringValue": "Oddities, Pottery & Vintage Finds"
+      },
+      "address": {
+        "stringValue": "460 W 2nd N, Rexburg, ID 83440"
+      },
+      "type": {
+        "stringValue": "Other"
+      },
+      "latitude": {
+        "doubleValue": 43.8298
+      },
+      "endsAt": {
+        "timestampValue": "2026-10-24T22:00:00Z"
+      },
+      "createdAt": {
+        "timestampValue": "2026-10-14T17:15:11.196Z"
+      },
+      "longitude": {
+        "doubleValue": -111.7983
+      },
+      "schedule": {
+        "arrayValue": {
+          "values": [
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-24T16:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-24T22:00:00Z"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "sample-yard-mv8dehxu",
+    "fields": {
+      "title": {
+        "stringValue": "Kids, Books & Garden Yard Sale"
+      },
+      "schedule": {
+        "arrayValue": {
+          "values": [
+            {
+              "mapValue": {
+                "fields": {
+                  "startsAt": {
+                    "timestampValue": "2026-10-17T14:00:00Z"
+                  },
+                  "endsAt": {
+                    "timestampValue": "2026-10-17T20:00:00Z"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "createdAt": {
+        "timestampValue": "2026-10-14T17:15:06.187Z"
+      },
+      "categories": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "Baby/kids"
+            },
+            {
+              "stringValue": "Clothing"
+            },
+            {
+              "stringValue": "Household"
+            }
+          ]
+        }
+      },
+      "ownerId": {
+        "stringValue": "9YnDHXpHkKhmjxmj2KVGh6GFtuy2"
+      },
+      "longitude": {
+        "doubleValue": -111.7758
+      },
+      "status": {
+        "stringValue": "active"
+      },
+      "latitude": {
+        "doubleValue": 43.8259
+      },
+      "type": {
+        "stringValue": "Yard sale"
+      },
+      "address": {
+        "stringValue": "Smith Park, 300 E Main St, Rexburg, ID 83440"
+      },
+      "pinY": {
+        "integerValue": "0"
+      },
+      "photoUrls": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "https://firebasestorage.googleapis.com/v0/b/buymour.firebasestorage.app/o/salePhotos%2F9YnDHXpHkKhmjxmj2KVGh6GFtuy2%2Fsample-yard-mv8dehxu%2Ffeatured.png?alt=media&token=f351e4d9-8d21-4f11-8ded-08b6d90e3077"
+            }
+          ]
+        }
+      },
+      "timeLabel": {
+        "stringValue": "Oct 17â€“Oct 17"
+      },
+      "endsAt": {
+        "timestampValue": "2026-10-17T20:00:00Z"
+      },
+      "description": {
+        "stringValue": "Demo listing with childrenâ€™s toys, books, clothing, planters, and garden supplies in good used condition."
+      },
+      "startsAt": {
+        "timestampValue": "2026-10-17T14:00:00Z"
+      },
+      "unit": {
+        "stringValue": ""
+      },
+      "pinX": {
+        "integerValue": "0"
+      }
+    }
+  }
+]
