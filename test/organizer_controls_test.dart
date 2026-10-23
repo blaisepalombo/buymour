@@ -1,3 +1,4 @@
+import 'package:buymour2/floating_tab_bar.dart';
 import 'package:buymour2/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +72,63 @@ void main() {
     expect(find.byTooltip('Post a sale'), findsOneWidget);
     expect(find.byTooltip('Settings and privacy'), findsOneWidget);
   });
+
+  for (final safeArea in [34.0, 0.0]) {
+    testWidgets('the round post button sits above the tab bar '
+        '(${safeArea == 0 ? 'no' : 'with a'} home indicator)', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.padding = FakeViewPadding(bottom: safeArea);
+      tester.view.viewPadding = FakeViewPadding(bottom: safeArea);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            extendBody: true,
+            body: MyListingsScreen(
+              sales: [buildSale()],
+              isLoading: false,
+              isOffline: false,
+              error: null,
+              onRetry: () {},
+              onEdit: (_) async {},
+              onEnd: (_) async {},
+              onDelete: (_) async {},
+              onCreateSale: () {},
+            ),
+            bottomNavigationBar: FloatingTabBar(
+              tabs: const [
+                FloatingTab(
+                  label: 'Sales',
+                  icon: Icon(Icons.sell_outlined),
+                  selectedIcon: Icon(Icons.sell),
+                ),
+                FloatingTab(
+                  label: 'My sales',
+                  icon: Icon(Icons.inventory_2_outlined),
+                  selectedIcon: Icon(Icons.inventory_2),
+                ),
+              ],
+              selectedIndex: 1,
+              onDestinationSelected: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final button = tester.getRect(find.byKey(const Key('post-sale-button')));
+      final bar = tester.getRect(find.byKey(const Key('floating-tab-bar')));
+      expect(button.bottom, closeTo(bar.top - 16, 1));
+      expect(button.width, button.height);
+      expect(
+        tester
+            .widget<FloatingActionButton>(find.byType(FloatingActionButton))
+            .shape,
+        isA<CircleBorder>(),
+      );
+    });
+  }
 
   testWidgets('My Sales posting action starts the listing flow', (
     tester,
