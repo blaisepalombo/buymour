@@ -224,6 +224,17 @@ h1 {
   text-transform: none;
 }
 
+/* City pages have no screenshot, so the sign stands on its own. */
+.sign.city-sign {
+  position: static;
+  display: inline-block;
+  font-size: 2.4rem;
+}
+
+.sign.city-sign span {
+  font-size: 1.3rem;
+}
+
 @media (max-width: 860px) {
   .hero {
     padding: 48px 0 72px;

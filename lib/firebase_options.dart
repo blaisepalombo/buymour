@@ -53,6 +53,7 @@ class DefaultFirebaseOptions {
     projectId: 'buymour',
     authDomain: 'buymour.firebaseapp.com',
     storageBucket: 'buymour.firebasestorage.app',
+    measurementId: 'G-SBJDTDCX69',
   );
 
   static const FirebaseOptions android = FirebaseOptions(
