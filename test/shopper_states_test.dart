@@ -472,6 +472,19 @@ void main() {
       expect(tester.getSize(sheet).height, closeTo(mapHeight, 1));
     });
 
+    testWidgets('the preview floats as its own rounded card', (tester) async {
+      await openSheet(tester);
+      final map = tester.getRect(find.byType(MapScreen));
+      final card = tester.getRect(sheet);
+
+      expect(card.left, map.left + 12);
+      expect(card.right, map.right - 12);
+      expect(card.bottom, closeTo(map.bottom - 8, 1));
+      final shape =
+          tester.widget<Material>(sheet).shape! as RoundedRectangleBorder;
+      expect(shape.borderRadius, BorderRadius.circular(20));
+    });
+
     testWidgets('the back arrow shrinks it back to the preview', (
       tester,
     ) async {

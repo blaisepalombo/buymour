@@ -3793,9 +3793,12 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
     }
   }
 
-  // The floating tab bar's height, which the collapsed card extends under.
-  double _barInset = 0;
-  double get _range => math.max(1, _available - _collapsedHeight - _barInset);
+  static const _cardMargin = 12.0;
+  static const _cardGap = 8.0;
+
+  // Space under the compact card: the floating tab bar plus a small gap.
+  double _cardBottom = 0;
+  double get _range => math.max(1, _available - _collapsedHeight - _cardBottom);
 
   void _settle(double target, {double velocity = 0}) {
     if (reduceMotionOf(context)) {
@@ -4029,81 +4032,92 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
       child: LayoutBuilder(
         builder: (context, constraints) {
           _available = constraints.maxHeight;
-          _barInset = tabBarInset(context);
+          _cardBottom = tabBarInset(context) + _cardGap;
           return AnimatedBuilder(
             animation: Listenable.merge([_expand, _pull]),
             builder: (context, _) {
               final t = _expand.value;
+              // Compact, it floats above the tab bar as its own card; open,
+              // it fills the screen.
               final height = ui.lerpDouble(
-                _collapsedHeight + tabBarInset(context),
+                _collapsedHeight,
                 constraints.maxHeight,
                 t,
               )!;
+              final margin = _cardMargin * (1 - t);
               // The preview fades out early; the page fades in after it.
               final previewOpacity =
                   1 - Curves.easeOut.transform((t / .35).clamp(0.0, 1.0));
               final pageOpacity = Curves.easeOut.transform(
                 ((t - .15) / .55).clamp(0.0, 1.0),
               );
-              return Align(
-                alignment: Alignment.bottomCenter,
-                child: Transform.translate(
-                  offset: Offset(0, _pull.value),
-                  child: SizedBox(
-                    height: height,
-                    width: double.infinity,
-                    child: Semantics(
-                      onDismiss: widget.onClose,
-                      child: GestureDetector(
-                        onVerticalDragStart: _onDragStart,
-                        onVerticalDragUpdate: (details) =>
-                            _onDragUpdate(details.delta.dy),
-                        onVerticalDragEnd: (details) =>
-                            _onDragEnd(details.primaryVelocity ?? 0),
-                        // On web the map is an HTML element; without this,
-                        // touches on the sheet also reach the map.
-                        child: PointerInterceptor(
-                          child: Material(
-                            key: const Key('map-sale-preview'),
-                            color: colorScheme.surface,
-                            elevation: 8,
-                            clipBehavior: Clip.antiAlias,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.vertical(
-                                top: Radius.circular(20 * (1 - t)),
-                              ),
-                            ),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                // Built ahead of time (kept offstage), so
-                                // nothing is created mid-gesture.
-                                Visibility(
-                                  visible: t > 0,
-                                  maintainState: true,
-                                  maintainAnimation: true,
-                                  child: IgnorePointer(
-                                    ignoring: t < 1,
-                                    child: Opacity(
-                                      opacity: pageOpacity,
-                                      child: _buildPage(sale),
-                                    ),
-                                  ),
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  margin,
+                  0,
+                  margin,
+                  _cardBottom * (1 - t),
+                ),
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Transform.translate(
+                    offset: Offset(0, _pull.value),
+                    child: SizedBox(
+                      height: height,
+                      width: double.infinity,
+                      child: Semantics(
+                        onDismiss: widget.onClose,
+                        child: GestureDetector(
+                          onVerticalDragStart: _onDragStart,
+                          onVerticalDragUpdate: (details) =>
+                              _onDragUpdate(details.delta.dy),
+                          onVerticalDragEnd: (details) =>
+                              _onDragEnd(details.primaryVelocity ?? 0),
+                          // On web the map is an HTML element; without this,
+                          // touches on the sheet also reach the map.
+                          child: PointerInterceptor(
+                            child: Material(
+                              key: const Key('map-sale-preview'),
+                              color: colorScheme.surface,
+                              elevation: 8,
+                              clipBehavior: Clip.antiAlias,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  20 * (1 - t),
                                 ),
-                                if (previewOpacity > 0)
-                                  Positioned(
-                                    top: 0,
-                                    left: 0,
-                                    right: 0,
+                              ),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  // Built ahead of time (kept offstage), so
+                                  // nothing is created mid-gesture.
+                                  Visibility(
+                                    visible: t > 0,
+                                    maintainState: true,
+                                    maintainAnimation: true,
                                     child: IgnorePointer(
-                                      ignoring: t > .3,
+                                      ignoring: t < 1,
                                       child: Opacity(
-                                        opacity: previewOpacity,
-                                        child: _buildPreview(sale),
+                                        opacity: pageOpacity,
+                                        child: _buildPage(sale),
                                       ),
                                     ),
                                   ),
-                              ],
+                                  if (previewOpacity > 0)
+                                    Positioned(
+                                      top: 0,
+                                      left: 0,
+                                      right: 0,
+                                      child: IgnorePointer(
+                                        ignoring: t > .3,
+                                        child: Opacity(
+                                          opacity: previewOpacity,
+                                          child: _buildPreview(sale),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -5274,10 +5288,22 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
         ],
       ),
       body: body,
-      floatingActionButton: FloatingActionButton(
-        onPressed: widget.onCreateSale,
-        tooltip: 'Post a sale',
-        child: const Icon(Icons.add, size: 30),
+      // The Scaffold already lifts the button past the safe area; this lifts
+      // it the rest of the way over the floating tab bar.
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(
+          bottom: math.max(
+            0,
+            tabBarInset(context) - MediaQuery.viewPaddingOf(context).bottom,
+          ),
+        ),
+        child: FloatingActionButton(
+          key: const Key('post-sale-button'),
+          onPressed: widget.onCreateSale,
+          tooltip: 'Post a sale',
+          shape: const CircleBorder(),
+          child: const Icon(Icons.add, size: 30),
+        ),
       ),
     );
   }
