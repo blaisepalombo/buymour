@@ -690,15 +690,66 @@ Future<bool> ensurePostingAccount(
 Future<void> openAccountSignIn(
   BuildContext context, {
   AccountController? controller,
-}) {
-  return Navigator.of(context).push<bool>(
+}) async {
+  final account = controller ?? AccountController.instance;
+  final finished = await Navigator.of(context).push<bool>(
     MaterialPageRoute(
       fullscreenDialog: true,
       builder: (_) => AccountFlowScreen(
-        controller: controller ?? AccountController.instance,
+        controller: account,
         reason: AccountFlowReason.signIn,
       ),
     ),
+  );
+  if (finished == true && account.canPost && context.mounted) {
+    await showAccountStatusDialog(
+      context,
+      key: const Key('signed-in-message'),
+      title: 'You’re signed in',
+      message: 'Your sales are tied to your account now.',
+    );
+  }
+}
+
+/// A centered pop-up confirming a sign-in or sign-out.
+Future<void> showAccountStatusDialog(
+  BuildContext context, {
+  Key? key,
+  required String title,
+  required String message,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) {
+      final colorScheme = Theme.of(dialogContext).colorScheme;
+      return AlertDialog(
+        key: key,
+        icon: Icon(
+          Icons.check_circle_rounded,
+          size: 56,
+          color: colorScheme.primary,
+        ),
+        title: Text(title, textAlign: TextAlign.center),
+        content: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 16,
+            height: 1.4,
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialogContext),
+            style: FilledButton.styleFrom(minimumSize: const Size(140, 48)),
+            child: const Text('OK'),
+          ),
+        ],
+      );
+    },
   );
 }
 
@@ -742,8 +793,16 @@ class AccountFlowScreen extends StatelessWidget {
             onSaved: () => Navigator.of(context).pop(true),
           );
         } else {
+          // All set: close the flow. Signing in from Settings or the welcome
+          // screen then confirms with a pop-up; posting carries straight on.
           title = 'You’re signed in';
-          step = _DoneStep(onDone: () => Navigator.of(context).pop(true));
+          step = const Center(child: CircularProgressIndicator());
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (context.mounted &&
+                (ModalRoute.of(context)?.isCurrent ?? false)) {
+              Navigator.of(context).pop(true);
+            }
+          });
         }
         return Scaffold(
           appBar: AppBar(
@@ -1391,32 +1450,6 @@ class _DisplayNameFormState extends State<DisplayNameForm> {
   }
 }
 
-class _DoneStep extends StatelessWidget {
-  const _DoneStep({required this.onDone});
-
-  final VoidCallback onDone;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-      children: [
-        const _StepHeader(
-          icon: Icons.check_circle_outline,
-          title: 'You’re all set',
-          text: 'Your sales are tied to your account now.',
-        ),
-        const SizedBox(height: 24),
-        FilledButton(
-          onPressed: onDone,
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-          child: const Text('Done'),
-        ),
-      ],
-    );
-  }
-}
-
 class EditDisplayNameScreen extends StatelessWidget {
   const EditDisplayNameScreen({super.key, required this.controller});
 
@@ -1473,24 +1506,16 @@ class AccountSettingsSection extends StatelessWidget {
     );
     if (confirmed != true || !context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    final iconColor = Theme.of(context).colorScheme.onInverseSurface;
     try {
       await controller.signOut();
-      // Confirms it worked; screen readers announce the message too.
-      messenger.showSnackBar(
-        SnackBar(
+      if (context.mounted) {
+        await showAccountStatusDialog(
+          context,
           key: const Key('signed-out-message'),
-          content: Row(
-            children: [
-              Icon(Icons.check_circle_outline, color: iconColor),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: Text('You’re signed out. Your sales are still posted.'),
-              ),
-            ],
-          ),
-        ),
-      );
+          title: 'You’re signed out',
+          message: 'Your sales are still posted. Sign back in any time.',
+        );
+      }
     } catch (error) {
       messenger.showSnackBar(
         SnackBar(content: Text(accountErrorMessage(error))),

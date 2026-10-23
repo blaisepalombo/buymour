@@ -405,8 +405,8 @@ void main() {
     await tester.tap(find.byKey(const Key('account-display-name-save')));
     await tester.pumpAndSettle();
 
-    // Straight back to posting, with no extra confirmation screen.
-    expect(find.text('You’re all set'), findsNothing);
+    // Straight back to posting, with no extra confirmation.
+    expect(find.byKey(const Key('signed-in-message')), findsNothing);
     expect(find.text('result: ready'), findsOneWidget);
   });
 
@@ -481,6 +481,27 @@ void main() {
       expect(find.byKey(const Key('account-sign-out')), findsNothing);
     });
 
+    testWidgets('signing in from Settings confirms with a pop-up', (
+      tester,
+    ) async {
+      // A returning seller who already has a public name.
+      final backend = FakeAccountBackend(displayName: 'Pat');
+      final controller = await startController(backend);
+      await pumpSettings(tester, controller);
+
+      await tester.tap(find.byKey(const Key('account-sign-in-tile')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('account-google')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('signed-in-message')), findsOneWidget);
+      expect(find.text('You’re signed in'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('signed-in-message')), findsNothing);
+      expect(find.text('Pat'), findsOneWidget);
+    });
+
     testWidgets('signed-in people see their name and can sign out', (
       tester,
     ) async {
@@ -507,10 +528,10 @@ void main() {
       expect(controller.isSignedIn, isFalse);
       expect(find.text('Sign in or create an account'), findsOneWidget);
       expect(find.byKey(const Key('signed-out-message')), findsOneWidget);
-      expect(
-        find.text('You’re signed out. Your sales are still posted.'),
-        findsOneWidget,
-      );
+      expect(find.text('You’re signed out'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('signed-out-message')), findsNothing);
     });
 
     testWidgets('deleting an email account confirms the password first', (
