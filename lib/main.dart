@@ -24,6 +24,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'accounts.dart';
 import 'firebase_options.dart';
+import 'glass_tab_bar.dart';
 import 'motion.dart';
 import 'reports.dart';
 import 'web_image_drop_bridge.dart';
@@ -2286,44 +2287,62 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ];
 
+        const tabs = [
+          GlassTab(
+            label: 'Sales',
+            icon: AnimatedNavIcon(kind: NavIconKind.sales, selected: false),
+            selectedIcon: AnimatedNavIcon(
+              kind: NavIconKind.sales,
+              selected: true,
+            ),
+          ),
+          GlassTab(
+            label: 'Map',
+            icon: AnimatedNavIcon(kind: NavIconKind.map, selected: false),
+            selectedIcon: AnimatedNavIcon(
+              kind: NavIconKind.map,
+              selected: true,
+            ),
+          ),
+          GlassTab(
+            label: 'My sales',
+            icon: AnimatedNavIcon(
+              kind: NavIconKind.myListings,
+              selected: false,
+            ),
+            selectedIcon: AnimatedNavIcon(
+              kind: NavIconKind.myListings,
+              selected: true,
+            ),
+          ),
+        ];
+        final glass = useGlassTabBar(context);
+
         return Scaffold(
+          // On iPhone the tabs scroll behind the floating glass bar.
+          extendBody: glass,
           body: FadeIndexedStack(
             index: isPosting ? 3 : selectedIndex,
             children: pages,
           ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: selectedIndex,
-            onDestinationSelected: selectDestination,
-            destinations: const [
-              NavigationDestination(
-                icon: AnimatedNavIcon(kind: NavIconKind.sales, selected: false),
-                selectedIcon: AnimatedNavIcon(
-                  kind: NavIconKind.sales,
-                  selected: true,
+          bottomNavigationBar: glass
+              ? GlassTabBar(
+                  tabs: tabs,
+                  selectedIndex: selectedIndex,
+                  onDestinationSelected: selectDestination,
+                )
+              : NavigationBar(
+                  selectedIndex: selectedIndex,
+                  onDestinationSelected: selectDestination,
+                  destinations: [
+                    for (final tab in tabs)
+                      NavigationDestination(
+                        icon: tab.icon,
+                        selectedIcon: tab.selectedIcon,
+                        label: tab.label,
+                      ),
+                  ],
                 ),
-                label: 'Sales',
-              ),
-              NavigationDestination(
-                icon: AnimatedNavIcon(kind: NavIconKind.map, selected: false),
-                selectedIcon: AnimatedNavIcon(
-                  kind: NavIconKind.map,
-                  selected: true,
-                ),
-                label: 'Map',
-              ),
-              NavigationDestination(
-                icon: AnimatedNavIcon(
-                  kind: NavIconKind.myListings,
-                  selected: false,
-                ),
-                selectedIcon: AnimatedNavIcon(
-                  kind: NavIconKind.myListings,
-                  selected: true,
-                ),
-                label: 'My sales',
-              ),
-            ],
-          ),
         );
       },
     );
@@ -3042,6 +3061,8 @@ class _MapScreenState extends State<MapScreen> {
               markers: markers,
               mapToolbarEnabled: false,
               zoomControlsEnabled: false,
+              // Google's logo has to stay visible above the tab bar.
+              padding: EdgeInsets.only(bottom: tabBarInset(context)),
               compassEnabled: true,
               myLocationEnabled: widget.shopperLocation != null,
               myLocationButtonEnabled: false,
@@ -3115,7 +3136,7 @@ class _MapScreenState extends State<MapScreen> {
             if (selectedSale == null)
               Positioned(
                 left: 16,
-                bottom: 20,
+                bottom: 20 + tabBarInset(context),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -3787,7 +3808,9 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
     }
   }
 
-  double get _range => math.max(1, _available - _collapsedHeight);
+  // The floating tab bar's height, which the collapsed card extends under.
+  double _barInset = 0;
+  double get _range => math.max(1, _available - _collapsedHeight - _barInset);
 
   void _settle(double target, {double velocity = 0}) {
     if (reduceMotionOf(context)) {
@@ -3997,7 +4020,9 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
                 // Clamping, so pulling down at the top shrinks the sheet
                 // instead of bouncing the page.
                 physics: const ClampingScrollPhysics(),
-                padding: saleDetailsPadding,
+                padding: saleDetailsPadding.copyWith(
+                  bottom: saleDetailsPadding.bottom + tabBarInset(context),
+                ),
                 children: saleDetailsSections(context, sale),
               ),
             ),
@@ -4019,12 +4044,13 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
       child: LayoutBuilder(
         builder: (context, constraints) {
           _available = constraints.maxHeight;
+          _barInset = tabBarInset(context);
           return AnimatedBuilder(
             animation: Listenable.merge([_expand, _pull]),
             builder: (context, _) {
               final t = _expand.value;
               final height = ui.lerpDouble(
-                _collapsedHeight,
+                _collapsedHeight + tabBarInset(context),
                 constraints.maxHeight,
                 t,
               )!;
@@ -4691,7 +4717,12 @@ class _SalesListScreenState extends State<SalesListScreen> {
                         slivers: [
                           SliverToBoxAdapter(child: toolbar),
                           SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            padding: EdgeInsets.fromLTRB(
+                              16,
+                              4,
+                              16,
+                              24 + tabBarInset(context),
+                            ),
                             sliver: SliverList(
                               delegate: SliverChildBuilderDelegate((
                                 context,
@@ -4743,7 +4774,12 @@ class _SalesListScreenState extends State<SalesListScreen> {
                         slivers: [
                           SliverToBoxAdapter(child: toolbar),
                           SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+                            padding: EdgeInsets.fromLTRB(
+                              20,
+                              4,
+                              20,
+                              28 + tabBarInset(context),
+                            ),
                             sliver: SliverGrid(
                               gridDelegate:
                                   SliverGridDelegateWithFixedCrossAxisCount(
@@ -5192,7 +5228,12 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
             ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                8,
+                16,
+                24 + tabBarInset(context),
+              ),
               children: [
                 if (widget.draft case final draft?) ...[
                   const _MySalesSectionTitle(title: 'Drafts'),
