@@ -61,6 +61,8 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: 0.14.4
+  flutter_native_splash: 2.4.8
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -103,3 +105,34 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# App icons and launch screens come from the garage drawing in
+# lib/garage_intro.dart. Re-render the PNGs with
+# `flutter test tool/render_brand_assets_test.dart`, then run
+# `dart run flutter_launcher_icons` and `dart run flutter_native_splash:create`.
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/branding/buymour_icon_1024.png"
+  remove_alpha_ios: true
+  adaptive_icon_background: "#3D6B50"
+  adaptive_icon_foreground: "assets/branding/buymour_icon_foreground_1024.png"
+  web:
+    generate: true
+    image_path: "assets/branding/buymour_icon_1024.png"
+    background_color: "#F6F1EA"
+    theme_color: "#3D6B50"
+
+# The launch screen is the closed garage at 192 points (a 768px image at 4x),
+# the same size the opening animation starts from.
+flutter_native_splash:
+  color: "#F6F1EA"
+  image: assets/branding/garage_splash.png
+  color_dark: "#171512"
+  image_dark: assets/branding/garage_splash_dark.png
+  android_12:
+    image: assets/branding/garage_splash_android12.png
+    color: "#F6F1EA"
+    image_dark: assets/branding/garage_splash_android12_dark.png
+    color_dark: "#171512"
+  web: false

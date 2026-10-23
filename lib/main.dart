@@ -25,6 +25,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'accounts.dart';
 import 'firebase_options.dart';
 import 'floating_tab_bar.dart';
+import 'garage_intro.dart';
 import 'motion.dart';
 import 'reports.dart';
 import 'web_image_drop_bridge.dart';
@@ -157,6 +158,8 @@ class BuymourApp extends StatelessWidget {
         theme: buymourTheme(Brightness.light),
         darkTheme: buymourTheme(Brightness.dark),
         themeMode: DisplayPreferences.instance.themeMode,
+        // The garage door opens while Sales loads underneath (#98).
+        builder: (context, child) => GarageIntro(child: child!),
         home: HomeScreen(draftStore: draftStore),
       ),
     );
