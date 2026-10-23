@@ -156,7 +156,7 @@ const garageIntroLogoSize = 192.0;
 
 /// The whole opening, about 2 seconds:
 /// - 0–0.6s: the closed garage holds, long enough to see what it is.
-/// - 0.6–1.2s: the door rolls up to a black (dark mode) or white interior.
+/// - 0.6–1.2s: the door rolls up to an interior in the app's background color.
 /// - 1.1–1.7s: the view zooms into the interior until it fills the screen.
 /// - 1.7–2.0s: the app pops in.
 const garageIntroDuration = Duration(milliseconds: 2000);
@@ -170,9 +170,10 @@ const _zoomEnd = 0.85;
 double _phase(double t, double start, double end) =>
     ((t - start) / (end - start)).clamp(0.0, 1.0);
 
-/// The color you fall into once the door is open.
+/// The color you fall into once the door is open: the app's own background,
+/// so the app appears without a color jump.
 Color garageInteriorFor(Brightness brightness) =>
-    brightness == Brightness.dark ? Colors.black : Colors.white;
+    brightness == Brightness.dark ? appBackgroundDark : appBackgroundLight;
 
 /// Plays once when the app starts. The app loads underneath meanwhile and
 /// pops in at the end. With Reduce Motion, the garage holds and then fades.

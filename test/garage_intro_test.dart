@@ -1,4 +1,5 @@
 import 'package:buymour2/garage_intro.dart';
+import 'package:buymour2/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -51,9 +52,13 @@ void main() {
     expect(intro, findsNothing);
   });
 
-  test('the interior is black in dark mode and white in light mode', () {
-    expect(garageInteriorFor(Brightness.dark), Colors.black);
-    expect(garageInteriorFor(Brightness.light), Colors.white);
+  test('the interior matches the app background in each mode', () {
+    for (final brightness in Brightness.values) {
+      expect(
+        garageInteriorFor(brightness),
+        buymourTheme(brightness).scaffoldBackgroundColor,
+      );
+    }
   });
 
   testWidgets('taps wait for the intro, then reach the app', (tester) async {
