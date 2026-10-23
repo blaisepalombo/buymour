@@ -20,6 +20,9 @@ class FakeAccountBackend implements AccountBackend {
   bool verificationSent = false;
   bool verifyOnReload = false;
 
+  /// When set, signing out waits for it, like a slow network.
+  Completer<void>? signOutGate;
+
   /// What signing in with Google or Apple produces.
   AccountUser providerUser = const AccountUser(
     uid: 'visitor',
@@ -100,6 +103,7 @@ class FakeAccountBackend implements AccountBackend {
 
   @override
   Future<void> signOut() async {
+    await signOutGate?.future;
     _user = const AccountUser(uid: 'visitor-2', isAnonymous: true);
   }
 
@@ -405,8 +409,8 @@ void main() {
     await tester.tap(find.byKey(const Key('account-display-name-save')));
     await tester.pumpAndSettle();
 
-    // Straight back to posting, with no extra confirmation screen.
-    expect(find.text('You’re all set'), findsNothing);
+    // Straight back to posting, with no extra confirmation.
+    expect(find.byKey(const Key('signed-in-message')), findsNothing);
     expect(find.text('result: ready'), findsOneWidget);
   });
 
@@ -481,6 +485,27 @@ void main() {
       expect(find.byKey(const Key('account-sign-out')), findsNothing);
     });
 
+    testWidgets('signing in from Settings confirms with a pop-up', (
+      tester,
+    ) async {
+      // A returning seller who already has a public name.
+      final backend = FakeAccountBackend(displayName: 'Pat');
+      final controller = await startController(backend);
+      await pumpSettings(tester, controller);
+
+      await tester.tap(find.byKey(const Key('account-sign-in-tile')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('account-google')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('signed-in-message')), findsOneWidget);
+      expect(find.text('You’re signed in'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('signed-in-message')), findsNothing);
+      expect(find.text('Pat'), findsOneWidget);
+    });
+
     testWidgets('signed-in people see their name and can sign out', (
       tester,
     ) async {
@@ -499,13 +524,30 @@ void main() {
       expect(find.text('Pat'), findsOneWidget);
       expect(find.text('pat@example.com'), findsOneWidget);
 
+      final gate = backend.signOutGate = Completer<void>();
       await tester.tap(find.byKey(const Key('account-sign-out')));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await tester.pump();
+
+      // The same pop-up shows progress, then the result.
+      expect(find.text('Signing out…'), findsOneWidget);
+      final spinner = tester.getSize(
+        find.byKey(const Key('sign-out-progress')),
+      );
+      expect(spinner.width, spinner.height);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      gate.complete();
       await tester.pumpAndSettle();
 
+      expect(find.byType(AlertDialog), findsOneWidget);
       expect(controller.isSignedIn, isFalse);
       expect(find.text('Sign in or create an account'), findsOneWidget);
+      expect(find.byKey(const Key('signed-out-message')), findsOneWidget);
+      expect(find.text('You’re signed out'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('signed-out-message')), findsNothing);
     });
 
     testWidgets('deleting an email account confirms the password first', (

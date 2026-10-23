@@ -11,6 +11,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:google_places_sdk_plus/google_places_sdk_plus.dart' as places;
@@ -1956,6 +1957,28 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  /// Finishes when fresh sales arrive from the server (or the feed errors).
+  Completer<void>? salesRefresh;
+
+  /// Pull to refresh on Sales: reconnects the feed and, if the shopper
+  /// already shared their location, updates it (they may have driven
+  /// somewhere new). Gives up waiting after a few seconds.
+  Future<void> refreshSales() async {
+    final refresh = salesRefresh = Completer<void>();
+    retrySales();
+    Future<void> updateLocation() async {
+      final location = await getShopperLocation();
+      if (location != null && mounted) {
+        setState(() => shopperLocation = location);
+      }
+    }
+
+    await Future.wait([
+      refresh.future,
+      if (shopperLocation != null) updateLocation(),
+    ]).timeout(const Duration(seconds: 8), onTimeout: () => const []);
+  }
+
   Future<void> openShopperFilters(List<Sale> availableSales) async {
     final saleTypes = availableSales.map((sale) => sale.type).toSet().toList()
       ..sort();
@@ -2221,6 +2244,13 @@ class _HomeScreenState extends State<HomeScreen> {
         if (snapshot.hasData && !isFromCache) {
           hasReceivedServerSales = true;
         }
+        final pendingRefresh = salesRefresh;
+        if (pendingRefresh != null &&
+            !pendingRefresh.isCompleted &&
+            snapshot.connectionState == ConnectionState.active &&
+            (snapshot.hasError || (snapshot.hasData && !isFromCache))) {
+          pendingRefresh.complete();
+        }
         final isOffline = shouldShowOfflineSales(
           isFromCache: isFromCache,
           hasReceivedServerData: hasReceivedServerSales,
@@ -2251,6 +2281,7 @@ class _HomeScreenState extends State<HomeScreen> {
             isOffline: isOffline,
             error: snapshot.error,
             onRetry: retrySales,
+            onRefresh: refreshSales,
           ),
           MapScreen(
             sales: filteredSales,
@@ -4598,6 +4629,7 @@ class SalesListScreen extends StatefulWidget {
     required this.isOffline,
     required this.error,
     required this.onRetry,
+    this.onRefresh,
     this.displayPreferences,
   });
 
@@ -4613,6 +4645,10 @@ class SalesListScreen extends StatefulWidget {
   final Object? error;
   final VoidCallback onRetry;
 
+  /// Pulling down at the top of the list calls this; the spinner shows until
+  /// it finishes.
+  final Future<void> Function()? onRefresh;
+
   @override
   State<SalesListScreen> createState() => _SalesListScreenState();
 }
@@ -4621,6 +4657,7 @@ class _SalesListScreenState extends State<SalesListScreen> {
   // Remembered across launches, so grid stays grid after reopening the app.
   late SalesViewMode? _selectedView = _preferences.salesView;
   final _enteredSaleIds = <String>{};
+  final _refreshKey = GlobalKey<RefreshIndicatorState>();
 
   DisplayPreferences get _preferences =>
       widget.displayPreferences ?? DisplayPreferences.instance;
@@ -4716,6 +4753,8 @@ class _SalesListScreenState extends State<SalesListScreen> {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 900),
                       child: CustomScrollView(
+                        // Short lists can still be pulled down to refresh.
+                        physics: const AlwaysScrollableScrollPhysics(),
                         slivers: [
                           SliverToBoxAdapter(child: toolbar),
                           SliverPadding(
@@ -4773,6 +4812,8 @@ class _SalesListScreenState extends State<SalesListScreen> {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1280),
                       child: CustomScrollView(
+                        // Short lists can still be pulled down to refresh.
+                        physics: const AlwaysScrollableScrollPhysics(),
                         slivers: [
                           SliverToBoxAdapter(child: toolbar),
                           SliverPadding(
@@ -4817,7 +4858,21 @@ class _SalesListScreenState extends State<SalesListScreen> {
                     ),
                   );
                 }
-                return content;
+                final onRefresh = widget.onRefresh;
+                if (onRefresh == null) return content;
+                return Semantics(
+                  // Screen readers get a way to refresh without the gesture.
+                  customSemanticsActions: {
+                    const CustomSemanticsAction(label: 'Refresh sales'): () =>
+                        _refreshKey.currentState?.show(),
+                  },
+                  child: RefreshIndicator(
+                    key: _refreshKey,
+                    onRefresh: onRefresh,
+                    semanticsLabel: 'Refreshing sales',
+                    child: content,
+                  ),
+                );
               },
             ),
           ),
