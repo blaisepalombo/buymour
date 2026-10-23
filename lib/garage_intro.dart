@@ -55,11 +55,18 @@ class GaragePainter extends CustomPainter {
     this.doorOpen = 0,
     this.bodyColor = garageGreen,
     this.interiorColor = garageInterior,
+    this.groundBleed = 0,
   });
 
   final double doorOpen;
   final Color bodyColor;
   final Color interiorColor;
+
+  /// Extends the doorway this many pixels past the bottom of the walls. The
+  /// opening ends exactly where the rounded outline does, so anti-aliasing
+  /// can leave a hairline of the outline under it; when the interior matches
+  /// the background (the intro), a small bleed hides that seam.
+  final double groundBleed;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -78,13 +85,16 @@ class GaragePainter extends CustomPainter {
         ..strokeWidth = markSize.width * 0.045,
     );
 
-    final shape = garageOpeningShape(opening);
+    final floor = opening.bottom + groundBleed;
+    final shape = garageOpeningShape(
+      Rect.fromLTRB(opening.left, opening.top, opening.right, floor),
+    );
     canvas.drawRRect(shape, Paint()..color = interiorColor);
 
     // The door rolls up into the top of the opening; its panels, windows,
     // and handle ride along with it.
     final open = doorOpen.clamp(0.0, 1.0);
-    final doorBottom = opening.bottom - opening.height * open;
+    final doorBottom = floor - (floor - opening.top) * open;
     if (doorBottom - opening.top <= 0.5) return;
 
     canvas.save();
@@ -147,7 +157,8 @@ class GaragePainter extends CustomPainter {
   bool shouldRepaint(GaragePainter oldDelegate) =>
       oldDelegate.doorOpen != doorOpen ||
       oldDelegate.bodyColor != bodyColor ||
-      oldDelegate.interiorColor != interiorColor;
+      oldDelegate.interiorColor != interiorColor ||
+      oldDelegate.groundBleed != groundBleed;
 }
 
 /// Logical size of the garage on launch: matches the native launch screen
@@ -334,6 +345,7 @@ class _IntroScenePainter extends CustomPainter {
       doorOpen: doorOpen,
       bodyColor: dark ? garageGreenDark : garageGreen,
       interiorColor: interior,
+      groundBleed: 2,
     ).paint(canvas, logo.size);
     canvas.restore();
 
