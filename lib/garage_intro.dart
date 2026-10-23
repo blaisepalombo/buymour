@@ -8,8 +8,12 @@ import 'motion.dart';
 // and the opening animation (tool/render_brand_assets_test.dart renders the
 // PNGs), so they always match.
 
-const garageGreen = Color(0xFF3D6B50);
-const garageGreenDark = Color(0xFF9FCBAE);
+// The garage is the dark-mode tab bar highlight green (the dark theme's
+// secondaryContainer), in both light and dark mode.
+const garageGreen = Color(0xFF374B3E);
+const garageGreenDark = garageGreen;
+// The app icon's backdrop: the app's light cream background.
+const garageIconBackground = appBackgroundLight;
 const garageCream = Color(0xFFFFFCF7);
 const garageDoor = Color(0xFFD6B27A);
 const garageDoorGroove = Color(0xFFB98F55);

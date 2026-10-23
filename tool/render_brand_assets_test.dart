@@ -45,14 +45,34 @@ void main() {
   testWidgets('render brand assets', (tester) async {
     const dir = 'assets/branding';
 
-    // App icon: a cream garage on BuyMour green.
+    // App icon: the green garage on the app's cream background.
     await _render(tester, '$dir/buymour_icon_1024.png', 1024, (canvas, size) {
-      canvas.drawRect(Offset.zero & size, Paint()..color = garageGreen);
+      canvas.drawRect(
+        Offset.zero & size,
+        Paint()..color = garageIconBackground,
+      );
       _paintCentered(
         canvas,
         size,
         1.0,
-        const GaragePainter(bodyColor: garageCream),
+        const GaragePainter(bodyColor: garageGreen),
+      );
+    });
+
+    // Website favicon: the app icon with rounded corners.
+    await _render(tester, 'landing/images/icon.png', 256, (canvas, size) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Offset.zero & size,
+          Radius.circular(size.width * 0.22),
+        ),
+        Paint()..color = garageIconBackground,
+      );
+      _paintCentered(
+        canvas,
+        size,
+        0.9,
+        const GaragePainter(bodyColor: garageGreen),
       );
     });
 
@@ -65,7 +85,7 @@ void main() {
         canvas,
         size,
         0.78,
-        const GaragePainter(bodyColor: garageCream),
+        const GaragePainter(bodyColor: garageGreen),
       );
     });
 

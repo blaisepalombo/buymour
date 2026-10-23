@@ -109,4 +109,12 @@ void main() {
     expect(garageOpening.right, lessThan(body.right));
     expect(garageOpening.bottom, greaterThanOrEqualTo(body.bottom));
   });
+
+  test('the garage is the dark tab bar highlight green in both modes', () {
+    final highlight = buymourTheme(
+      Brightness.dark,
+    ).colorScheme.secondaryContainer;
+    expect(garageGreen, highlight);
+    expect(garageGreenDark, highlight);
+  });
 }
