@@ -6,10 +6,16 @@ import 'package:flutter/material.dart';
 
 import 'motion.dart';
 
+/// Developer-only: shows the iPhone glass bar in a local web build so it can
+/// be previewed in a browser (`--dart-define=BUYMOUR_PREVIEW_GLASS_BAR=true`).
+/// Release scripts never set it.
+const previewGlassTabBar = bool.fromEnvironment('BUYMOUR_PREVIEW_GLASS_BAR');
+
 /// iPhone gets a floating glass tab bar to match iOS (#97). Android and the
 /// web keep Material's standard navigation bar.
 bool useGlassTabBar(BuildContext context) =>
-    !kIsWeb && Theme.of(context).platform == TargetPlatform.iOS;
+    previewGlassTabBar ||
+    (!kIsWeb && Theme.of(context).platform == TargetPlatform.iOS);
 
 /// Bottom space a tab's content should leave for the floating bar. The
 /// Scaffold reports the bar's height as bottom padding when the body extends
