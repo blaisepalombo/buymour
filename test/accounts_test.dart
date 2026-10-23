@@ -20,6 +20,9 @@ class FakeAccountBackend implements AccountBackend {
   bool verificationSent = false;
   bool verifyOnReload = false;
 
+  /// When set, signing out waits for it, like a slow network.
+  Completer<void>? signOutGate;
+
   /// What signing in with Google or Apple produces.
   AccountUser providerUser = const AccountUser(
     uid: 'visitor',
@@ -100,6 +103,7 @@ class FakeAccountBackend implements AccountBackend {
 
   @override
   Future<void> signOut() async {
+    await signOutGate?.future;
     _user = const AccountUser(uid: 'visitor-2', isAnonymous: true);
   }
 
@@ -520,11 +524,19 @@ void main() {
       expect(find.text('Pat'), findsOneWidget);
       expect(find.text('pat@example.com'), findsOneWidget);
 
+      final gate = backend.signOutGate = Completer<void>();
       await tester.tap(find.byKey(const Key('account-sign-out')));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await tester.pump();
+
+      // The same pop-up shows progress, then the result.
+      expect(find.text('Signing out…'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      gate.complete();
       await tester.pumpAndSettle();
 
+      expect(find.byType(AlertDialog), findsOneWidget);
       expect(controller.isSignedIn, isFalse);
       expect(find.text('Sign in or create an account'), findsOneWidget);
       expect(find.byKey(const Key('signed-out-message')), findsOneWidget);

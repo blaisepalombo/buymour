@@ -1484,43 +1484,13 @@ class AccountSettingsSection extends StatelessWidget {
   AccountController get controller =>
       accountController ?? AccountController.instance;
 
-  Future<void> confirmSignOut(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
+  Future<void> confirmSignOut(BuildContext context) {
+    // One pop-up from start to finish: asks, shows progress, then confirms.
+    return showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text(
-          'Your sales stay posted. Sign back in any time to manage them.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
+      barrierDismissible: false,
+      builder: (_) => _SignOutDialog(controller: controller),
     );
-    if (confirmed != true || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await controller.signOut();
-      if (context.mounted) {
-        await showAccountStatusDialog(
-          context,
-          key: const Key('signed-out-message'),
-          title: 'You’re signed out',
-          message: 'Your sales are still posted. Sign back in any time.',
-        );
-      }
-    } catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(accountErrorMessage(error))),
-      );
-    }
   }
 
   Future<void> confirmDelete(BuildContext context) async {
@@ -1633,6 +1603,112 @@ class AccountSettingsSection extends StatelessWidget {
             ],
           ),
         );
+      },
+    );
+  }
+}
+
+enum _SignOutStep { confirm, signingOut, done }
+
+class _SignOutDialog extends StatefulWidget {
+  const _SignOutDialog({required this.controller});
+
+  final AccountController controller;
+
+  @override
+  State<_SignOutDialog> createState() => _SignOutDialogState();
+}
+
+class _SignOutDialogState extends State<_SignOutDialog> {
+  var _step = _SignOutStep.confirm;
+  String? _error;
+
+  Future<void> _signOut() async {
+    setState(() {
+      _step = _SignOutStep.signingOut;
+      _error = null;
+    });
+    try {
+      await widget.controller.signOut();
+      if (mounted) setState(() => _step = _SignOutStep.done);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _step = _SignOutStep.confirm;
+        _error = accountErrorMessage(error);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final messageStyle = TextStyle(
+      fontSize: 16,
+      height: 1.4,
+      color: colorScheme.onSurfaceVariant,
+    );
+    void close() => Navigator.pop(context);
+    return PopScope(
+      canPop: _step != _SignOutStep.signingOut,
+      child: switch (_step) {
+        _SignOutStep.confirm => AlertDialog(
+          key: const Key('sign-out-dialog'),
+          title: const Text('Sign out?', textAlign: TextAlign.center),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Your sales stay posted. Sign back in any time to manage them.',
+                textAlign: TextAlign.center,
+                style: messageStyle,
+              ),
+              if (_error != null) _ErrorText(_error!),
+            ],
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            TextButton(onPressed: close, child: const Text('Cancel')),
+            FilledButton(onPressed: _signOut, child: const Text('Sign out')),
+          ],
+        ),
+        _SignOutStep.signingOut => AlertDialog(
+          key: const Key('sign-out-dialog'),
+          icon: const SizedBox.square(
+            dimension: 48,
+            child: CircularProgressIndicator(strokeWidth: 4),
+          ),
+          title: Semantics(
+            liveRegion: true,
+            child: const Text('Signing out…', textAlign: TextAlign.center),
+          ),
+        ),
+        _SignOutStep.done => AlertDialog(
+          key: const Key('signed-out-message'),
+          icon: Icon(
+            Icons.check_circle_rounded,
+            size: 56,
+            color: colorScheme.primary,
+          ),
+          title: Semantics(
+            liveRegion: true,
+            child: const Text('You’re signed out', textAlign: TextAlign.center),
+          ),
+          content: Text(
+            'Your sales are still posted. Sign back in any time.',
+            textAlign: TextAlign.center,
+            style: messageStyle,
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            FilledButton(
+              autofocus: true,
+              onPressed: close,
+              style: FilledButton.styleFrom(minimumSize: const Size(140, 48)),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
       },
     );
   }
