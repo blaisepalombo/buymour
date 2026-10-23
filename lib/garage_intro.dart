@@ -89,13 +89,29 @@ class GaragePainter extends CustomPainter {
     final shape = garageOpeningShape(
       Rect.fromLTRB(opening.left, opening.top, opening.right, floor),
     );
-    canvas.drawRRect(shape, Paint()..color = interiorColor);
 
     // The door rolls up into the top of the opening; its panels, windows,
-    // and handle ride along with it.
+    // and handle ride along with it. Only the interior bleeds past the walls;
+    // the door itself stops level with them.
     final open = doorOpen.clamp(0.0, 1.0);
-    final doorBottom = floor - (floor - opening.top) * open;
-    if (doorBottom - opening.top <= 0.5) return;
+    final doorBottom = opening.bottom - opening.height * open;
+    final doorShowing = doorBottom - opening.top > 0.5;
+
+    // The interior is only drawn where the door has lifted, so it can't peek
+    // out along the door's smoothed side edges.
+    canvas.save();
+    canvas.clipRRect(shape);
+    canvas.drawRect(
+      Rect.fromLTRB(
+        opening.left,
+        doorShowing ? doorBottom - 0.5 : opening.top,
+        opening.right,
+        floor,
+      ),
+      Paint()..color = interiorColor,
+    );
+    canvas.restore();
+    if (!doorShowing) return;
 
     canvas.save();
     canvas.clipRRect(shape);
