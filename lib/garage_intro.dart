@@ -8,8 +8,12 @@ import 'motion.dart';
 // and the opening animation (tool/render_brand_assets_test.dart renders the
 // PNGs), so they always match.
 
-const garageGreen = Color(0xFF3D6B50);
-const garageGreenDark = Color(0xFF9FCBAE);
+// The garage matches the tab bar's selected-tab highlight (the theme's
+// secondaryContainer) in each mode.
+const garageGreen = Color(0xFFD1E8D6);
+const garageGreenDark = Color(0xFF374B3E);
+// The app icon's backdrop: BuyMour's deep accent green.
+const garageIconBackground = Color(0xFF3D6B50);
 const garageCream = Color(0xFFFFFCF7);
 const garageDoor = Color(0xFFD6B27A);
 const garageDoorGroove = Color(0xFFB98F55);
