@@ -13,6 +13,7 @@ const garageGreenDark = Color(0xFF9FCBAE);
 const garageCream = Color(0xFFFFFCF7);
 const garageDoor = Color(0xFFD6B27A);
 const garageDoorGroove = Color(0xFFB98F55);
+const garageDoorWindow = Color(0xFF6E5A3E);
 const garageInterior = Color(0xFF1E1A17);
 const appBackgroundLight = Color(0xFFF6F1EA);
 const appBackgroundDark = Color(0xFF171512);
@@ -41,53 +42,32 @@ Rect garageOpeningRect(Size size) => Rect.fromLTRB(
   size.height * garageOpening.bottom,
 );
 
-/// Paints the garage. [doorOpen] runs from 0 (closed) to 1 (fully rolled up).
-/// With [cutOutOpening], the doorway is left transparent so whatever sits
-/// behind (the Sales page) shows through as the door rises.
+RRect garageOpeningShape(Rect opening) => RRect.fromRectAndCorners(
+  opening,
+  topLeft: Radius.circular(opening.width * 0.05),
+  topRight: Radius.circular(opening.width * 0.05),
+);
+
+/// Paints the garage. [doorOpen] runs from 0 (closed) to 1 (fully rolled up),
+/// revealing [interiorColor] behind the door.
 class GaragePainter extends CustomPainter {
   const GaragePainter({
     this.doorOpen = 0,
     this.bodyColor = garageGreen,
-    this.backgroundColor,
-    this.cutOutOpening = false,
+    this.interiorColor = garageInterior,
   });
 
   final double doorOpen;
   final Color bodyColor;
-
-  /// Fills the whole canvas behind the garage (used by the intro and icons).
-  final Color? backgroundColor;
-  final bool cutOutOpening;
+  final Color interiorColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final markSize = Size.square(size.shortestSide);
     final opening = garageOpeningRect(markSize);
-
-    final scene = Path()..addRect(Offset.zero & size);
     final body = garageBodyPath(markSize);
-    final hole = Path()..addRRect(_openingShape(opening));
 
-    if (backgroundColor != null) {
-      final background = cutOutOpening
-          ? Path.combine(PathOperation.difference, scene, hole)
-          : scene;
-      canvas.drawPath(background, Paint()..color = backgroundColor!);
-    }
-
-    // Rounded joins soften the roof peak and corners. The outline only runs
-    // around the outside; a cut-out doorway is clipped afterwards so no edge
-    // lines it (at full zoom even a thin edge becomes a wide band).
-    canvas.save();
-    if (cutOutOpening) {
-      canvas.clipPath(
-        Path.combine(
-          PathOperation.difference,
-          Path()..addRect(Offset.zero & size),
-          hole,
-        ),
-      );
-    }
+    // Rounded joins soften the roof peak and corners.
     canvas.drawPath(body, Paint()..color = bodyColor);
     canvas.drawPath(
       body,
@@ -97,66 +77,105 @@ class GaragePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round
         ..strokeWidth = markSize.width * 0.045,
     );
-    canvas.restore();
 
-    if (!cutOutOpening) {
-      canvas.drawRRect(_openingShape(opening), Paint()..color = garageInterior);
-    }
+    final shape = garageOpeningShape(opening);
+    canvas.drawRRect(shape, Paint()..color = interiorColor);
 
-    // The door rolls up into the top of the opening.
+    // The door rolls up into the top of the opening; its panels, windows,
+    // and handle ride along with it.
     final open = doorOpen.clamp(0.0, 1.0);
     final doorBottom = opening.bottom - opening.height * open;
-    if (doorBottom - opening.top > 0.5) {
-      final door = Rect.fromLTRB(
-        opening.left,
-        opening.top,
-        opening.right,
-        doorBottom,
-      );
-      canvas.save();
-      canvas.clipRRect(_openingShape(opening));
-      canvas.drawRect(door, Paint()..color = garageDoor);
-      final groove = Paint()
-        ..color = garageDoorGroove
-        ..strokeWidth = math.max(1, markSize.width * 0.012);
-      // Grooves ride with the door, so they slide up as it opens.
-      for (var panel = 1; panel < 4; panel++) {
-        final y = doorBottom - opening.height * panel / 4;
-        if (y <= opening.top) break;
-        canvas.drawLine(
-          Offset(opening.left, y),
-          Offset(opening.right, y),
-          groove,
-        );
-      }
-      canvas.restore();
-    }
-  }
+    if (doorBottom - opening.top <= 0.5) return;
 
-  RRect _openingShape(Rect opening) => RRect.fromRectAndCorners(
-    opening,
-    topLeft: Radius.circular(opening.width * 0.05),
-    topRight: Radius.circular(opening.width * 0.05),
-  );
+    canvas.save();
+    canvas.clipRRect(shape);
+    canvas.drawRect(
+      Rect.fromLTRB(opening.left, opening.top, opening.right, doorBottom),
+      Paint()..color = garageDoor,
+    );
+
+    final panelHeight = opening.height / 4;
+    final groove = Paint()
+      ..color = garageDoorGroove
+      ..strokeWidth = math.max(1, markSize.width * 0.010);
+    for (var panel = 1; panel < 4; panel++) {
+      final y = doorBottom - panelHeight * panel;
+      if (y <= opening.top) break;
+      canvas.drawLine(
+        Offset(opening.left, y),
+        Offset(opening.right, y),
+        groove,
+      );
+    }
+
+    // A row of windows across the top panel makes it read as a garage door.
+    final windowsTop = doorBottom - panelHeight * 4 + panelHeight * 0.28;
+    final windowHeight = panelHeight * 0.44;
+    const windowCount = 4;
+    final gap = opening.width * 0.05;
+    final windowWidth = (opening.width - gap * (windowCount + 1)) / windowCount;
+    final windowPaint = Paint()..color = garageDoorWindow;
+    for (var i = 0; i < windowCount; i++) {
+      final left = opening.left + gap + i * (windowWidth + gap);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, windowsTop, windowWidth, windowHeight),
+          Radius.circular(windowHeight * 0.2),
+        ),
+        windowPaint,
+      );
+    }
+
+    // Handle on the bottom panel.
+    final handleWidth = opening.width * 0.16;
+    final handleHeight = math.max(1.5, markSize.width * 0.012);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(opening.center.dx, doorBottom - panelHeight * 0.45),
+          width: handleWidth,
+          height: handleHeight,
+        ),
+        Radius.circular(handleHeight / 2),
+      ),
+      Paint()..color = garageDoorWindow,
+    );
+    canvas.restore();
+  }
 
   @override
   bool shouldRepaint(GaragePainter oldDelegate) =>
       oldDelegate.doorOpen != doorOpen ||
       oldDelegate.bodyColor != bodyColor ||
-      oldDelegate.backgroundColor != backgroundColor ||
-      oldDelegate.cutOutOpening != cutOutOpening;
+      oldDelegate.interiorColor != interiorColor;
 }
 
 /// Logical size of the garage on launch: matches the native launch screen
 /// image (a 768px image shown at 4x), so the hand-off is seamless.
 const garageIntroLogoSize = 192.0;
 
-const garageIntroDuration = Duration(milliseconds: 1000);
-const garageIntroReducedDuration = Duration(milliseconds: 300);
+/// The whole opening, about 2 seconds:
+/// - 0–0.6s: the closed garage holds, long enough to see what it is.
+/// - 0.6–1.2s: the door rolls up to a black (dark mode) or white interior.
+/// - 1.1–1.7s: the view zooms into the interior until it fills the screen.
+/// - 1.7–2.0s: the app pops in.
+const garageIntroDuration = Duration(milliseconds: 2000);
+const garageIntroReducedDuration = Duration(milliseconds: 800);
 
-/// Plays once when the app starts: the garage door rolls up and the view
-/// moves through the doorway into the app, which loads underneath meanwhile.
-/// With Reduce Motion, the garage simply fades away.
+const _holdEnd = 0.30;
+const _doorEnd = 0.60;
+const _zoomStart = 0.55;
+const _zoomEnd = 0.85;
+
+double _phase(double t, double start, double end) =>
+    ((t - start) / (end - start)).clamp(0.0, 1.0);
+
+/// The color you fall into once the door is open.
+Color garageInteriorFor(Brightness brightness) =>
+    brightness == Brightness.dark ? Colors.black : Colors.white;
+
+/// Plays once when the app starts. The app loads underneath meanwhile and
+/// pops in at the end. With Reduce Motion, the garage holds and then fades.
 class GarageIntro extends StatefulWidget {
   const GarageIntro({super.key, required this.child, this.enabled = true});
 
@@ -205,91 +224,63 @@ class _GarageIntroState extends State<GarageIntro>
   @override
   Widget build(BuildContext context) {
     if (!_visible) return widget.child;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final brightness = Theme.of(context).brightness;
     final reduced = reduceMotionOf(context);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        widget.child,
-        // Screen readers skip the intro and land on the app; taps wait the
-        // one second it takes.
-        ExcludeSemantics(
-          key: const Key('garage-intro'),
-          child: AbsorbPointer(
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (context, _) =>
-                  reduced ? _fadeOut(dark) : _throughTheDoor(dark),
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, app) {
+        final t = _controller.value;
+        final reveal = reduced
+            ? Curves.easeOut.transform(_phase(t, 0.6, 1))
+            : Curves.easeOutCubic.transform(_phase(t, _zoomEnd, 1));
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // The app pops up from slightly smaller as the intro clears.
+            Transform.scale(
+              scale: reduced ? 1 : 0.96 + 0.04 * reveal,
+              child: app,
             ),
-          ),
-        ),
-      ],
+            // Screen readers skip the intro and land on the app; taps wait
+            // until it's done.
+            ExcludeSemantics(
+              key: const Key('garage-intro'),
+              child: AbsorbPointer(
+                child: Opacity(
+                  opacity: 1 - reveal,
+                  child: reduced
+                      ? _scene(brightness, doorOpen: 0, zoom: 0)
+                      : _scene(
+                          brightness,
+                          doorOpen: Curves.easeInOutCubic.transform(
+                            _phase(t, _holdEnd, _doorEnd),
+                          ),
+                          zoom: Curves.easeInCubic.transform(
+                            _phase(t, _zoomStart, _zoomEnd),
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _garage({
-    required bool dark,
+  Widget _scene(
+    Brightness brightness, {
     required double doorOpen,
-    required bool cutOut,
+    required double zoom,
   }) {
     return CustomPaint(
       painter: _IntroScenePainter(
+        brightness: brightness,
         doorOpen: doorOpen,
-        dark: dark,
-        cutOutOpening: cutOut,
+        zoom: zoom,
       ),
       size: Size.infinite,
-    );
-  }
-
-  Widget _fadeOut(bool dark) => Opacity(
-    opacity: 1 - Curves.easeOut.transform(_controller.value),
-    child: _garage(dark: dark, doorOpen: 0, cutOut: false),
-  );
-
-  Widget _throughTheDoor(bool dark) {
-    final t = _controller.value;
-    // 0–55%: the door rolls up. 35–100%: glide through the doorway, easing
-    // in and out so the walls slide off the screen edges without a jump.
-    final door = Curves.easeInOutCubic.transform((t / 0.55).clamp(0.0, 1.0));
-    final zoom = Curves.easeInOutCubic.transform(
-      ((t - 0.35) / 0.65).clamp(0.0, 1.0),
-    );
-    return _garage(
-      dark: dark,
-      doorOpen: door,
-      cutOut: true,
-    )._zoomedThroughDoor(zoom);
-  }
-}
-
-extension on Widget {
-  /// Scales the scene around the doorway until the doorway covers the screen.
-  Widget _zoomedThroughDoor(double progress) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.biggest;
-        final logo = _logoRect(size);
-        final opening = garageOpeningRect(logo.size).shift(logo.topLeft);
-        final cover =
-            math.max(size.width / opening.width, size.height / opening.height) *
-            1.15;
-        final scale = 1 + (cover - 1) * progress;
-        // Drift the doorway to the middle of the screen while zooming, like
-        // walking straight in, so it covers the screen evenly.
-        final focus = Offset.lerp(
-          opening.center,
-          size.center(Offset.zero),
-          progress,
-        )!;
-        return Transform(
-          transform: Matrix4.identity()
-            ..translateByDouble(focus.dx, focus.dy, 0, 1)
-            ..scaleByDouble(scale, scale, 1, 1)
-            ..translateByDouble(-opening.center.dx, -opening.center.dy, 0, 1),
-          child: this,
-        );
-      },
     );
   }
 }
@@ -300,51 +291,61 @@ Rect _logoRect(Size screen) => Rect.fromCenter(
   height: garageIntroLogoSize,
 );
 
-/// The full-screen intro frame: app background with the garage centered at
-/// the launch-screen size.
+/// One frame of the intro: the app background with the garage centered at
+/// the launch-screen size, zoomed into its doorway by [zoom] (0 to 1). At 1
+/// the interior covers the whole screen.
 class _IntroScenePainter extends CustomPainter {
   const _IntroScenePainter({
+    required this.brightness,
     required this.doorOpen,
-    required this.dark,
-    required this.cutOutOpening,
+    required this.zoom,
   });
 
+  final Brightness brightness;
   final double doorOpen;
-  final bool dark;
-  final bool cutOutOpening;
+  final double zoom;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final logo = _logoRect(size);
-    final background = dark ? appBackgroundDark : appBackgroundLight;
-    final hole = Path()
-      ..addRRect(
-        RRect.fromRectAndCorners(
-          garageOpeningRect(logo.size).shift(logo.topLeft),
-          topLeft: Radius.circular(logo.width * 0.42 * 0.05),
-          topRight: Radius.circular(logo.width * 0.42 * 0.05),
-        ),
-      );
-    final screen = Path()..addRect(Offset.zero & size);
-    canvas.drawPath(
-      cutOutOpening
-          ? Path.combine(PathOperation.difference, screen, hole)
-          : screen,
-      Paint()..color = background,
+    final dark = brightness == Brightness.dark;
+    final interior = garageInteriorFor(brightness);
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = dark ? appBackgroundDark : appBackgroundLight,
     );
+
+    final logo = _logoRect(size);
+    final opening = garageOpeningRect(logo.size).shift(logo.topLeft);
+    final cover =
+        math.max(size.width / opening.width, size.height / opening.height) *
+        1.2;
+    final scale = 1 + (cover - 1) * zoom;
+    // Head for the middle of the screen while zooming, like walking straight
+    // in, so the interior covers the screen evenly.
+    final focus = Offset.lerp(opening.center, size.center(Offset.zero), zoom)!;
+
     canvas.save();
+    canvas.translate(focus.dx, focus.dy);
+    canvas.scale(scale);
+    canvas.translate(-opening.center.dx, -opening.center.dy);
     canvas.translate(logo.left, logo.top);
     GaragePainter(
       doorOpen: doorOpen,
       bodyColor: dark ? garageGreenDark : garageGreen,
-      cutOutOpening: cutOutOpening,
+      interiorColor: interior,
     ).paint(canvas, logo.size);
     canvas.restore();
+
+    // Once fully zoomed, the interior fills the screen exactly, with no
+    // edges left at any screen shape.
+    if (zoom >= 1) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = interior);
+    }
   }
 
   @override
   bool shouldRepaint(_IntroScenePainter oldDelegate) =>
       oldDelegate.doorOpen != doorOpen ||
-      oldDelegate.dark != dark ||
-      oldDelegate.cutOutOpening != cutOutOpening;
+      oldDelegate.zoom != zoom ||
+      oldDelegate.brightness != brightness;
 }

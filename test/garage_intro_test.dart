@@ -25,17 +25,35 @@ void main() {
     expect(find.text('Sales'), findsOneWidget);
   });
 
-  testWidgets('the door rolls up, then the intro is gone after 1 second', (
+  testWidgets('the garage holds, opens, zooms, and clears in 2 seconds', (
     tester,
   ) async {
     await tester.pumpWidget(app());
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(intro, findsOneWidget);
+    double introOpacity() => tester
+        .widget<Opacity>(
+          find.descendant(of: intro, matching: find.byType(Opacity)).first,
+        )
+        .opacity;
 
-    // The clock starts on the first frame, so allow one frame past 1 second.
-    await tester.pump(const Duration(milliseconds: 700));
+    // Still fully covering while the door opens and the view zooms in.
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(introOpacity(), 1);
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(introOpacity(), 1);
+
+    // The app pops in during the last moment.
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(introOpacity(), lessThan(1));
+
+    // The clock starts on the first frame, so allow one frame past 2 seconds.
+    await tester.pump(const Duration(milliseconds: 150));
     await tester.pump(const Duration(milliseconds: 17));
     expect(intro, findsNothing);
+  });
+
+  test('the interior is black in dark mode and white in light mode', () {
+    expect(garageInteriorFor(Brightness.dark), Colors.black);
+    expect(garageInteriorFor(Brightness.light), Colors.white);
   });
 
   testWidgets('taps wait for the intro, then reach the app', (tester) async {
