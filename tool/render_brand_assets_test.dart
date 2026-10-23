@@ -45,7 +45,7 @@ void main() {
   testWidgets('render brand assets', (tester) async {
     const dir = 'assets/branding';
 
-    // App icon: the mint garage on BuyMour's deep green.
+    // App icon: the green garage on the app's cream background.
     await _render(tester, '$dir/buymour_icon_1024.png', 1024, (canvas, size) {
       canvas.drawRect(
         Offset.zero & size,

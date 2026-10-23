@@ -115,7 +115,7 @@ flutter_launcher_icons:
   ios: true
   image_path: "assets/branding/buymour_icon_1024.png"
   remove_alpha_ios: true
-  adaptive_icon_background: "#3D6B50"
+  adaptive_icon_background: "#F6F1EA"
   adaptive_icon_foreground: "assets/branding/buymour_icon_foreground_1024.png"
   web:
     generate: true
