@@ -203,4 +203,92 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Be honest'), findsOneWidget);
   });
+
+  group('accessibility', () {
+    Future<void> pumpThemed(
+      WidgetTester tester,
+      Widget child,
+      Brightness brightness, {
+      double textScale = 1,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buymourTheme(brightness),
+          home: MediaQuery.withClampedTextScaling(
+            minScaleFactor: textScale,
+            maxScaleFactor: textScale,
+            child: child,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> expectAccessible(WidgetTester tester) async {
+      final handle = tester.ensureSemantics();
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      handle.dispose();
+    }
+
+    for (final brightness in Brightness.values) {
+      testWidgets('the report sheet meets guidelines in ${brightness.name}', (
+        tester,
+      ) async {
+        await pumpThemed(
+          tester,
+          Scaffold(body: ReportSaleSheet(onSubmit: (_, _) async => true)),
+          brightness,
+        );
+        await expectAccessible(tester);
+      });
+
+      testWidgets('community rules meet guidelines in ${brightness.name}', (
+        tester,
+      ) async {
+        await pumpThemed(tester, const CommunityRulesScreen(), brightness);
+        await expectAccessible(tester);
+      });
+    }
+
+    testWidgets('both screens handle 200% text without overflowing', (
+      tester,
+    ) async {
+      await pumpThemed(
+        tester,
+        Scaffold(body: ReportSaleSheet(onSubmit: (_, _) async => true)),
+        Brightness.light,
+        textScale: 2,
+      );
+      expect(tester.takeException(), isNull);
+      await pumpThemed(
+        tester,
+        const CommunityRulesScreen(),
+        Brightness.light,
+        textScale: 2,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('screen readers hear the sheet title as a heading', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpThemed(
+        tester,
+        Scaffold(body: ReportSaleSheet(onSubmit: (_, _) async => true)),
+        Brightness.light,
+      );
+      expect(
+        tester.getSemantics(find.text('Report this sale')),
+        matchesSemantics(label: 'Report this sale', isHeader: true),
+      );
+      handle.dispose();
+    });
+  });
 }
