@@ -1472,14 +1472,29 @@ class AccountSettingsSection extends StatelessWidget {
       ),
     );
     if (confirmed != true || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final iconColor = Theme.of(context).colorScheme.onInverseSurface;
     try {
       await controller.signOut();
+      // Confirms it worked; screen readers announce the message too.
+      messenger.showSnackBar(
+        SnackBar(
+          key: const Key('signed-out-message'),
+          content: Row(
+            children: [
+              Icon(Icons.check_circle_outline, color: iconColor),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Text('You’re signed out. Your sales are still posted.'),
+              ),
+            ],
+          ),
+        ),
+      );
     } catch (error) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(accountErrorMessage(error))));
-      }
+      messenger.showSnackBar(
+        SnackBar(content: Text(accountErrorMessage(error))),
+      );
     }
   }
 

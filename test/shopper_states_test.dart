@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:buymour2/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
@@ -92,6 +93,7 @@ Widget listApp({
   bool isOffline = false,
   Object? error,
   VoidCallback? onRetry,
+  Future<void> Function()? onRefresh,
   DisplayPreferences? displayPreferences,
 }) {
   return MaterialApp(
@@ -106,6 +108,7 @@ Widget listApp({
       isOffline: isOffline,
       error: error,
       onRetry: onRetry ?? () {},
+      onRefresh: onRefresh,
       // A fresh preference per test so a saved list/grid choice can't leak.
       displayPreferences: displayPreferences ?? DisplayPreferences(),
     ),
@@ -435,6 +438,59 @@ void main() {
 
     expect(find.byKey(const Key('map-sale-preview')), findsNothing);
     expect(find.text('1 upcoming sale'), findsOneWidget);
+  });
+
+  testWidgets('pulling down at the top of Sales refreshes it', (tester) async {
+    final finish = Completer<void>();
+    var refreshes = 0;
+    await tester.pumpWidget(
+      listApp(
+        sales: [detailSale()],
+        hasUpcomingSales: true,
+        onRefresh: () {
+          refreshes++;
+          return finish.future;
+        },
+      ),
+    );
+
+    await tester.fling(find.byType(SaleCard), const Offset(0, 400), 1000);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(refreshes, 1);
+    expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+
+    finish.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(RefreshProgressIndicator), findsNothing);
+  });
+
+  testWidgets('screen readers can refresh Sales without the gesture', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    var refreshes = 0;
+    await tester.pumpWidget(
+      listApp(
+        sales: [detailSale()],
+        hasUpcomingSales: true,
+        onRefresh: () async => refreshes++,
+      ),
+    );
+
+    final node = tester.getSemantics(find.byType(RefreshIndicator));
+    final action = node.getSemanticsData().customSemanticsActionIds!.single;
+    tester.binding.performSemanticsAction(
+      SemanticsActionEvent(
+        type: SemanticsAction.customAction,
+        viewId: tester.view.viewId,
+        nodeId: node.id,
+        arguments: action,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(refreshes, 1);
+    handle.dispose();
   });
 
   group('map sale sheet', () {

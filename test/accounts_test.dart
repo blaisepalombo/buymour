@@ -506,6 +506,11 @@ void main() {
 
       expect(controller.isSignedIn, isFalse);
       expect(find.text('Sign in or create an account'), findsOneWidget);
+      expect(find.byKey(const Key('signed-out-message')), findsOneWidget);
+      expect(
+        find.text('You’re signed out. Your sales are still posted.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('deleting an email account confirms the password first', (
