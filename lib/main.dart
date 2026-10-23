@@ -24,7 +24,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'accounts.dart';
 import 'firebase_options.dart';
-import 'glass_tab_bar.dart';
+import 'floating_tab_bar.dart';
 import 'motion.dart';
 import 'reports.dart';
 import 'web_image_drop_bridge.dart';
@@ -2288,7 +2288,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ];
 
         const tabs = [
-          GlassTab(
+          FloatingTab(
             label: 'Sales',
             icon: AnimatedNavIcon(kind: NavIconKind.sales, selected: false),
             selectedIcon: AnimatedNavIcon(
@@ -2296,7 +2296,7 @@ class _HomeScreenState extends State<HomeScreen> {
               selected: true,
             ),
           ),
-          GlassTab(
+          FloatingTab(
             label: 'Map',
             icon: AnimatedNavIcon(kind: NavIconKind.map, selected: false),
             selectedIcon: AnimatedNavIcon(
@@ -2304,7 +2304,7 @@ class _HomeScreenState extends State<HomeScreen> {
               selected: true,
             ),
           ),
-          GlassTab(
+          FloatingTab(
             label: 'My sales',
             icon: AnimatedNavIcon(
               kind: NavIconKind.myListings,
@@ -2316,33 +2316,18 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ];
-        final glass = useGlassTabBar(context);
-
         return Scaffold(
-          // On iPhone the tabs scroll behind the floating glass bar.
-          extendBody: glass,
+          // The tabs scroll behind the floating bar.
+          extendBody: true,
           body: FadeIndexedStack(
             index: isPosting ? 3 : selectedIndex,
             children: pages,
           ),
-          bottomNavigationBar: glass
-              ? GlassTabBar(
-                  tabs: tabs,
-                  selectedIndex: selectedIndex,
-                  onDestinationSelected: selectDestination,
-                )
-              : NavigationBar(
-                  selectedIndex: selectedIndex,
-                  onDestinationSelected: selectDestination,
-                  destinations: [
-                    for (final tab in tabs)
-                      NavigationDestination(
-                        icon: tab.icon,
-                        selectedIcon: tab.selectedIcon,
-                        label: tab.label,
-                      ),
-                  ],
-                ),
+          bottomNavigationBar: FloatingTabBar(
+            tabs: tabs,
+            selectedIndex: selectedIndex,
+            onDestinationSelected: selectDestination,
+          ),
         );
       },
     );
