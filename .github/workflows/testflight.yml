@@ -127,19 +127,42 @@ jobs:
       - name: Run automated tests
         run: flutter test
 
+      - name: Pick the build number
+        shell: bash
+        env:
+          # BuyMour's numeric Apple ID in App Store Connect (not a secret).
+          APP_STORE_APP_ID: '6821060329'
+        run: |
+          # Codemagic builds (codemagic.yaml) also upload to TestFlight, so use
+          # one past the newest TestFlight build when that's higher than this
+          # run's number. Falls back to the run number if the lookup fails.
+          BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+          if [[ -n "${APP_STORE_APP_ID:-}" ]]; then
+            LATEST="$(pipx run --spec codemagic-cli-tools app-store-connect \
+              get-latest-testflight-build-number "$APP_STORE_APP_ID" \
+              --issuer-id "$APP_STORE_CONNECT_ISSUER_ID" \
+              --key-id "$APP_STORE_CONNECT_KEY_ID" \
+              --private-key @env:APP_STORE_CONNECT_PRIVATE_KEY 2>/dev/null | tail -n 1 || true)"
+            if [[ "$LATEST" =~ ^[0-9]+$ ]] && (( LATEST + 1 > BUILD_NUMBER )); then
+              BUILD_NUMBER=$((LATEST + 1))
+            fi
+          fi
+          echo "Build number: $BUILD_NUMBER"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+
       - name: Build signed IPA
         shell: bash
         run: |
           flutter build ipa \
             --release \
-            --build-number="$GITHUB_RUN_NUMBER" \
+            --build-number="$BUILD_NUMBER" \
             --dart-define="BUYMOUR_PLACES_API_KEY=$BUYMOUR_IOS_MAPS_API_KEY" \
             --export-options-plist=ios/ExportOptions.plist
 
       - name: Preserve signed IPA
         uses: actions/upload-artifact@v7
         with:
-          name: buymour-ios-${{ github.run_number }}
+          name: buymour-ios-${{ env.BUILD_NUMBER }}
           path: build/ios/ipa/*.ipa
           if-no-files-found: error
           retention-days: 14

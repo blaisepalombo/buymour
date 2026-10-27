@@ -1,0 +1,57 @@
+# Codemagic: the free backup for iPhone TestFlight builds when GitHub's Mac
+# minutes run out. It mirrors .github/workflows/testflight.yml. Start it by
+# hand from the Codemagic dashboard (see docs/BETA_BUILD.md).
+#
+# Codemagic console setup this file expects:
+#   - Team integration "BuyMour App Store Connect" (App Store Connect API key)
+#   - Code signing identities: the Apple Distribution certificate and the
+#     "BuyMour App Store" provisioning profile for com.buymour.app
+#   - Environment group "buymour_ios" with BUYMOUR_IOS_MAPS_API_KEY (secret)
+workflows:
+  ios-testflight:
+    name: iPhone TestFlight beta
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    integrations:
+      app_store_connect: BuyMour App Store Connect
+    environment:
+      flutter: 3.44.2
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.buymour.app
+      groups:
+        - buymour_ios
+      vars:
+        # BuyMour's numeric Apple ID in App Store Connect (not a secret).
+        APP_STORE_APP_ID: "6821060329"
+    scripts:
+      - name: Install app packages
+        script: flutter pub get
+      - name: Create iOS runtime configuration
+        script: |
+          printf 'BUYMOUR_IOS_MAPS_API_KEY = %s\n' "$BUYMOUR_IOS_MAPS_API_KEY" > ios/Flutter/Secrets.xcconfig
+      - name: Use the BuyMour signing profile
+        script: xcode-project use-profiles
+      - name: Check app code
+        script: flutter analyze lib test
+      - name: Run automated tests
+        script: flutter test
+      - name: Build signed IPA
+        script: |
+          set -euo pipefail
+          # One past the newest TestFlight build, so Codemagic and GitHub
+          # builds never reuse a number.
+          LATEST="$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APP_ID")"
+          flutter build ipa \
+            --release \
+            --build-number="$((LATEST + 1))" \
+            --dart-define="BUYMOUR_PLACES_API_KEY=$BUYMOUR_IOS_MAPS_API_KEY" \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
