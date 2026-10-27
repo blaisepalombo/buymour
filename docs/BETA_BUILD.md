@@ -111,6 +111,32 @@ The workflow also preserves the signed IPA as a private GitHub artifact for 14
 days. Apple signing files exist only temporarily on the runner and are removed
 after every run.
 
+When the repository variable `APP_STORE_APP_ID` (BuyMour's numeric Apple ID)
+is set, the workflow uses one past the newest TestFlight build number if that's
+higher than the run number, so it never collides with a Codemagic build.
+
+### Backup: Codemagic
+
+When GitHub's Mac minutes run out, `codemagic.yaml` builds the same signed IPA
+on Codemagic's free tier (500 Mac minutes a month) and uploads it to App Store
+Connect. Its build number is always one past the newest TestFlight build.
+
+One-time setup at codemagic.io:
+
+1. Sign up with GitHub and add the `blaisepalombo/buymour` repository.
+2. **Team settings > Integrations > Developer Portal:** add the App Store
+   Connect API key (issuer ID, key ID and the `.p8` file) and name it exactly
+   `BuyMour App Store Connect`.
+3. **Team settings > Code signing identities:** upload the Apple Distribution
+   certificate (`.p12` and its password), then fetch or upload the
+   `BuyMour App Store` provisioning profile for `com.buymour.app`.
+4. **App settings > Environment variables:** create the group `buymour_ios`
+   with `BUYMOUR_IOS_MAPS_API_KEY` (marked secret) and `APP_STORE_APP_ID`.
+
+To build: open the app in Codemagic, choose **Start new build**, pick `main`
+and the **iPhone TestFlight beta** workflow. Then assign the build to testers
+in App Store Connect as above.
+
 ## Web app (app.buymour.com)
 
 The web app is a second Firebase Hosting site, `buymour-app`
