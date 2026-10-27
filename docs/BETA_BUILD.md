@@ -111,9 +111,9 @@ The workflow also preserves the signed IPA as a private GitHub artifact for 14
 days. Apple signing files exist only temporarily on the runner and are removed
 after every run.
 
-When the repository variable `APP_STORE_APP_ID` (BuyMour's numeric Apple ID)
-is set, the workflow uses one past the newest TestFlight build number if that's
-higher than the run number, so it never collides with a Codemagic build.
+The workflow uses one past the newest TestFlight build number when that's
+higher than the run number, so it never collides with a Codemagic build. It
+looks this up with BuyMour's Apple ID (`6821060329`).
 
 ### Backup: Codemagic
 
@@ -131,7 +131,7 @@ One-time setup at codemagic.io:
    certificate (`.p12` and its password), then fetch or upload the
    `BuyMour App Store` provisioning profile for `com.buymour.app`.
 4. **App settings > Environment variables:** create the group `buymour_ios`
-   with `BUYMOUR_IOS_MAPS_API_KEY` (marked secret) and `APP_STORE_APP_ID`.
+   with `BUYMOUR_IOS_MAPS_API_KEY` (marked secret).
 
 To build: open the app in Codemagic, choose **Start new build**, pick `main`
 and the **iPhone TestFlight beta** workflow. Then assign the build to testers

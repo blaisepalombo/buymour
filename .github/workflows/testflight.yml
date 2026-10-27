@@ -130,7 +130,8 @@ jobs:
       - name: Pick the build number
         shell: bash
         env:
-          APP_STORE_APP_ID: ${{ vars.APP_STORE_APP_ID }}
+          # BuyMour's numeric Apple ID in App Store Connect (not a secret).
+          APP_STORE_APP_ID: '6821060329'
         run: |
           # Codemagic builds (codemagic.yaml) also upload to TestFlight, so use
           # one past the newest TestFlight build when that's higher than this

@@ -7,7 +7,6 @@
 #   - Code signing identities: the Apple Distribution certificate and the
 #     "BuyMour App Store" provisioning profile for com.buymour.app
 #   - Environment group "buymour_ios" with BUYMOUR_IOS_MAPS_API_KEY (secret)
-#     and APP_STORE_APP_ID (BuyMour's numeric Apple ID)
 workflows:
   ios-testflight:
     name: iPhone TestFlight beta
@@ -24,6 +23,9 @@ workflows:
         bundle_identifier: com.buymour.app
       groups:
         - buymour_ios
+      vars:
+        # BuyMour's numeric Apple ID in App Store Connect (not a secret).
+        APP_STORE_APP_ID: "6821060329"
     scripts:
       - name: Install app packages
         script: flutter pub get
