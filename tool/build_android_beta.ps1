@@ -30,12 +30,9 @@ try {
 
     # Play Integrity only vouches for Play Store installs, so App Distribution
     # builds prove themselves to App Check with reCAPTCHA. The site key isn't
-    # secret; it ships inside the app.
+    # secret; it ships inside the app ("BuyMour Android" in Fraud Defense).
     if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY)) {
-        $env:BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY = (Read-Host 'Enter the Android reCAPTCHA site key (or press Enter to skip)').Trim()
-    }
-    if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY)) {
-        Write-Host 'WARNING: No reCAPTCHA key. This build will be blocked once App Check is enforced.' -ForegroundColor Yellow
+        $env:BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY = '6LeoGQMuAAAAAFdrgOZBTZ8HjLfFKl9eNxdkqb5J'
     }
 
     $uploadPassword = Read-PlainTextSecret 'Enter the BuyMour Android upload-key password'
