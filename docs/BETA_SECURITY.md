@@ -107,12 +107,29 @@ The app activates App Check on startup:
 Enforcement stays **off** until every build people actually use sends valid
 tokens. Turning it on earlier would lock out older builds.
 
+`tool/build_android_beta.ps1` asks for the Android reCAPTCHA site key (or reads
+`BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY`) and passes it to the build. The site key
+isn't secret. Create it in **Google Cloud > Security > reCAPTCHA** as an
+Android key for the package `com.buymour.app`, then add it to the Android app
+in **Firebase > App Check**. The web key works the same way through
+`tool/deploy_web_app.ps1`.
+
 1. Register each app in **App Check** (App Attest/DeviceCheck for iOS, Play
    Integrity and/or reCAPTCHA for Android, reCAPTCHA Enterprise for web).
 2. Ship builds with App Check, then watch **App Check > APIs** until nearly
    all Firestore and Storage requests are verified.
 3. Enforce Firestore and Storage. Old builds without App Check stop working at
    that point, so ask testers to update first.
+
+## Orphaned photos
+
+The scheduled Cloud Function `deleteOrphanPhotos` (`functions/index.js`) runs
+every day at 3:00 a.m. Mountain time. It deletes sale photos more than a day
+old that no sale uses: uploads abandoned before a sale was saved, photos left
+behind by a failed edit, photos of deleted sales, and files a script uploaded
+without posting. The logic is in `functions/photo-cleanup.js` and is tested
+with `npm test` in `functions/`. Each run logs how many files it checked and
+deleted in **Functions > Logs**.
 
 ## Cost safety net
 

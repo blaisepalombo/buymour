@@ -28,6 +28,16 @@ try {
         $env:BUYMOUR_ANDROID_MAPS_API_KEY = Read-PlainTextSecret 'Enter the Android Maps API key'
     }
 
+    # Play Integrity only vouches for Play Store installs, so App Distribution
+    # builds prove themselves to App Check with reCAPTCHA. The site key isn't
+    # secret; it ships inside the app.
+    if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY)) {
+        $env:BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY = (Read-Host 'Enter the Android reCAPTCHA site key (or press Enter to skip)').Trim()
+    }
+    if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY)) {
+        Write-Host 'WARNING: No reCAPTCHA key. This build will be blocked once App Check is enforced.' -ForegroundColor Yellow
+    }
+
     $uploadPassword = Read-PlainTextSecret 'Enter the BuyMour Android upload-key password'
     if ([string]::IsNullOrEmpty($uploadPassword)) {
         throw 'The upload-key password cannot be empty.'
@@ -41,7 +51,8 @@ try {
     Write-Host ''
     Write-Host "Building signed BuyMour beta ${betaLabel}..."
     flutter build apk --release `
-        --dart-define="BUYMOUR_PLACES_API_KEY=$env:BUYMOUR_ANDROID_MAPS_API_KEY"
+        --dart-define="BUYMOUR_PLACES_API_KEY=$env:BUYMOUR_ANDROID_MAPS_API_KEY" `
+        --dart-define="BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY=$env:BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY"
     if ($LASTEXITCODE -ne 0) {
         throw 'Flutter release build failed.'
     }
