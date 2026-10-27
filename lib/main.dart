@@ -2020,6 +2020,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return null;
       var permission = await Geolocator.checkPermission();
+      if (kIsWeb) return await getWebShopperLocation(permission);
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
       }
@@ -2027,14 +2028,9 @@ class _HomeScreenState extends State<HomeScreen> {
           permission == LocationPermission.deniedForever) {
         return null;
       }
-      if (!kIsWeb) {
-        final lastKnownPosition = await Geolocator.getLastKnownPosition();
-        if (lastKnownPosition != null) {
-          return LatLng(
-            lastKnownPosition.latitude,
-            lastKnownPosition.longitude,
-          );
-        }
+      final lastKnownPosition = await Geolocator.getLastKnownPosition();
+      if (lastKnownPosition != null) {
+        return LatLng(lastKnownPosition.latitude, lastKnownPosition.longitude);
       }
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
@@ -2047,6 +2043,30 @@ class _HomeScreenState extends State<HomeScreen> {
       debugPrint('Could not get shopper location: $error');
       return null;
     }
+  }
+
+  /// Browsers ask for permission as part of the location request itself, so
+  /// this skips the plugin's separate permission step, which would look up
+  /// the location a second time. A reading from the last few minutes is
+  /// reused. The plugin turns timeLimit into hours on the web, so the time
+  /// limit is applied here; it's longer while the browser's prompt is open.
+  Future<LatLng?> getWebShopperLocation(LocationPermission permission) async {
+    if (permission == LocationPermission.deniedForever) return null;
+    final alreadyAllowed =
+        permission == LocationPermission.whileInUse ||
+        permission == LocationPermission.always;
+    final position =
+        await Geolocator.getCurrentPosition(
+          locationSettings: WebSettings(
+            accuracy: LocationAccuracy.low,
+            maximumAge: const Duration(minutes: 5),
+          ),
+        ).timeout(
+          alreadyAllowed
+              ? const Duration(seconds: 10)
+              : const Duration(minutes: 1),
+        );
+    return LatLng(position.latitude, position.longitude);
   }
 
   void clearShopperFilters() {
