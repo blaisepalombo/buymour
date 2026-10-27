@@ -99,7 +99,7 @@ The app activates App Check on startup:
 
 | Platform | Provider | Notes |
 | --- | --- | --- |
-| iPhone | App Attest, falling back to DeviceCheck | Works for TestFlight and App Store builds |
+| iPhone | App Attest, falling back to DeviceCheck | Works for TestFlight and App Store builds. Needs the App Attest capability on `com.buymour.app` and the `appattest-environment` entitlement (`production`) in `ios/Runner/Runner.entitlements` |
 | Android | Play Integrity, or reCAPTCHA when built with `BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY` | Play Integrity only recognizes installs from Google Play, so App Distribution builds need the reCAPTCHA key |
 | Web | reCAPTCHA Enterprise from `BUYMOUR_RECAPTCHA_SITE_KEY` | Skipped when the key isn't set |
 | Debug builds | Debug provider | Register the printed debug token in the console |
