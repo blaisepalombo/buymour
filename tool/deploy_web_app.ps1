@@ -1,7 +1,9 @@
 # Builds the BuyMour web app and publishes it to the buymour-app Hosting site
 # (https://buymour-app.web.app, and app.buymour.com once its DNS is set up).
 # Reuses the public, referrer-restricted web Maps key from web/index.html for
-# address suggestions. Set BUYMOUR_RECAPTCHA_SITE_KEY to turn on App Check.
+# address suggestions, and the public "BuyMour Web" reCAPTCHA key for App Check
+# (override it with BUYMOUR_RECAPTCHA_SITE_KEY). That key only accepts
+# buymour.com and app.buymour.com, not buymour-app.web.app.
 $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
@@ -12,9 +14,11 @@ if ($index -notmatch 'maps/api/js\?key=([A-Za-z0-9_-]+)') {
     throw 'No Maps key found in web/index.html.'
 }
 $defines = @("--dart-define=BUYMOUR_PLACES_API_KEY=$($Matches[1])")
-if (-not [string]::IsNullOrWhiteSpace($env:BUYMOUR_RECAPTCHA_SITE_KEY)) {
-    $defines += "--dart-define=BUYMOUR_RECAPTCHA_SITE_KEY=$env:BUYMOUR_RECAPTCHA_SITE_KEY"
+$recaptchaSiteKey = $env:BUYMOUR_RECAPTCHA_SITE_KEY
+if ([string]::IsNullOrWhiteSpace($recaptchaSiteKey)) {
+    $recaptchaSiteKey = '6Lf2qwMuAAAAANpecITfMl_Yd2Pht4TA7YNX-JkU'
 }
+$defines += "--dart-define=BUYMOUR_RECAPTCHA_SITE_KEY=$recaptchaSiteKey"
 
 Write-Host 'Building the BuyMour web app...'
 flutter build web --release @defines
