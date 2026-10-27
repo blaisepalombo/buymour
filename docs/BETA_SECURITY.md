@@ -99,18 +99,19 @@ The app activates App Check on startup:
 
 | Platform | Provider | Notes |
 | --- | --- | --- |
-| iPhone | App Attest, falling back to DeviceCheck | Works for TestFlight and App Store builds |
+| iPhone | App Attest, falling back to DeviceCheck | Works for TestFlight and App Store builds. Needs the App Attest capability on `com.buymour.app` and the `appattest-environment` entitlement (`production`) in `ios/Runner/Runner.entitlements` |
 | Android | Play Integrity, or reCAPTCHA when built with `BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY` | Play Integrity only recognizes installs from Google Play, so App Distribution builds need the reCAPTCHA key |
-| Web | reCAPTCHA Enterprise from `BUYMOUR_RECAPTCHA_SITE_KEY` | Skipped when the key isn't set |
+| Web | reCAPTCHA Enterprise with the **BuyMour Web** key (`tool/deploy_web_app.ps1`) | The key accepts buymour.com and app.buymour.com only |
 | Debug builds | Debug provider | Register the printed debug token in the console |
 
 Enforcement stays **off** until every build people actually use sends valid
 tokens. Turning it on earlier would lock out older builds.
 
-`tool/build_android_beta.ps1` asks for the Android reCAPTCHA site key (or reads
-`BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY`) and passes it to the build. The site key
-isn't secret. Create it in **Google Cloud > Security > reCAPTCHA** as an
-Android key for the package `com.buymour.app`, then add it to the Android app
+`tool/build_android_beta.ps1` passes the Android reCAPTCHA site key to the
+build (override it with `BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY`). The site key
+isn't secret. It's the **BuyMour Android** key in **Google Cloud > Security >
+Fraud Defense > Keys**: an Android key for `com.buymour.app` that allows
+installs from outside Google Play. It's also registered for the Android app
 in **Firebase > App Check**. The web key works the same way through
 `tool/deploy_web_app.ps1`.
 

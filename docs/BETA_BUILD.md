@@ -122,8 +122,9 @@ the current branch:
 ```
 
 The script builds Flutter web with the address-suggestion key from
-`web/index.html` and deploys only `hosting:buymour-app`. Set
-`BUYMOUR_RECAPTCHA_SITE_KEY` first to turn on App Check for the web.
+`web/index.html` and the **BuyMour Web** reCAPTCHA key for App Check, then
+deploys only `hosting:buymour-app`. Set `BUYMOUR_RECAPTCHA_SITE_KEY` to use a
+different key.
 
 One-time console setup:
 
