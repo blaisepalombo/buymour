@@ -249,6 +249,37 @@ void main() {
     expect(find.text('Camping'), findsOneWidget);
   });
 
+  testWidgets('tapping outside a text box puts the keyboard away', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildPostForm(draft: buildDraft()));
+    await tester.pumpAndSettle();
+
+    final title = find.widgetWithText(TextFormField, 'Weekend sale');
+    await tester.tap(title);
+    await tester.pump();
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(FocusManager.instance.primaryFocus?.context, isNotNull);
+
+    await tester.tap(find.text('Sale details'));
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: title,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is EditableText && widget.focusNode.hasFocus,
+        ),
+      ),
+      findsNothing,
+    );
+
+    final listView = tester.widget<ListView>(find.byType(ListView).first);
+    expect(
+      listView.keyboardDismissBehavior,
+      ScrollViewKeyboardDismissBehavior.onDrag,
+    );
+  });
+
   testWidgets('imported photo bytes appear on the photo review step', (
     tester,
   ) async {
