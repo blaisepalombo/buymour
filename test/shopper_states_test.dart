@@ -289,10 +289,15 @@ void main() {
     tester,
   ) async {
     var opened = 0;
-    Widget bar({String? areaLabel, bool usingMyLocation = false}) => listApp(
+    Widget bar({
+      String? areaLabel,
+      bool usingMyLocation = false,
+      String? myLocationLabel,
+    }) => listApp(
       areaBar: BrowseAreaBar(
         areaLabel: areaLabel,
         usingMyLocation: usingMyLocation,
+        myLocationLabel: myLocationLabel,
         onPressed: () => opened++,
       ),
     );
@@ -302,13 +307,34 @@ void main() {
     await tester.tap(find.byKey(const Key('sales-browse-area')));
     expect(opened, 1);
 
+    // Until the city name is looked up.
     await tester.pumpWidget(bar(usingMyLocation: true));
     expect(find.text('Near you'), findsOneWidget);
 
+    await tester.pumpWidget(
+      bar(usingMyLocation: true, myLocationLabel: 'Rexburg, ID'),
+    );
+    expect(find.text('Near Rexburg, ID'), findsOneWidget);
+
     await tester.pumpWidget(bar(areaLabel: 'Gilbert, AZ'));
-    expect(find.text('Gilbert, AZ'), findsOneWidget);
+    expect(find.text('Near Gilbert, AZ'), findsOneWidget);
     // Distance lives in Filters, not on the button.
     expect(find.textContaining(' mi'), findsNothing);
+  });
+
+  testWidgets('says when my location cannot be found', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BrowseAreaSheet(onUseMyLocation: () async => null),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('browse-use-my-location')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining("Couldn't find your location"), findsOneWidget);
+    final apply = find.byKey(const Key('apply-browse-area'));
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
   });
 
   testWidgets('asks where the shopper is after they decline location', (
@@ -327,7 +353,7 @@ void main() {
     expect(find.byKey(const Key('browse-use-my-location')), findsNothing);
   });
 
-  testWidgets('area sheet returns my location', (tester) async {
+  testWidgets('area sheet fills in and returns my location', (tester) async {
     BrowseAreaChoice? choice;
     await tester.pumpWidget(
       MaterialApp(
@@ -338,7 +364,9 @@ void main() {
                 choice = await showModalBottomSheet<BrowseAreaChoice>(
                   context: context,
                   isScrollControlled: true,
-                  builder: (_) => const BrowseAreaSheet(),
+                  builder: (_) => BrowseAreaSheet(
+                    onUseMyLocation: () async => 'Rexburg, ID',
+                  ),
                 );
               },
               child: const Text('Open'),
@@ -357,7 +385,15 @@ void main() {
     expect(find.text('25 mi'), findsNothing);
 
     await tester.tap(find.byKey(const Key('browse-use-my-location')));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    // The city fills in so the shopper can see their location was found.
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('browse-area-search')))
+          .controller!
+          .text,
+      'Rexburg, ID',
+    );
     await tester.tap(apply);
     await tester.pumpAndSettle();
 
