@@ -210,15 +210,16 @@ void main() {
       );
     });
 
-    test('distance filter requires location and uses miles', () {
+    test('distance waits for a location, then uses miles', () {
       const saltLakeCity = LatLng(40.7608, -111.8910);
+      // No location yet: every sale shows instead of none.
       expect(
         filterSales(
           sales,
           const ShopperFilters(maxDistanceMiles: 10),
           now: now,
         ),
-        isEmpty,
+        hasLength(sales.length),
       );
       expect(
         filterSales(
@@ -231,6 +232,28 @@ void main() {
       );
     });
 
+    test('sales far away are hidden by default', () {
+      const nashville = LatLng(36.1627, -86.7816);
+      expect(
+        filterSales(
+          sales,
+          const ShopperFilters(),
+          now: now,
+          shopperLocation: nashville,
+        ),
+        isEmpty,
+      );
+      expect(
+        filterSales(
+          sales,
+          const ShopperFilters().withoutDistance(),
+          now: now,
+          shopperLocation: nashville,
+        ),
+        hasLength(sales.length),
+      );
+    });
+
     test('active filter count reflects each selected value', () {
       const filters = ShopperFilters(
         saleTypes: {'Garage sale', 'Estate sale'},
@@ -240,7 +263,24 @@ void main() {
       );
 
       expect(filters.activeCount, 5);
-      expect(filters.withoutDistance().activeCount, 4);
+      expect(filters.withDistance(defaultShopperDistanceMiles).activeCount, 4);
+      // The default distance isn't a filter the shopper turned on.
+      expect(const ShopperFilters().isEmpty, isTrue);
+      expect(const ShopperFilters().withoutDistance().activeCount, 1);
+    });
+
+    test('browse areas round-trip and drop the country', () {
+      const area = BrowseArea(
+        label: 'Gilbert, AZ',
+        center: LatLng(33.3528, -111.7890),
+      );
+      final restored = BrowseArea.fromMap(area.toMap())!;
+      expect(restored.label, 'Gilbert, AZ');
+      expect(restored.center, area.center);
+      expect(BrowseArea.fromMap({'label': 'Broken'}), isNull);
+      expect(browseAreaLabel('Gilbert, AZ, USA'), 'Gilbert, AZ');
+      expect(browseAreaLabel('Gilbert, AZ 85234, USA'), 'Gilbert, AZ 85234');
+      expect(browseAreaLabel('83440, Rexburg, ID, USA'), 'Rexburg, ID 83440');
     });
   });
 

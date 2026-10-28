@@ -793,31 +793,91 @@ String? potentialDuplicateReason(Sale candidate, Sale existing) {
 
 enum SaleDateFilter { any, today, tomorrow, thisWeekend }
 
+/// Shoppers see sales this close to their area unless they pick another
+/// distance, so someone far from any sale isn't shown sales across the country.
+const defaultShopperDistanceMiles = 50.0;
+
+/// Distances shoppers can pick; null means any distance.
+const shopperDistanceChoices = <double?>[10, 25, 50, 100, null];
+
+String shopperDistanceLabel(double? miles) =>
+    miles == null ? 'Any distance' : '${miles.round()} mi';
+
 class ShopperFilters {
   const ShopperFilters({
     this.saleTypes = const {},
     this.categories = const {},
     this.date = SaleDateFilter.any,
-    this.maxDistanceMiles,
+    this.maxDistanceMiles = defaultShopperDistanceMiles,
   });
 
   final Set<String> saleTypes;
   final Set<String> categories;
   final SaleDateFilter date;
+
+  /// Null shows sales at any distance.
   final double? maxDistanceMiles;
 
   bool get isEmpty => activeCount == 0;
 
+  /// The default distance isn't counted; the area bar already shows it.
   int get activeCount =>
       saleTypes.length +
       categories.length +
       (date == SaleDateFilter.any ? 0 : 1) +
-      (maxDistanceMiles == null ? 0 : 1);
+      (maxDistanceMiles == defaultShopperDistanceMiles ? 0 : 1);
 
-  ShopperFilters withoutDistance() =>
-      ShopperFilters(saleTypes: saleTypes, categories: categories, date: date);
+  ShopperFilters withDistance(double? miles) => ShopperFilters(
+    saleTypes: saleTypes,
+    categories: categories,
+    date: date,
+    maxDistanceMiles: miles,
+  );
+
+  ShopperFilters withoutDistance() => withDistance(null);
 }
 
+/// A city or ZIP code a shopper chose to browse instead of where they are.
+class BrowseArea {
+  const BrowseArea({required this.label, required this.center});
+
+  final String label;
+  final LatLng center;
+
+  Map<String, Object> toMap() => {
+    'label': label,
+    'latitude': center.latitude,
+    'longitude': center.longitude,
+  };
+
+  static BrowseArea? fromMap(Object? value) {
+    if (value is! Map) return null;
+    final label = value['label'];
+    final latitude = value['latitude'];
+    final longitude = value['longitude'];
+    if (label is! String || latitude is! num || longitude is! num) return null;
+    return BrowseArea(
+      label: label,
+      center: LatLng(latitude.toDouble(), longitude.toDouble()),
+    );
+  }
+}
+
+/// Turns a Places suggestion like "Gilbert, AZ, USA" into "Gilbert, AZ".
+/// ZIP codes come back as "83440, Rexburg, ID, USA" and read better as
+/// "Rexburg, ID 83440".
+String browseAreaLabel(String fullText) {
+  var label = fullText.trim();
+  if (label.endsWith(', USA')) {
+    label = label.substring(0, label.length - ', USA'.length);
+  }
+  final zipFirst = RegExp(r'^(\d{5}), (.+)$').firstMatch(label);
+  return zipFirst == null ? label : '${zipFirst.group(2)} ${zipFirst.group(1)}';
+}
+
+/// Distance only applies once BuyMour knows where to measure from
+/// ([shopperLocation] is the shopper's device or a city they chose).
+/// Until then every sale shows, and the area bar asks for a location.
 List<Sale> filterSales(
   List<Sale> sales,
   ShopperFilters filters, {
@@ -837,8 +897,8 @@ List<Sale> filterSales(
         if (!_saleMatchesDate(sale, filters.date, now)) return false;
 
         final maxDistance = filters.maxDistanceMiles;
-        if (maxDistance != null) {
-          if (shopperLocation == null || !sale.hasLocation) return false;
+        if (maxDistance != null && shopperLocation != null) {
+          if (!sale.hasLocation) return false;
           if (_distanceMiles(shopperLocation, sale.location) > maxDistance) {
             return false;
           }
@@ -1486,6 +1546,12 @@ abstract class SaleDraftStore {
   Future<void> saveWelcomeSeen() async {}
   Future<SalesViewMode?> loadSalesView() async => null;
   Future<void> saveSalesView(SalesViewMode view) async {}
+  Future<BrowseArea?> loadBrowseArea() async => null;
+  Future<bool> loadLocationAsked() async => false;
+  Future<void> saveLocationAsked() async {}
+
+  /// Null goes back to the shopper's own location.
+  Future<void> saveBrowseArea(BrowseArea? area) async {}
 }
 
 class AppShellState {
@@ -1577,6 +1643,21 @@ class HiveSaleDraftStore implements SaleDraftStore {
   @override
   Future<void> saveSalesView(SalesViewMode view) =>
       box.put('salesView', view.name);
+
+  @override
+  Future<bool> loadLocationAsked() async => box.get('locationAsked') == true;
+
+  @override
+  Future<void> saveLocationAsked() => box.put('locationAsked', true);
+
+  @override
+  Future<BrowseArea?> loadBrowseArea() async =>
+      BrowseArea.fromMap(box.get('browseArea'));
+
+  @override
+  Future<void> saveBrowseArea(BrowseArea? area) => area == null
+      ? box.delete('browseArea')
+      : box.put('browseArea', area.toMap());
 }
 
 String themeModeLabel(ThemeMode mode) => switch (mode) {
@@ -1767,6 +1848,15 @@ class _HomeScreenState extends State<HomeScreen> {
   ShopperFilters shopperFilters = const ShopperFilters();
   LatLng? shopperLocation;
   Future<LatLng?>? shopperLocationRequest;
+
+  /// A city or ZIP the shopper chose; null uses their own location.
+  BrowseArea? browseArea;
+
+  /// Where distances are measured from, or null until BuyMour knows.
+  LatLng? get searchCenter => browseArea?.center ?? shopperLocation;
+
+  String? get searchAreaLabel =>
+      browseArea?.label ?? (shopperLocation == null ? null : 'your location');
   GlobalKey<_PostSalePlaceholderState> postSaleKey =
       GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
@@ -1797,20 +1887,92 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> loadSavedState() async {
     final draft = await widget.draftStore.load();
     final welcomeSeen = await widget.draftStore.loadWelcomeSeen();
+    final savedArea = await widget.draftStore.loadBrowseArea();
     if (!mounted) return;
     // The app always opens on Sales. An unfinished sale stays saved as a
     // draft in My sales instead of reopening the posting form.
     setState(() {
       saleDraft = draft;
       showWelcome = !welcomeSeen && !AccountController.instance.isSignedIn;
+      browseArea = savedArea;
       draftLoaded = true;
     });
+    if (savedArea == null && !showWelcome) unawaited(askForLocationOnce());
+  }
+
+  /// Finds nearby sales at launch only when location access was already
+  /// allowed, so opening BuyMour never starts with a permission prompt.
+  Future<void> loadShopperLocationIfAllowed() async {
+    try {
+      final permission = await Geolocator.checkPermission();
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        return;
+      }
+    } catch (error) {
+      debugPrint('Could not check location access: $error');
+      return;
+    }
+    await loadShopperLocation();
+  }
+
+  /// The first time BuyMour opens, asks for location access. If the
+  /// shopper says no, asks where they're shopping instead. Asked only once;
+  /// after that the location button above the sales list changes it.
+  Future<void> askForLocationOnce() async {
+    if (browseArea != null || shopperLocation != null) return;
+    if (await widget.draftStore.loadLocationAsked()) {
+      await loadShopperLocationIfAllowed();
+      return;
+    }
+    unawaited(widget.draftStore.saveLocationAsked());
+    final location = await loadShopperLocation();
+    if (location != null || !mounted) return;
+    await openBrowseAreaSheet(askingWhereShopperIs: true);
+  }
+
+  Future<void> openBrowseAreaSheet({bool askingWhereShopperIs = false}) async {
+    final choice = await showModalBottomSheet<BrowseAreaChoice>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => BrowseAreaSheet(
+        initialArea: browseArea,
+        usingMyLocation: browseArea == null && shopperLocation != null,
+        askingWhereShopperIs: askingWhereShopperIs,
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    final area = choice.area;
+    if (area == null) {
+      final location = await loadShopperLocation();
+      if (!mounted) return;
+      if (location == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Allow location access, or search for a city or ZIP code.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    setState(() => browseArea = area);
+    unawaited(widget.draftStore.saveBrowseArea(area));
+  }
+
+  void showAllSales() {
+    setState(() => shopperFilters = shopperFilters.withoutDistance());
   }
 
   Future<void> finishWelcome({required bool signIn}) async {
     if (signIn) await openAccountSignIn(context);
     unawaited(widget.draftStore.saveWelcomeSeen());
-    if (mounted) setState(() => showWelcome = false);
+    if (!mounted) return;
+    setState(() => showWelcome = false);
+    if (browseArea == null) unawaited(askForLocationOnce());
   }
 
   void saveShellState() {
@@ -1979,9 +2141,15 @@ class _HomeScreenState extends State<HomeScreen> {
     ]).timeout(const Duration(seconds: 8), onTimeout: () => const []);
   }
 
-  Future<void> openShopperFilters(List<Sale> availableSales) async {
-    final saleTypes = availableSales.map((sale) => sale.type).toSet().toList()
-      ..sort();
+  Future<void> openShopperFilters(
+    List<Sale> availableSales, {
+    bool showDistance = true,
+  }) async {
+    // Every sale type is offered, even before sales of that type exist.
+    final saleTypes = {
+      ..._mapPinSaleTypes,
+      ...availableSales.map((sale) => sale.type),
+    }.toList();
     final categories =
         availableSales.expand((sale) => sale.categories).toSet().toList()
           ..sort();
@@ -1993,27 +2161,30 @@ class _HomeScreenState extends State<HomeScreen> {
         initialFilters: shopperFilters,
         saleTypes: saleTypes,
         categories: categories,
+        showDistance: showDistance,
       ),
     );
     if (nextFilters == null || !mounted) return;
 
-    var appliedFilters = nextFilters;
-    if (nextFilters.maxDistanceMiles != null && shopperLocation == null) {
+    final distanceChanged =
+        nextFilters.maxDistanceMiles != shopperFilters.maxDistanceMiles;
+    if (distanceChanged &&
+        nextFilters.maxDistanceMiles != null &&
+        searchCenter == null) {
       final location = await loadShopperLocation();
       if (!mounted) return;
       if (location == null) {
-        appliedFilters = nextFilters.withoutDistance();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Distance was not applied. Allow location access to filter nearby sales.',
+              'Distance applies once you set your area. Allow location access or search for a city.',
             ),
           ),
         );
       }
     }
 
-    setState(() => shopperFilters = appliedFilters);
+    setState(() => shopperFilters = nextFilters);
   }
 
   Future<LatLng?> getShopperLocation() async {
@@ -2249,11 +2420,33 @@ class _HomeScreenState extends State<HomeScreen> {
           final bStart = b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
           return aStart.compareTo(bStart);
         });
+        final center = searchCenter;
         final filteredSales = filterSales(
           visibleSales,
           shopperFilters,
           now: now,
-          shopperLocation: shopperLocation,
+          shopperLocation: center,
+        );
+        // Nothing is close by, but there are sales farther away.
+        final hasSalesFartherAway =
+            filteredSales.isEmpty &&
+            center != null &&
+            shopperFilters.maxDistanceMiles != null &&
+            filterSales(
+              visibleSales,
+              shopperFilters.withoutDistance(),
+              now: now,
+            ).isNotEmpty;
+        // The Map has no distance filter, so shoppers can pan anywhere.
+        final mapSales = filterSales(
+          visibleSales,
+          shopperFilters.withoutDistance(),
+          now: now,
+        );
+        BrowseAreaBar areaBar() => BrowseAreaBar(
+          areaLabel: browseArea?.label,
+          usingMyLocation: browseArea == null && shopperLocation != null,
+          onPressed: openBrowseAreaSheet,
         );
 
         final isLoading =
@@ -2306,14 +2499,25 @@ class _HomeScreenState extends State<HomeScreen> {
             error: snapshot.error,
             onRetry: retrySales,
             onRefresh: refreshSales,
+            areaBar: areaBar(),
+            nearbyEmptyState: hasSalesFartherAway
+                ? NearbyEmptyState(
+                    areaLabel: searchAreaLabel!,
+                    maxDistanceMiles: shopperFilters.maxDistanceMiles!,
+                    onChangeArea: openBrowseAreaSheet,
+                    onShowAllSales: showAllSales,
+                  )
+                : null,
           ),
           MapScreen(
-            sales: filteredSales,
+            sales: mapSales,
             shopperLocation: shopperLocation,
             onLocateMe: loadShopperLocation,
             hasUpcomingSales: visibleSales.isNotEmpty,
-            filters: shopperFilters,
-            onOpenFilters: () => openShopperFilters(visibleSales),
+            // The list's distance isn't a Map filter, so it isn't counted.
+            filters: shopperFilters.withDistance(defaultShopperDistanceMiles),
+            onOpenFilters: () =>
+                openShopperFilters(visibleSales, showDistance: false),
             onClearFilters: clearShopperFilters,
             isLoading: isLoading,
             isOffline: isOffline,
@@ -4429,10 +4633,15 @@ class _ActiveFilterChips extends StatelessWidget {
             ),
           ),
         ),
-      if (filters.maxDistanceMiles != null)
+      if (filters.maxDistanceMiles != defaultShopperDistanceMiles)
         InputChip(
-          label: Text('${filters.maxDistanceMiles!.round()} miles'),
-          onDeleted: () => onChanged(filters.withoutDistance()),
+          label: Text(
+            filters.maxDistanceMiles == null
+                ? 'Any distance'
+                : '${filters.maxDistanceMiles!.round()} miles',
+          ),
+          onDeleted: () =>
+              onChanged(filters.withDistance(defaultShopperDistanceMiles)),
         ),
     ];
 
@@ -4460,11 +4669,15 @@ class ShopperFilterSheet extends StatefulWidget {
     required this.initialFilters,
     required this.saleTypes,
     required this.categories,
+    this.showDistance = true,
   });
 
   final ShopperFilters initialFilters;
   final List<String> saleTypes;
   final List<String> categories;
+
+  /// The Map has no distance filter; shoppers pan instead.
+  final bool showDistance;
 
   @override
   State<ShopperFilterSheet> createState() => _ShopperFilterSheetState();
@@ -4501,7 +4714,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
       saleTypes.clear();
       categories.clear();
       date = SaleDateFilter.any;
-      maxDistanceMiles = null;
+      maxDistanceMiles = defaultShopperDistanceMiles;
     });
   }
 
@@ -4579,29 +4792,27 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                       ],
                     ),
                   ],
-                  const _FilterSectionTitle('Distance'),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final miles in <double?>[null, 5, 10, 25, 50])
-                        ChoiceChip(
-                          label: Text(
-                            miles == null
-                                ? 'Any distance'
-                                : '${miles.round()} mi',
+                  if (widget.showDistance) ...[
+                    const _FilterSectionTitle('Distance'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final miles in shopperDistanceChoices)
+                          ChoiceChip(
+                            label: Text(shopperDistanceLabel(miles)),
+                            selected: maxDistanceMiles == miles,
+                            onSelected: (_) =>
+                                setState(() => maxDistanceMiles = miles),
                           ),
-                          selected: maxDistanceMiles == miles,
-                          onSelected: (_) =>
-                              setState(() => maxDistanceMiles = miles),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'BuyMour uses your location to center the Map and apply distance filters.',
-                    style: TextStyle(color: mutedTextColor(context)),
-                  ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Distance is measured from your location, or from the city you choose above the sales list.',
+                      style: TextStyle(color: mutedTextColor(context)),
+                    ),
+                  ],
                   const SizedBox(height: 22),
                 ],
               ),
@@ -4655,10 +4866,18 @@ class SalesListScreen extends StatefulWidget {
     required this.onRetry,
     this.onRefresh,
     this.displayPreferences,
+    this.areaBar,
+    this.nearbyEmptyState,
   });
 
   final List<Sale> sales;
   final bool hasUpcomingSales;
+
+  /// Shows and changes where sales are listed from.
+  final Widget? areaBar;
+
+  /// Shown instead of the usual empty message when sales exist farther away.
+  final NearbyEmptyState? nearbyEmptyState;
   final DisplayPreferences? displayPreferences;
   final ShopperFilters filters;
   final VoidCallback? onOpenFilters;
@@ -4726,6 +4945,17 @@ class _SalesListScreenState extends State<SalesListScreen> {
         message: 'Connect to the internet to find current sales.',
         actionLabel: 'Try again',
         onAction: widget.onRetry,
+      );
+    } else if (widget.sales.isEmpty && widget.nearbyEmptyState != null) {
+      final nearby = widget.nearbyEmptyState!;
+      body = _SalesStateView(
+        icon: Icons.travel_explore_outlined,
+        title: nearby.title,
+        message: nearby.message,
+        actionLabel: 'Change area',
+        onAction: nearby.onChangeArea,
+        secondaryActionLabel: 'Show all sales',
+        onSecondaryAction: nearby.onShowAllSales,
       );
     } else if (widget.sales.isEmpty) {
       body = _SalesStateView(
@@ -4912,20 +5142,39 @@ class _SalesListScreenState extends State<SalesListScreen> {
         ),
       ),
       body: widget.sales.isNotEmpty
-          ? body
-          : Column(
+          ? Column(
               children: [
-                LayoutBuilder(
-                  builder: (context, constraints) => _SalesToolbar(
-                    selectedView: _effectiveView(constraints.maxWidth),
-                    onViewSelected: _selectView,
-                    filters: widget.filters,
-                    onOpenFilters: widget.onOpenFilters,
-                    onFiltersChanged: widget.onFiltersChanged,
-                    onClearFilters: widget.onClearFilters,
+                ?widget.areaBar,
+                Expanded(child: body),
+              ],
+            )
+          // The message is centered on the whole page, like My sales, so
+          // switching tabs doesn't make it jump.
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                body,
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ?widget.areaBar,
+                      LayoutBuilder(
+                        builder: (context, constraints) => _SalesToolbar(
+                          selectedView: _effectiveView(constraints.maxWidth),
+                          onViewSelected: _selectView,
+                          filters: widget.filters,
+                          onOpenFilters: widget.onOpenFilters,
+                          onFiltersChanged: widget.onFiltersChanged,
+                          onClearFilters: widget.onClearFilters,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Expanded(child: body),
               ],
             ),
     );
@@ -5026,6 +5275,8 @@ class _SalesStateView extends StatelessWidget {
     required this.message,
     this.actionLabel,
     this.onAction,
+    this.secondaryActionLabel,
+    this.onSecondaryAction,
     this.showProgress = false,
   });
 
@@ -5034,6 +5285,8 @@ class _SalesStateView extends StatelessWidget {
   final String message;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final String? secondaryActionLabel;
+  final VoidCallback? onSecondaryAction;
   final bool showProgress;
 
   @override
@@ -5075,8 +5328,400 @@ class _SalesStateView extends StatelessWidget {
                 child: Text(actionLabel!),
               ),
             ],
+            if (secondaryActionLabel != null) ...[
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: onSecondaryAction,
+                child: Text(secondaryActionLabel!),
+              ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// What to say when nothing is near the shopper but sales exist elsewhere.
+class NearbyEmptyState {
+  const NearbyEmptyState({
+    required this.areaLabel,
+    required this.maxDistanceMiles,
+    required this.onChangeArea,
+    required this.onShowAllSales,
+  });
+
+  final String areaLabel;
+  final double maxDistanceMiles;
+  final VoidCallback onChangeArea;
+  final VoidCallback onShowAllSales;
+
+  String get title => 'No sales near $areaLabel yet';
+
+  String get message =>
+      'Nothing is posted within ${maxDistanceMiles.round()} miles. '
+      'BuyMour is new, so check back soon or look somewhere else.';
+}
+
+/// The location button above the sales list. It shows where sales are
+/// listed from and opens [BrowseAreaSheet] to change it.
+class BrowseAreaBar extends StatelessWidget {
+  const BrowseAreaBar({
+    super.key,
+    required this.areaLabel,
+    required this.usingMyLocation,
+    required this.onPressed,
+  });
+
+  /// A city or ZIP the shopper chose, or null.
+  final String? areaLabel;
+  final bool usingMyLocation;
+  final VoidCallback onPressed;
+
+  String get label =>
+      areaLabel ?? (usingMyLocation ? 'Near you' : 'Set your location');
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final hasArea = areaLabel != null || usingMyLocation;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 16, 0),
+        child: TextButton.icon(
+          key: const Key('sales-browse-area'),
+          onPressed: onPressed,
+          icon: Icon(
+            areaLabel == null && usingMyLocation
+                ? Icons.near_me_outlined
+                : hasArea
+                ? Icons.place_outlined
+                : Icons.location_searching,
+          ),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  semanticsLabel: hasArea
+                      ? 'Showing sales ${areaLabel == null ? 'near you' : 'near $label'}. Change location'
+                      : 'Set your location to see sales near you',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const Icon(Icons.expand_more, size: 20),
+            ],
+          ),
+          style: TextButton.styleFrom(foregroundColor: colors.onSurface),
+        ),
+      ),
+    );
+  }
+}
+
+/// What the shopper picked in [BrowseAreaSheet].
+class BrowseAreaChoice {
+  const BrowseAreaChoice({required this.area});
+
+  /// Null means use the shopper's own location.
+  final BrowseArea? area;
+}
+
+/// Lets shoppers list sales near them or near a city or ZIP code they type.
+class BrowseAreaSheet extends StatefulWidget {
+  const BrowseAreaSheet({
+    super.key,
+    this.initialArea,
+    this.usingMyLocation = false,
+    this.askingWhereShopperIs = false,
+    this.placesClient,
+  });
+
+  final BrowseArea? initialArea;
+  final bool usingMyLocation;
+
+  /// Shown when the shopper declined location access: asks where they are
+  /// and leaves out "Use my location".
+  final bool askingWhereShopperIs;
+
+  /// Tests can pass a client; the app builds one from the Places key.
+  final places.FlutterGooglePlacesSdk? placesClient;
+
+  @override
+  State<BrowseAreaSheet> createState() => _BrowseAreaSheetState();
+}
+
+class _BrowseAreaSheetState extends State<BrowseAreaSheet> {
+  late final places.FlutterGooglePlacesSdk? placesClient =
+      widget.placesClient ??
+      (buymourPlacesApiKey.isEmpty
+          ? null
+          : places.FlutterGooglePlacesSdk(buymourPlacesApiKey));
+  late final searchController = TextEditingController(
+    text: widget.initialArea?.label ?? '',
+  );
+  late BrowseArea? selectedArea = widget.initialArea;
+  late bool useMyLocation = widget.usingMyLocation;
+  List<places.AutocompletePrediction> suggestions = const [];
+  bool searching = false;
+  String searchError = '';
+  Timer? searchTimer;
+  int searchGeneration = 0;
+  bool startNewPlacesSession = true;
+
+  bool get canApply => useMyLocation || selectedArea != null;
+
+  @override
+  void dispose() {
+    searchTimer?.cancel();
+    searchController.dispose();
+    super.dispose();
+  }
+
+  void onSearchChanged(String text) {
+    final query = text.trim();
+    searchTimer?.cancel();
+    final generation = ++searchGeneration;
+    setState(() {
+      if (query != selectedArea?.label) selectedArea = null;
+      if (query.isNotEmpty) useMyLocation = false;
+      searchError = '';
+      suggestions = const [];
+      searching = query.length >= 2 && placesClient != null;
+    });
+    if (query.length < 2 || placesClient == null) return;
+    searchTimer = Timer(
+      const Duration(milliseconds: 300),
+      () => searchPlaces(query, generation),
+    );
+  }
+
+  Future<void> searchPlaces(String query, int generation) async {
+    final client = placesClient;
+    if (client == null) return;
+    try {
+      final response = await client.findAutocompletePredictions(
+        query,
+        countries: const ['US'],
+        placeTypesFilter: const ['(regions)'],
+        newSessionToken: startNewPlacesSession,
+      );
+      if (!mounted || generation != searchGeneration) return;
+      startNewPlacesSession = false;
+      setState(() {
+        searching = false;
+        suggestions = response.predictions.take(5).toList();
+        if (suggestions.isEmpty) {
+          searchError = 'No matching city or ZIP code. Check the spelling.';
+        }
+      });
+    } catch (error) {
+      debugPrint('Could not suggest browse areas: $error');
+      if (!mounted || generation != searchGeneration) return;
+      setState(() {
+        searching = false;
+        suggestions = const [];
+        searchError = 'City search isn\'t working right now. Try again soon.';
+      });
+    }
+  }
+
+  Future<void> selectSuggestion(
+    places.AutocompletePrediction prediction,
+  ) async {
+    final client = placesClient;
+    final placeId = prediction.placeId;
+    if (client == null || placeId == null) return;
+    searchTimer?.cancel();
+    final generation = ++searchGeneration;
+    setState(() {
+      searching = true;
+      suggestions = const [];
+    });
+    try {
+      final response = await client.fetchPlace(
+        placeId,
+        fields: const [places.PlaceField.Location],
+        regionCode: 'US',
+      );
+      final location = response.place?.latLng;
+      if (location == null) {
+        throw StateError('The selected place did not include coordinates.');
+      }
+      if (!mounted || generation != searchGeneration) return;
+      final label = browseAreaLabel(
+        prediction.fullText ?? prediction.primaryText ?? '',
+      );
+      searchController.text = label;
+      setState(() {
+        searching = false;
+        startNewPlacesSession = true;
+        useMyLocation = false;
+        selectedArea = BrowseArea(
+          label: label,
+          center: LatLng(location.lat, location.lng),
+        );
+      });
+    } catch (error) {
+      debugPrint('Could not look up browse area: $error');
+      if (!mounted || generation != searchGeneration) return;
+      setState(() {
+        searching = false;
+        searchError = 'Could not find that place. Try another search.';
+      });
+    }
+  }
+
+  void chooseMyLocation() {
+    searchTimer?.cancel();
+    ++searchGeneration;
+    searchController.clear();
+    setState(() {
+      useMyLocation = true;
+      selectedArea = null;
+      suggestions = const [];
+      searching = false;
+      searchError = '';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        20 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.askingWhereShopperIs
+                      ? 'Where are you shopping?'
+                      : 'Change location',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Close',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 8),
+                  if (widget.askingWhereShopperIs)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'Enter a city or ZIP code to see sales near you.',
+                        style: TextStyle(color: mutedTextColor(context)),
+                      ),
+                    )
+                  else
+                    ListTile(
+                      key: const Key('browse-use-my-location'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.my_location),
+                      title: const Text('Use my location'),
+                      trailing: useMyLocation
+                          ? Icon(Icons.check_circle, color: colors.primary)
+                          : null,
+                      selected: useMyLocation,
+                      onTap: chooseMyLocation,
+                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('browse-area-search'),
+                    controller: searchController,
+                    enabled: placesClient != null,
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      labelText: 'City or ZIP code',
+                      hintText: 'Gilbert, AZ or 85234',
+                      prefixIcon: const Icon(Icons.search),
+                      border: const OutlineInputBorder(),
+                      helperText: placesClient == null
+                          ? 'City search isn\'t available in this version.'
+                          : null,
+                      suffixIcon: searching
+                          ? const Padding(
+                              padding: EdgeInsets.all(14),
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : selectedArea != null
+                          ? Icon(Icons.check_circle, color: colors.primary)
+                          : null,
+                    ),
+                    onChanged: onSearchChanged,
+                  ),
+                  if (searchError.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        searchError,
+                        style: TextStyle(color: colors.error),
+                      ),
+                    ),
+                  for (final prediction in suggestions)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.place_outlined),
+                      title: Text(prediction.primaryText ?? ''),
+                      subtitle: (prediction.secondaryText ?? '').isEmpty
+                          ? null
+                          : Text(prediction.secondaryText!),
+                      onTap: () => selectSuggestion(prediction),
+                    ),
+                  const SizedBox(height: 22),
+                ],
+              ),
+            ),
+          ),
+          FilledButton(
+            key: const Key('apply-browse-area'),
+            onPressed: canApply
+                ? () => Navigator.pop(
+                    context,
+                    BrowseAreaChoice(area: useMyLocation ? null : selectedArea),
+                  )
+                : null,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+            child: Text(
+              canApply ? 'Show sales' : 'Choose a place to show sales',
+            ),
+          ),
+        ],
       ),
     );
   }
