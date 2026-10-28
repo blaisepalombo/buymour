@@ -5321,53 +5321,79 @@ class _SalesStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (showProgress)
-              const SizedBox(
-                width: 44,
-                height: 44,
-                child: CircularProgressIndicator(strokeWidth: 3),
-              )
-            else
-              Icon(
-                icon,
-                size: 52,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-            const SizedBox(height: 18),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: mutedTextColor(context), height: 1.4),
-            ),
-            if (actionLabel != null) ...[
-              const SizedBox(height: 18),
-              FilledButton.tonal(
-                onPressed: onAction,
-                child: Text(actionLabel!),
-              ),
-            ],
-            if (secondaryActionLabel != null) ...[
-              const SizedBox(height: 6),
-              TextButton(
-                onPressed: onSecondaryAction,
-                child: Text(secondaryActionLabel!),
-              ),
-            ],
-          ],
+    final heading = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showProgress)
+          const SizedBox(
+            width: 44,
+            height: 44,
+            child: CircularProgressIndicator(strokeWidth: 3),
+          )
+        else
+          Icon(icon, size: 52, color: Theme.of(context).colorScheme.primary),
+        const SizedBox(height: 18),
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
         ),
-      ),
+      ],
+    );
+    final details = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(height: 8),
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: mutedTextColor(context), height: 1.4),
+        ),
+        if (actionLabel != null) ...[
+          const SizedBox(height: 18),
+          FilledButton.tonal(onPressed: onAction, child: Text(actionLabel!)),
+        ],
+        if (secondaryActionLabel != null) ...[
+          const SizedBox(height: 6),
+          TextButton(
+            onPressed: onSecondaryAction,
+            child: Text(secondaryActionLabel!),
+          ),
+        ],
+      ],
+    );
+
+    // The icon and title end at the middle of the page and the message
+    // hangs below, so every tab's empty state lines up however long its
+    // message is.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedHeight) {
+          return Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [heading, details],
+            ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Column(
+            children: [
+              Expanded(
+                child: Align(alignment: Alignment.bottomCenter, child: heading),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  child: details,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

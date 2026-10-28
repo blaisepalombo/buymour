@@ -244,6 +244,32 @@ void main() {
     expect(find.text('Newly posted sales will appear here.'), findsOneWidget);
   });
 
+  testWidgets('empty states line up whatever the message length', (
+    tester,
+  ) async {
+    await tester.pumpWidget(listApp());
+    final shortTitleTop = tester
+        .getTopLeft(find.text('No upcoming sales yet'))
+        .dy;
+
+    await tester.pumpWidget(
+      listApp(
+        hasUpcomingSales: true,
+        nearbyEmptyState: NearbyEmptyState(
+          areaLabel: 'Nashville, TN',
+          maxDistanceMiles: 50,
+          onChangeArea: () {},
+          onShowAllSales: () {},
+        ),
+      ),
+    );
+    // A longer message and two buttons below don't move the title.
+    expect(
+      tester.getTopLeft(find.text('No sales near Nashville, TN yet')).dy,
+      shortTitleTop,
+    );
+  });
+
   testWidgets('says when sales exist only farther away', (tester) async {
     var changedArea = false;
     var showedAll = false;
