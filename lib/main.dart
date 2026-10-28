@@ -1912,7 +1912,6 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => BrowseAreaSheet(
         initialArea: browseArea,
         usingMyLocation: browseArea == null && shopperLocation != null,
-        initialDistanceMiles: shopperFilters.maxDistanceMiles,
       ),
     );
     if (choice == null || !mounted) return;
@@ -1932,10 +1931,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
     }
-    setState(() {
-      browseArea = area;
-      shopperFilters = shopperFilters.withDistance(choice.maxDistanceMiles);
-    });
+    setState(() => browseArea = area);
     unawaited(widget.draftStore.saveBrowseArea(area));
   }
 
@@ -5470,11 +5466,10 @@ class BrowseAreaBar extends StatelessWidget {
 
 /// What the shopper picked in [BrowseAreaSheet].
 class BrowseAreaChoice {
-  const BrowseAreaChoice({required this.area, required this.maxDistanceMiles});
+  const BrowseAreaChoice({required this.area});
 
   /// Null means use the shopper's own location.
   final BrowseArea? area;
-  final double? maxDistanceMiles;
 }
 
 /// Lets shoppers list sales near them or near a city or ZIP code they type.
@@ -5483,13 +5478,11 @@ class BrowseAreaSheet extends StatefulWidget {
     super.key,
     this.initialArea,
     this.usingMyLocation = false,
-    this.initialDistanceMiles = defaultShopperDistanceMiles,
     this.placesClient,
   });
 
   final BrowseArea? initialArea;
   final bool usingMyLocation;
-  final double? initialDistanceMiles;
 
   /// Tests can pass a client; the app builds one from the Places key.
   final places.FlutterGooglePlacesSdk? placesClient;
@@ -5509,7 +5502,6 @@ class _BrowseAreaSheetState extends State<BrowseAreaSheet> {
   );
   late BrowseArea? selectedArea = widget.initialArea;
   late bool useMyLocation = widget.usingMyLocation;
-  late double? maxDistanceMiles = widget.initialDistanceMiles;
   List<places.AutocompletePrediction> suggestions = const [];
   bool searching = false;
   String searchError = '';
@@ -5728,20 +5720,6 @@ class _BrowseAreaSheetState extends State<BrowseAreaSheet> {
                           : Text(prediction.secondaryText!),
                       onTap: () => selectSuggestion(prediction),
                     ),
-                  const _FilterSectionTitle('How far'),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final miles in shopperDistanceChoices)
-                        ChoiceChip(
-                          label: Text(shopperDistanceLabel(miles)),
-                          selected: maxDistanceMiles == miles,
-                          onSelected: (_) =>
-                              setState(() => maxDistanceMiles = miles),
-                        ),
-                    ],
-                  ),
                   const SizedBox(height: 22),
                 ],
               ),
@@ -5752,10 +5730,7 @@ class _BrowseAreaSheetState extends State<BrowseAreaSheet> {
             onPressed: canApply
                 ? () => Navigator.pop(
                     context,
-                    BrowseAreaChoice(
-                      area: useMyLocation ? null : selectedArea,
-                      maxDistanceMiles: maxDistanceMiles,
-                    ),
+                    BrowseAreaChoice(area: useMyLocation ? null : selectedArea),
                   )
                 : null,
             style: FilledButton.styleFrom(

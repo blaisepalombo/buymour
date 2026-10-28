@@ -295,9 +295,7 @@ void main() {
     expect(find.text('Within 25 mi of Gilbert, AZ'), findsOneWidget);
   });
 
-  testWidgets('area sheet returns my location and the distance', (
-    tester,
-  ) async {
+  testWidgets('area sheet returns my location', (tester) async {
     BrowseAreaChoice? choice;
     await tester.pumpWidget(
       MaterialApp(
@@ -323,16 +321,16 @@ void main() {
     // Nothing chosen yet, so there's nothing to show.
     final apply = find.byKey(const Key('apply-browse-area'));
     expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    // Distance is set in Filters, not here.
+    expect(find.text('25 mi'), findsNothing);
 
     await tester.tap(find.byKey(const Key('browse-use-my-location')));
-    await tester.tap(find.text('25 mi'));
     await tester.pump();
     await tester.tap(apply);
     await tester.pumpAndSettle();
 
     expect(choice, isNotNull);
     expect(choice!.area, isNull);
-    expect(choice!.maxDistanceMiles, 25);
   });
 
   testWidgets('sales list error state retries', (tester) async {
