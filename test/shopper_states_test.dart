@@ -1282,6 +1282,35 @@ void main() {
     expect(find.byKey(const Key('full-screen-photo-pages')), findsNothing);
   });
 
+  test('after a refresh, only the new feed server data counts', () {
+    // Right after pull to refresh, the builder still holds the old feed's
+    // server snapshot while the new feed connects.
+    expect(
+      isFreshServerSnapshot(
+        connectionState: ConnectionState.waiting,
+        hasData: true,
+        isFromCache: false,
+      ),
+      isFalse,
+    );
+    expect(
+      isFreshServerSnapshot(
+        connectionState: ConnectionState.active,
+        hasData: true,
+        isFromCache: true,
+      ),
+      isFalse,
+    );
+    expect(
+      isFreshServerSnapshot(
+        connectionState: ConnectionState.active,
+        hasData: true,
+        isFromCache: false,
+      ),
+      isTrue,
+    );
+  });
+
   test('cached snapshots do not immediately show a false offline state', () {
     expect(
       shouldShowOfflineSales(

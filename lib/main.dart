@@ -2261,7 +2261,11 @@ class _HomeScreenState extends State<HomeScreen> {
             !snapshot.hasData;
         final isFromCache =
             snapshot.hasData && snapshot.data!.metadata.isFromCache;
-        if (snapshot.hasData && !isFromCache) {
+        if (isFreshServerSnapshot(
+          connectionState: snapshot.connectionState,
+          hasData: snapshot.hasData,
+          isFromCache: isFromCache,
+        )) {
           hasReceivedServerSales = true;
         }
         final pendingRefresh = salesRefresh;
@@ -6497,6 +6501,18 @@ class _SalePhotoGalleryState extends State<SalePhotoGallery> {
   }
 }
 
+/// Whether this snapshot is server data from the current sales feed. While
+/// pull to refresh reconnects, the builder still holds the old feed's server
+/// data; counting that would make the new feed's first cached snapshot look
+/// like being offline.
+bool isFreshServerSnapshot({
+  required ConnectionState connectionState,
+  required bool hasData,
+  required bool isFromCache,
+}) {
+  return connectionState == ConnectionState.active && hasData && !isFromCache;
+}
+
 bool shouldShowOfflineSales({
   required bool isFromCache,
   required bool hasReceivedServerData,
@@ -9453,35 +9469,43 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
-      body: Form(
-        key: formKey,
-        child: ListView(
-          controller: formScrollController,
-          padding: const EdgeInsets.fromLTRB(18, 4, 18, 32),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    buildStepHeader(),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      child: buildEarlyDuplicateWarning(),
-                    ),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      child: KeyedSubtree(
-                        key: ValueKey(currentStep),
-                        child: buildCurrentStep(),
+      // Tapping outside a text box or scrolling puts the keyboard away, so
+      // the tags and buttons below it are reachable.
+      body: GestureDetector(
+        key: const Key('sale-form-dismiss-keyboard'),
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: Form(
+          key: formKey,
+          child: ListView(
+            controller: formScrollController,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 32),
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      buildStepHeader(),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        child: buildEarlyDuplicateWarning(),
                       ),
-                    ),
-                  ],
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        child: KeyedSubtree(
+                          key: ValueKey(currentStep),
+                          child: buildCurrentStep(),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       bottomNavigationBar: SafeArea(
