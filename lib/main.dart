@@ -28,6 +28,7 @@ import 'firebase_options.dart';
 import 'floating_tab_bar.dart';
 import 'garage_intro.dart';
 import 'motion.dart';
+import 'place_names.dart';
 import 'reports.dart';
 import 'web_image_drop_bridge.dart';
 
@@ -1852,11 +1853,15 @@ class _HomeScreenState extends State<HomeScreen> {
   /// A city or ZIP the shopper chose; null uses their own location.
   BrowseArea? browseArea;
 
+  /// The city the shopper is in, like "Rexburg, ID", once looked up.
+  String? shopperCityLabel;
+
   /// Where distances are measured from, or null until BuyMour knows.
   LatLng? get searchCenter => browseArea?.center ?? shopperLocation;
 
   String? get searchAreaLabel =>
-      browseArea?.label ?? (shopperLocation == null ? null : 'your location');
+      browseArea?.label ??
+      (shopperLocation == null ? null : shopperCityLabel ?? 'your location');
   GlobalKey<_PostSalePlaceholderState> postSaleKey =
       GlobalKey<_PostSalePlaceholderState>();
   SaleDraft? saleDraft;
@@ -1939,6 +1944,8 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => BrowseAreaSheet(
         initialArea: browseArea,
         usingMyLocation: browseArea == null && shopperLocation != null,
+        myLocationLabel: shopperCityLabel,
+        onUseMyLocation: locateAndNameShopper,
         askingWhereShopperIs: askingWhereShopperIs,
       ),
     );
@@ -2102,8 +2109,31 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (location != null && mounted) {
       setState(() => shopperLocation = location);
+      unawaited(nameShopperLocation(location));
     }
     return location;
+  }
+
+  /// Looks up the city name shown on the location button.
+  Future<String?> nameShopperLocation(LatLng location) async {
+    final label = await cityNameForLocation(
+      location.latitude,
+      location.longitude,
+    );
+    if (mounted && label != null && shopperLocation == location) {
+      setState(() => shopperCityLabel = label);
+    }
+    return label;
+  }
+
+  /// For "Use my location" in the location sheet: null if the location
+  /// isn't available, otherwise its city name.
+  Future<String?> locateAndNameShopper() async {
+    final location = await loadShopperLocation();
+    if (location == null) return null;
+    return shopperCityLabel ??
+        await nameShopperLocation(location) ??
+        'Your current location';
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> createSalesStream() {
@@ -2132,6 +2162,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final location = await getShopperLocation();
       if (location != null && mounted) {
         setState(() => shopperLocation = location);
+        unawaited(nameShopperLocation(location));
       }
     }
 
@@ -2446,6 +2477,7 @@ class _HomeScreenState extends State<HomeScreen> {
         BrowseAreaBar areaBar() => BrowseAreaBar(
           areaLabel: browseArea?.label,
           usingMyLocation: browseArea == null && shopperLocation != null,
+          myLocationLabel: shopperCityLabel,
           onPressed: openBrowseAreaSheet,
         );
 
@@ -5371,6 +5403,7 @@ class BrowseAreaBar extends StatelessWidget {
     required this.areaLabel,
     required this.usingMyLocation,
     required this.onPressed,
+    this.myLocationLabel,
   });
 
   /// A city or ZIP the shopper chose, or null.
@@ -5378,8 +5411,15 @@ class BrowseAreaBar extends StatelessWidget {
   final bool usingMyLocation;
   final VoidCallback onPressed;
 
-  String get label =>
-      areaLabel ?? (usingMyLocation ? 'Near you' : 'Set your location');
+  /// The city the shopper's device is in, once looked up, so they can see
+  /// their location was found correctly.
+  final String? myLocationLabel;
+
+  String get label {
+    final place = areaLabel ?? (usingMyLocation ? myLocationLabel : null);
+    if (place != null) return 'Near $place';
+    return usingMyLocation ? 'Near you' : 'Set your location';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -5408,7 +5448,7 @@ class BrowseAreaBar extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   semanticsLabel: hasArea
-                      ? 'Showing sales ${areaLabel == null ? 'near you' : 'near $label'}. Change location'
+                      ? 'Showing sales ${label.toLowerCase().startsWith('near') ? label : 'near you'}. Change location'
                       : 'Set your location to see sales near you',
                   style: const TextStyle(
                     fontSize: 16,
@@ -5441,11 +5481,20 @@ class BrowseAreaSheet extends StatefulWidget {
     this.initialArea,
     this.usingMyLocation = false,
     this.askingWhereShopperIs = false,
+    this.myLocationLabel,
+    this.onUseMyLocation,
     this.placesClient,
   });
 
   final BrowseArea? initialArea;
   final bool usingMyLocation;
+
+  /// The city the shopper's device is in, shown when using their location.
+  final String? myLocationLabel;
+
+  /// Finds the shopper and returns their city name, or null if location
+  /// isn't available.
+  final Future<String?> Function()? onUseMyLocation;
 
   /// Shown when the shopper declined location access: asks where they are
   /// and leaves out "Use my location".
@@ -5465,7 +5514,9 @@ class _BrowseAreaSheetState extends State<BrowseAreaSheet> {
           ? null
           : places.FlutterGooglePlacesSdk(buymourPlacesApiKey));
   late final searchController = TextEditingController(
-    text: widget.initialArea?.label ?? '',
+    text:
+        widget.initialArea?.label ??
+        (widget.usingMyLocation ? widget.myLocationLabel ?? '' : ''),
   );
   late BrowseArea? selectedArea = widget.initialArea;
   late bool useMyLocation = widget.usingMyLocation;
@@ -5579,16 +5630,33 @@ class _BrowseAreaSheetState extends State<BrowseAreaSheet> {
     }
   }
 
-  void chooseMyLocation() {
+  /// Switches to the shopper's location and fills in their city so they
+  /// can see it was found correctly.
+  Future<void> chooseMyLocation() async {
     searchTimer?.cancel();
-    ++searchGeneration;
-    searchController.clear();
+    final generation = ++searchGeneration;
+    searchController.text = widget.myLocationLabel ?? '';
+    final locate = widget.onUseMyLocation;
     setState(() {
       useMyLocation = true;
       selectedArea = null;
       suggestions = const [];
-      searching = false;
+      searching = locate != null;
       searchError = '';
+    });
+    if (locate == null) return;
+    final label = await locate();
+    if (!mounted || generation != searchGeneration) return;
+    setState(() {
+      searching = false;
+      if (label == null) {
+        useMyLocation = false;
+        searchController.clear();
+        searchError =
+            'Couldn\'t find your location. Allow location access, or search for a city or ZIP code.';
+      } else {
+        searchController.text = label;
+      }
     });
   }
 

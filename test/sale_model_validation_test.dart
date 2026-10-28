@@ -1,4 +1,5 @@
 import 'package:buymour2/main.dart';
+import 'package:buymour2/place_names.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -267,6 +268,14 @@ void main() {
       // The default distance isn't a filter the shopper turned on.
       expect(const ShopperFilters().isEmpty, isTrue);
       expect(const ShopperFilters().withoutDistance().activeCount, 1);
+    });
+
+    test('city labels use state codes', () {
+      expect(formatCityLabel('Rexburg', 'Idaho'), 'Rexburg, ID');
+      expect(formatCityLabel('Gilbert', 'AZ'), 'Gilbert, AZ');
+      expect(formatCityLabel('Nashville', null), 'Nashville');
+      expect(formatCityLabel(null, 'Idaho'), isNull);
+      expect(formatCityLabel('  ', 'Idaho'), isNull);
     });
 
     test('browse areas round-trip and drop the country', () {
