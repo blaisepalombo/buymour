@@ -285,32 +285,46 @@ void main() {
     expect(find.text('50 mi'), findsNothing);
   });
 
-  testWidgets('area bar asks for an area until one is known', (tester) async {
+  testWidgets('location button shows where sales are listed from', (
+    tester,
+  ) async {
     var opened = 0;
-    await tester.pumpWidget(
-      listApp(
-        areaBar: BrowseAreaBar(
-          areaLabel: null,
-          maxDistanceMiles: defaultShopperDistanceMiles,
-          onPressed: () => opened++,
-        ),
+    Widget bar({String? areaLabel, bool usingMyLocation = false}) => listApp(
+      areaBar: BrowseAreaBar(
+        areaLabel: areaLabel,
+        usingMyLocation: usingMyLocation,
+        onPressed: () => opened++,
       ),
     );
-    expect(find.text('Set your area'), findsOneWidget);
-    expect(find.text('Showing sales everywhere for now.'), findsOneWidget);
+
+    await tester.pumpWidget(bar());
+    expect(find.text('Set your location'), findsOneWidget);
     await tester.tap(find.byKey(const Key('sales-browse-area')));
     expect(opened, 1);
 
+    await tester.pumpWidget(bar(usingMyLocation: true));
+    expect(find.text('Near you'), findsOneWidget);
+
+    await tester.pumpWidget(bar(areaLabel: 'Gilbert, AZ'));
+    expect(find.text('Gilbert, AZ'), findsOneWidget);
+    // Distance lives in Filters, not on the button.
+    expect(find.textContaining(' mi'), findsNothing);
+  });
+
+  testWidgets('asks where the shopper is after they decline location', (
+    tester,
+  ) async {
     await tester.pumpWidget(
-      listApp(
-        areaBar: BrowseAreaBar(
-          areaLabel: 'Gilbert, AZ',
-          maxDistanceMiles: 25,
-          onPressed: () {},
-        ),
+      const MaterialApp(
+        home: Scaffold(body: BrowseAreaSheet(askingWhereShopperIs: true)),
       ),
     );
-    expect(find.text('Within 25 mi of Gilbert, AZ'), findsOneWidget);
+    expect(find.text('Where are you shopping?'), findsOneWidget);
+    expect(
+      find.text('Enter a city or ZIP code to see sales near you.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('browse-use-my-location')), findsNothing);
   });
 
   testWidgets('area sheet returns my location', (tester) async {

@@ -1547,6 +1547,8 @@ abstract class SaleDraftStore {
   Future<SalesViewMode?> loadSalesView() async => null;
   Future<void> saveSalesView(SalesViewMode view) async {}
   Future<BrowseArea?> loadBrowseArea() async => null;
+  Future<bool> loadLocationAsked() async => false;
+  Future<void> saveLocationAsked() async {}
 
   /// Null goes back to the shopper's own location.
   Future<void> saveBrowseArea(BrowseArea? area) async {}
@@ -1641,6 +1643,12 @@ class HiveSaleDraftStore implements SaleDraftStore {
   @override
   Future<void> saveSalesView(SalesViewMode view) =>
       box.put('salesView', view.name);
+
+  @override
+  Future<bool> loadLocationAsked() async => box.get('locationAsked') == true;
+
+  @override
+  Future<void> saveLocationAsked() => box.put('locationAsked', true);
 
   @override
   Future<BrowseArea?> loadBrowseArea() async =>
@@ -1889,7 +1897,7 @@ class _HomeScreenState extends State<HomeScreen> {
       browseArea = savedArea;
       draftLoaded = true;
     });
-    if (savedArea == null) unawaited(loadShopperLocationIfAllowed());
+    if (savedArea == null && !showWelcome) unawaited(askForLocationOnce());
   }
 
   /// Finds nearby sales at launch only when location access was already
@@ -1908,7 +1916,22 @@ class _HomeScreenState extends State<HomeScreen> {
     await loadShopperLocation();
   }
 
-  Future<void> openBrowseAreaSheet() async {
+  /// The first time BuyMour opens, asks for location access. If the
+  /// shopper says no, asks where they're shopping instead. Asked only once;
+  /// after that the location button above the sales list changes it.
+  Future<void> askForLocationOnce() async {
+    if (browseArea != null || shopperLocation != null) return;
+    if (await widget.draftStore.loadLocationAsked()) {
+      await loadShopperLocationIfAllowed();
+      return;
+    }
+    unawaited(widget.draftStore.saveLocationAsked());
+    final location = await loadShopperLocation();
+    if (location != null || !mounted) return;
+    await openBrowseAreaSheet(askingWhereShopperIs: true);
+  }
+
+  Future<void> openBrowseAreaSheet({bool askingWhereShopperIs = false}) async {
     final choice = await showModalBottomSheet<BrowseAreaChoice>(
       context: context,
       isScrollControlled: true,
@@ -1916,6 +1939,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => BrowseAreaSheet(
         initialArea: browseArea,
         usingMyLocation: browseArea == null && shopperLocation != null,
+        askingWhereShopperIs: askingWhereShopperIs,
       ),
     );
     if (choice == null || !mounted) return;
@@ -1946,7 +1970,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> finishWelcome({required bool signIn}) async {
     if (signIn) await openAccountSignIn(context);
     unawaited(widget.draftStore.saveWelcomeSeen());
-    if (mounted) setState(() => showWelcome = false);
+    if (!mounted) return;
+    setState(() => showWelcome = false);
+    if (browseArea == null) unawaited(askForLocationOnce());
   }
 
   void saveShellState() {
@@ -2418,8 +2444,8 @@ class _HomeScreenState extends State<HomeScreen> {
           now: now,
         );
         BrowseAreaBar areaBar() => BrowseAreaBar(
-          areaLabel: searchAreaLabel,
-          maxDistanceMiles: shopperFilters.maxDistanceMiles,
+          areaLabel: browseArea?.label,
+          usingMyLocation: browseArea == null && shopperLocation != null,
           onPressed: openBrowseAreaSheet,
         );
 
@@ -5337,76 +5363,63 @@ class NearbyEmptyState {
       'BuyMour is new, so check back soon or look somewhere else.';
 }
 
-/// Shows where the sales list is centered and opens [BrowseAreaSheet].
+/// The location button above the sales list. It shows where sales are
+/// listed from and opens [BrowseAreaSheet] to change it.
 class BrowseAreaBar extends StatelessWidget {
   const BrowseAreaBar({
     super.key,
     required this.areaLabel,
-    required this.maxDistanceMiles,
+    required this.usingMyLocation,
     required this.onPressed,
   });
 
-  /// Null until BuyMour knows the shopper's location or a chosen city.
+  /// A city or ZIP the shopper chose, or null.
   final String? areaLabel;
-  final double? maxDistanceMiles;
+  final bool usingMyLocation;
   final VoidCallback onPressed;
 
-  String get summary {
-    final label = areaLabel;
-    if (label == null) return 'Set your area';
-    final miles = maxDistanceMiles;
-    return miles == null
-        ? 'Any distance from $label'
-        : 'Within ${miles.round()} mi of $label';
-  }
+  String get label =>
+      areaLabel ?? (usingMyLocation ? 'Near you' : 'Set your location');
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final icon = areaLabel == null
-        ? Icons.location_searching
-        : Icons.place_outlined;
-    return Material(
-      color: colors.surfaceContainerLow,
-      child: InkWell(
-        key: const Key('sales-browse-area'),
-        onTap: onPressed,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-          child: Row(
+    final hasArea = areaLabel != null || usingMyLocation;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 16, 0),
+        child: TextButton.icon(
+          key: const Key('sales-browse-area'),
+          onPressed: onPressed,
+          icon: Icon(
+            areaLabel == null && usingMyLocation
+                ? Icons.near_me_outlined
+                : hasArea
+                ? Icons.place_outlined
+                : Icons.location_searching,
+          ),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: colors.primary),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      summary,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    if (areaLabel == null)
-                      Text(
-                        'Showing sales everywhere for now.',
-                        style: TextStyle(color: mutedTextColor(context)),
-                      ),
-                  ],
-                ),
-              ),
-              ExcludeSemantics(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    areaLabel == null ? 'Set area' : 'Change',
-                    style: TextStyle(
-                      color: colors.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  semanticsLabel: hasArea
+                      ? 'Showing sales ${areaLabel == null ? 'near you' : 'near $label'}. Change location'
+                      : 'Set your location to see sales near you',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
+              const Icon(Icons.expand_more, size: 20),
             ],
           ),
+          style: TextButton.styleFrom(foregroundColor: colors.onSurface),
         ),
       ),
     );
@@ -5427,11 +5440,16 @@ class BrowseAreaSheet extends StatefulWidget {
     super.key,
     this.initialArea,
     this.usingMyLocation = false,
+    this.askingWhereShopperIs = false,
     this.placesClient,
   });
 
   final BrowseArea? initialArea;
   final bool usingMyLocation;
+
+  /// Shown when the shopper declined location access: asks where they are
+  /// and leaves out "Use my location".
+  final bool askingWhereShopperIs;
 
   /// Tests can pass a client; the app builds one from the Places key.
   final places.FlutterGooglePlacesSdk? placesClient;
@@ -5590,10 +5608,15 @@ class _BrowseAreaSheetState extends State<BrowseAreaSheet> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Where to look',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                  widget.askingWhereShopperIs
+                      ? 'Where are you shopping?'
+                      : 'Change location',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
               ),
               IconButton(
@@ -5609,17 +5632,26 @@ class _BrowseAreaSheetState extends State<BrowseAreaSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 8),
-                  ListTile(
-                    key: const Key('browse-use-my-location'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.my_location),
-                    title: const Text('Use my location'),
-                    trailing: useMyLocation
-                        ? Icon(Icons.check_circle, color: colors.primary)
-                        : null,
-                    selected: useMyLocation,
-                    onTap: chooseMyLocation,
-                  ),
+                  if (widget.askingWhereShopperIs)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'Enter a city or ZIP code to see sales near you.',
+                        style: TextStyle(color: mutedTextColor(context)),
+                      ),
+                    )
+                  else
+                    ListTile(
+                      key: const Key('browse-use-my-location'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.my_location),
+                      title: const Text('Use my location'),
+                      trailing: useMyLocation
+                          ? Icon(Icons.check_circle, color: colors.primary)
+                          : null,
+                      selected: useMyLocation,
+                      onTap: chooseMyLocation,
+                    ),
                   const SizedBox(height: 8),
                   TextField(
                     key: const Key('browse-area-search'),
