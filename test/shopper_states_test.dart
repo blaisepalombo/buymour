@@ -267,6 +267,24 @@ void main() {
     expect(showedAll, isTrue);
   });
 
+  testWidgets('the Map filter sheet has no distance section', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ShopperFilterSheet(
+            initialFilters: ShopperFilters(),
+            saleTypes: ['Garage sale', 'Estate sale'],
+            categories: [],
+            showDistance: false,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Sale type'), findsOneWidget);
+    expect(find.text('Distance'), findsNothing);
+    expect(find.text('50 mi'), findsNothing);
+  });
+
   testWidgets('area bar asks for an area until one is known', (tester) async {
     var opened = 0;
     await tester.pumpWidget(

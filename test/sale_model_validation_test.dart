@@ -280,6 +280,7 @@ void main() {
       expect(BrowseArea.fromMap({'label': 'Broken'}), isNull);
       expect(browseAreaLabel('Gilbert, AZ, USA'), 'Gilbert, AZ');
       expect(browseAreaLabel('Gilbert, AZ 85234, USA'), 'Gilbert, AZ 85234');
+      expect(browseAreaLabel('83440, Rexburg, ID, USA'), 'Rexburg, ID 83440');
     });
   });
 

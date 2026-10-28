@@ -864,11 +864,15 @@ class BrowseArea {
 }
 
 /// Turns a Places suggestion like "Gilbert, AZ, USA" into "Gilbert, AZ".
+/// ZIP codes come back as "83440, Rexburg, ID, USA" and read better as
+/// "Rexburg, ID 83440".
 String browseAreaLabel(String fullText) {
-  final trimmed = fullText.trim();
-  return trimmed.endsWith(', USA')
-      ? trimmed.substring(0, trimmed.length - ', USA'.length)
-      : trimmed;
+  var label = fullText.trim();
+  if (label.endsWith(', USA')) {
+    label = label.substring(0, label.length - ', USA'.length);
+  }
+  final zipFirst = RegExp(r'^(\d{5}), (.+)$').firstMatch(label);
+  return zipFirst == null ? label : '${zipFirst.group(2)} ${zipFirst.group(1)}';
 }
 
 /// Distance only applies once BuyMour knows where to measure from
@@ -2111,9 +2115,15 @@ class _HomeScreenState extends State<HomeScreen> {
     ]).timeout(const Duration(seconds: 8), onTimeout: () => const []);
   }
 
-  Future<void> openShopperFilters(List<Sale> availableSales) async {
-    final saleTypes = availableSales.map((sale) => sale.type).toSet().toList()
-      ..sort();
+  Future<void> openShopperFilters(
+    List<Sale> availableSales, {
+    bool showDistance = true,
+  }) async {
+    // Every sale type is offered, even before sales of that type exist.
+    final saleTypes = {
+      ..._mapPinSaleTypes,
+      ...availableSales.map((sale) => sale.type),
+    }.toList();
     final categories =
         availableSales.expand((sale) => sale.categories).toSet().toList()
           ..sort();
@@ -2125,6 +2135,7 @@ class _HomeScreenState extends State<HomeScreen> {
         initialFilters: shopperFilters,
         saleTypes: saleTypes,
         categories: categories,
+        showDistance: showDistance,
       ),
     );
     if (nextFilters == null || !mounted) return;
@@ -2400,16 +2411,12 @@ class _HomeScreenState extends State<HomeScreen> {
               shopperFilters.withoutDistance(),
               now: now,
             ).isNotEmpty;
-        // The Map shows every sale so shoppers can pan anywhere. Distance
-        // applies there only when they picked one in Filters.
-        final mapSales =
-            shopperFilters.maxDistanceMiles == defaultShopperDistanceMiles
-            ? filterSales(
-                visibleSales,
-                shopperFilters.withoutDistance(),
-                now: now,
-              )
-            : filteredSales;
+        // The Map has no distance filter, so shoppers can pan anywhere.
+        final mapSales = filterSales(
+          visibleSales,
+          shopperFilters.withoutDistance(),
+          now: now,
+        );
         BrowseAreaBar areaBar() => BrowseAreaBar(
           areaLabel: searchAreaLabel,
           maxDistanceMiles: shopperFilters.maxDistanceMiles,
@@ -2481,8 +2488,10 @@ class _HomeScreenState extends State<HomeScreen> {
             shopperLocation: shopperLocation,
             onLocateMe: loadShopperLocation,
             hasUpcomingSales: visibleSales.isNotEmpty,
-            filters: shopperFilters,
-            onOpenFilters: () => openShopperFilters(visibleSales),
+            // The list's distance isn't a Map filter, so it isn't counted.
+            filters: shopperFilters.withDistance(defaultShopperDistanceMiles),
+            onOpenFilters: () =>
+                openShopperFilters(visibleSales, showDistance: false),
             onClearFilters: clearShopperFilters,
             isLoading: isLoading,
             isOffline: isOffline,
@@ -4634,11 +4643,15 @@ class ShopperFilterSheet extends StatefulWidget {
     required this.initialFilters,
     required this.saleTypes,
     required this.categories,
+    this.showDistance = true,
   });
 
   final ShopperFilters initialFilters;
   final List<String> saleTypes;
   final List<String> categories;
+
+  /// The Map has no distance filter; shoppers pan instead.
+  final bool showDistance;
 
   @override
   State<ShopperFilterSheet> createState() => _ShopperFilterSheetState();
@@ -4753,25 +4766,27 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                       ],
                     ),
                   ],
-                  const _FilterSectionTitle('Distance'),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final miles in shopperDistanceChoices)
-                        ChoiceChip(
-                          label: Text(shopperDistanceLabel(miles)),
-                          selected: maxDistanceMiles == miles,
-                          onSelected: (_) =>
-                              setState(() => maxDistanceMiles = miles),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Distance is measured from your location, or from the city you choose above the sales list.',
-                    style: TextStyle(color: mutedTextColor(context)),
-                  ),
+                  if (widget.showDistance) ...[
+                    const _FilterSectionTitle('Distance'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final miles in shopperDistanceChoices)
+                          ChoiceChip(
+                            label: Text(shopperDistanceLabel(miles)),
+                            selected: maxDistanceMiles == miles,
+                            onSelected: (_) =>
+                                setState(() => maxDistanceMiles = miles),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Distance is measured from your location, or from the city you choose above the sales list.',
+                      style: TextStyle(color: mutedTextColor(context)),
+                    ),
+                  ],
                   const SizedBox(height: 22),
                 ],
               ),
@@ -5107,20 +5122,33 @@ class _SalesListScreenState extends State<SalesListScreen> {
                 Expanded(child: body),
               ],
             )
-          : Column(
+          // The message is centered on the whole page, like My sales, so
+          // switching tabs doesn't make it jump.
+          : Stack(
+              fit: StackFit.expand,
               children: [
-                ?widget.areaBar,
-                LayoutBuilder(
-                  builder: (context, constraints) => _SalesToolbar(
-                    selectedView: _effectiveView(constraints.maxWidth),
-                    onViewSelected: _selectView,
-                    filters: widget.filters,
-                    onOpenFilters: widget.onOpenFilters,
-                    onFiltersChanged: widget.onFiltersChanged,
-                    onClearFilters: widget.onClearFilters,
+                body,
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ?widget.areaBar,
+                      LayoutBuilder(
+                        builder: (context, constraints) => _SalesToolbar(
+                          selectedView: _effectiveView(constraints.maxWidth),
+                          onViewSelected: _selectView,
+                          filters: widget.filters,
+                          onOpenFilters: widget.onOpenFilters,
+                          onFiltersChanged: widget.onFiltersChanged,
+                          onClearFilters: widget.onClearFilters,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Expanded(child: body),
               ],
             ),
     );
