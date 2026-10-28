@@ -2127,13 +2127,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// For "Use my location" in the location sheet: null if the location
-  /// isn't available, otherwise its city name.
+  /// isn't available, otherwise its city name ('' if it can't be named).
   Future<String?> locateAndNameShopper() async {
     final location = await loadShopperLocation();
     if (location == null) return null;
-    return shopperCityLabel ??
-        await nameShopperLocation(location) ??
-        'Your current location';
+    return shopperCityLabel ?? await nameShopperLocation(location) ?? '';
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> createSalesStream() {
