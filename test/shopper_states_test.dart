@@ -95,6 +95,8 @@ Widget listApp({
   VoidCallback? onRetry,
   Future<void> Function()? onRefresh,
   DisplayPreferences? displayPreferences,
+  Widget? areaBar,
+  NearbyEmptyState? nearbyEmptyState,
 }) {
   return MaterialApp(
     home: SalesListScreen(
@@ -111,6 +113,8 @@ Widget listApp({
       onRefresh: onRefresh,
       // A fresh preference per test so a saved list/grid choice can't leak.
       displayPreferences: displayPreferences ?? DisplayPreferences(),
+      areaBar: areaBar,
+      nearbyEmptyState: nearbyEmptyState,
     ),
   );
 }
@@ -238,6 +242,97 @@ void main() {
 
     expect(find.text('No upcoming sales yet'), findsOneWidget);
     expect(find.text('Newly posted sales will appear here.'), findsOneWidget);
+  });
+
+  testWidgets('says when sales exist only farther away', (tester) async {
+    var changedArea = false;
+    var showedAll = false;
+    await tester.pumpWidget(
+      listApp(
+        hasUpcomingSales: true,
+        nearbyEmptyState: NearbyEmptyState(
+          areaLabel: 'Nashville, TN',
+          maxDistanceMiles: 50,
+          onChangeArea: () => changedArea = true,
+          onShowAllSales: () => showedAll = true,
+        ),
+      ),
+    );
+
+    expect(find.text('No sales near Nashville, TN yet'), findsOneWidget);
+    expect(find.text('No upcoming sales yet'), findsNothing);
+    await tester.tap(find.text('Change area'));
+    await tester.tap(find.text('Show all sales'));
+    expect(changedArea, isTrue);
+    expect(showedAll, isTrue);
+  });
+
+  testWidgets('area bar asks for an area until one is known', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      listApp(
+        areaBar: BrowseAreaBar(
+          areaLabel: null,
+          maxDistanceMiles: defaultShopperDistanceMiles,
+          onPressed: () => opened++,
+        ),
+      ),
+    );
+    expect(find.text('Set your area'), findsOneWidget);
+    expect(find.text('Showing sales everywhere for now.'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('sales-browse-area')));
+    expect(opened, 1);
+
+    await tester.pumpWidget(
+      listApp(
+        areaBar: BrowseAreaBar(
+          areaLabel: 'Gilbert, AZ',
+          maxDistanceMiles: 25,
+          onPressed: () {},
+        ),
+      ),
+    );
+    expect(find.text('Within 25 mi of Gilbert, AZ'), findsOneWidget);
+  });
+
+  testWidgets('area sheet returns my location and the distance', (
+    tester,
+  ) async {
+    BrowseAreaChoice? choice;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                choice = await showModalBottomSheet<BrowseAreaChoice>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => const BrowseAreaSheet(),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    // Nothing chosen yet, so there's nothing to show.
+    final apply = find.byKey(const Key('apply-browse-area'));
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+
+    await tester.tap(find.byKey(const Key('browse-use-my-location')));
+    await tester.tap(find.text('25 mi'));
+    await tester.pump();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+
+    expect(choice, isNotNull);
+    expect(choice!.area, isNull);
+    expect(choice!.maxDistanceMiles, 25);
   });
 
   testWidgets('sales list error state retries', (tester) async {

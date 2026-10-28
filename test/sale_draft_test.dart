@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:buymour2/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
 
 final _testPhotoBytes = base64Decode(
@@ -228,6 +229,14 @@ void main() {
     expect(await store.loadSalesView(), isNull);
     await store.saveSalesView(SalesViewMode.grid);
     expect(await store.loadSalesView(), SalesViewMode.grid);
+
+    expect(await store.loadBrowseArea(), isNull);
+    await store.saveBrowseArea(
+      const BrowseArea(label: 'Gilbert, AZ', center: LatLng(33.35, -111.79)),
+    );
+    expect((await store.loadBrowseArea())?.label, 'Gilbert, AZ');
+    await store.saveBrowseArea(null);
+    expect(await store.loadBrowseArea(), isNull);
 
     await store.clear();
     expect(await store.load(), isNull);
