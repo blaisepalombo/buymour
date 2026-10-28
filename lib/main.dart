@@ -2400,11 +2400,20 @@ class _HomeScreenState extends State<HomeScreen> {
               shopperFilters.withoutDistance(),
               now: now,
             ).isNotEmpty;
-        BrowseAreaBar areaBar({bool compact = false}) => BrowseAreaBar(
+        // The Map shows every sale so shoppers can pan anywhere. Distance
+        // applies there only when they picked one in Filters.
+        final mapSales =
+            shopperFilters.maxDistanceMiles == defaultShopperDistanceMiles
+            ? filterSales(
+                visibleSales,
+                shopperFilters.withoutDistance(),
+                now: now,
+              )
+            : filteredSales;
+        BrowseAreaBar areaBar() => BrowseAreaBar(
           areaLabel: searchAreaLabel,
           maxDistanceMiles: shopperFilters.maxDistanceMiles,
           onPressed: openBrowseAreaSheet,
-          compact: compact,
         );
 
         final isLoading =
@@ -2468,19 +2477,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 : null,
           ),
           MapScreen(
-            sales: filteredSales,
+            sales: mapSales,
             shopperLocation: shopperLocation,
-            areaCenter: center,
-            areaZoom: browseArea == null ? 14 : 10,
-            areaBar: areaBar(compact: true),
-            nearbyEmptyState: hasSalesFartherAway
-                ? NearbyEmptyState(
-                    areaLabel: searchAreaLabel!,
-                    maxDistanceMiles: shopperFilters.maxDistanceMiles!,
-                    onChangeArea: openBrowseAreaSheet,
-                    onShowAllSales: showAllSales,
-                  )
-                : null,
             onLocateMe: loadShopperLocation,
             hasUpcomingSales: visibleSales.isNotEmpty,
             filters: shopperFilters,
@@ -3016,10 +3014,6 @@ class MapScreen extends StatefulWidget {
     super.key,
     required this.sales,
     this.shopperLocation,
-    this.areaCenter,
-    this.areaZoom = 14,
-    this.areaBar,
-    this.nearbyEmptyState,
     this.onLocateMe,
     this.hasUpcomingSales = false,
     this.filters = const ShopperFilters(),
@@ -3032,18 +3026,7 @@ class MapScreen extends StatefulWidget {
   });
 
   final List<Sale> sales;
-
-  /// The device's location, shown as the blue dot.
   final LatLng? shopperLocation;
-
-  /// Where the map opens: the shopper's location or a city they chose.
-  /// Falls back to [shopperLocation].
-  final LatLng? areaCenter;
-  final double areaZoom;
-  final Widget? areaBar;
-
-  /// Shown instead of the usual empty message when sales exist farther away.
-  final NearbyEmptyState? nearbyEmptyState;
   final Future<LatLng?> Function()? onLocateMe;
   final bool hasUpcomingSales;
   final ShopperFilters filters;
@@ -3088,12 +3071,9 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void didUpdateWidget(covariant MapScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final center = cameraCenter;
-    final oldCenter = oldWidget.areaCenter ?? oldWidget.shopperLocation;
-    if (center != null && center != oldCenter) {
-      scheduleCameraUpdate(
-        () => moveCameraToLocation(center, zoom: widget.areaZoom),
-      );
+    if (widget.shopperLocation != null &&
+        widget.shopperLocation != oldWidget.shopperLocation) {
+      scheduleCameraUpdate(() => moveCameraToLocation(widget.shopperLocation!));
     } else {
       final oldSignature = oldWidget.sales
           .map((sale) => '${sale.latitude},${sale.longitude}')
@@ -3227,11 +3207,9 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  LatLng? get cameraCenter => widget.areaCenter ?? widget.shopperLocation;
-
-  Future<void> moveCameraToLocation(LatLng location, {double zoom = 14}) async {
+  Future<void> moveCameraToLocation(LatLng location) async {
     await mapController?.animateCamera(
-      CameraUpdate.newLatLngZoom(location, zoom),
+      CameraUpdate.newLatLngZoom(location, 14),
     );
   }
 
@@ -3286,8 +3264,8 @@ class _MapScreenState extends State<MapScreen> {
           Positioned.fill(
             child: GoogleMap(
               initialCameraPosition: CameraPosition(
-                target: cameraCenter ?? defaultCenter,
-                zoom: cameraCenter == null ? 3.5 : widget.areaZoom,
+                target: widget.shopperLocation ?? defaultCenter,
+                zoom: widget.shopperLocation == null ? 3.5 : 14,
               ),
               style: Theme.of(context).brightness == Brightness.dark
                   ? shopperDarkMapStyle
@@ -3303,11 +3281,9 @@ class _MapScreenState extends State<MapScreen> {
               onTap: (_) => _onMapTap(),
               onMapCreated: (controller) {
                 mapController = controller;
-                final location = cameraCenter;
+                final location = widget.shopperLocation;
                 if (location != null) {
-                  scheduleCameraUpdate(
-                    () => moveCameraToLocation(location, zoom: widget.areaZoom),
-                  );
+                  scheduleCameraUpdate(() => moveCameraToLocation(location));
                 } else {
                   scheduleCameraUpdate(moveCameraToSales);
                 }
@@ -3335,15 +3311,6 @@ class _MapScreenState extends State<MapScreen> {
               message: 'Connect to the internet to find current sales.',
               actionLabel: 'Try again',
               onAction: widget.onRetry,
-            )
-          else if (widget.sales.isEmpty && widget.nearbyEmptyState != null)
-            _MapStatusCard(
-              top: 72,
-              icon: Icons.travel_explore_outlined,
-              title: widget.nearbyEmptyState!.title,
-              message: widget.nearbyEmptyState!.message,
-              actionLabel: 'Show all sales',
-              onAction: widget.nearbyEmptyState!.onShowAllSales,
             )
           else if (widget.sales.isEmpty)
             _MapStatusCard(
@@ -3425,13 +3392,6 @@ class _MapScreenState extends State<MapScreen> {
                 hasSelection: selectedSale != null,
                 onToggle: () => setState(() => showPinLegend = !showPinLegend),
               ),
-            ),
-          if (widget.areaBar != null)
-            Positioned(
-              top: 12,
-              left: 68,
-              right: 68,
-              child: Center(child: widget.areaBar),
             ),
           Positioned(
             top: 12,
@@ -5349,23 +5309,19 @@ class NearbyEmptyState {
       'BuyMour is new, so check back soon or look somewhere else.';
 }
 
-/// Shows where sales are listed from and opens [BrowseAreaSheet].
+/// Shows where the sales list is centered and opens [BrowseAreaSheet].
 class BrowseAreaBar extends StatelessWidget {
   const BrowseAreaBar({
     super.key,
     required this.areaLabel,
     required this.maxDistanceMiles,
     required this.onPressed,
-    this.compact = false,
   });
 
   /// Null until BuyMour knows the shopper's location or a chosen city.
   final String? areaLabel;
   final double? maxDistanceMiles;
   final VoidCallback onPressed;
-
-  /// The floating version on the Map.
-  final bool compact;
 
   String get summary {
     final label = areaLabel;
@@ -5382,41 +5338,6 @@ class BrowseAreaBar extends StatelessWidget {
     final icon = areaLabel == null
         ? Icons.location_searching
         : Icons.place_outlined;
-    if (compact) {
-      return Material(
-        color: colors.surface,
-        elevation: 3,
-        shape: const StadiumBorder(),
-        child: InkWell(
-          key: const Key('map-browse-area'),
-          customBorder: const StadiumBorder(),
-          onTap: onPressed,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 18, color: colors.primary),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      summary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      semanticsLabel: '$summary. Change area',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
     return Material(
       color: colors.surfaceContainerLow,
       child: InkWell(
