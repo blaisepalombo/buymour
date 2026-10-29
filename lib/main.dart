@@ -2400,8 +2400,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!await ensurePostingAccount(context) || !mounted) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) =>
-            PostSalePlaceholder(onSalePosted: saveSale, initialSale: sale),
+        builder: (_) => PostSalePlaceholder(
+          onSalePosted: saveSale,
+          initialSale: sale,
+          mapCenter: shopperLocation ?? browseArea?.center,
+        ),
       ),
     );
     if (saved == true && mounted) {
@@ -2576,6 +2579,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onDraftChanged: saveDraft,
             onSaveDraftAndExit: saveDraftAndExit,
             onDiscardDraftAndExit: discardDraftAndExit,
+            mapCenter: shopperLocation ?? browseArea?.center,
           ),
         ];
 
@@ -8004,9 +8008,20 @@ class PostSalePlaceholder extends StatefulWidget {
     this.onSaveDraftAndExit,
     this.onDiscardDraftAndExit,
     this.duplicateSaleFinder,
+    this.mapCenter,
+    this.findAddressAtPin = addressForLocation,
+    this.findTypedAddress = locationForAddress,
   });
 
   final Future<void> Function(Sale, List<SelectedPhoto>) onSalePosted;
+
+  /// Where the map pin picker opens when the typed address can't be found,
+  /// usually the host's own location.
+  final LatLng? mapCenter;
+  final Future<PinAddress?> Function(double latitude, double longitude)
+  findAddressAtPin;
+  final Future<({double latitude, double longitude})?> Function(String address)
+  findTypedAddress;
   final Sale? initialSale;
   final SaleDraft? initialDraft;
   final Future<void> Function(SaleDraft? draft)? onDraftChanged;
@@ -8861,24 +8876,88 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     );
   }
 
+  /// Where the pin picker opens: the current pin, else the typed address,
+  /// else the host's location, else Rexburg.
+  Future<LatLng> mapPickerStart() async {
+    if (selectedLocation != null) return selectedLocation!;
+    final typed = addressController.text.trim();
+    if (isCompleteAddress(typed)) {
+      setState(() => searchingAddresses = true);
+      final found = await widget
+          .findTypedAddress(typed)
+          .timeout(const Duration(seconds: 6), onTimeout: () => null);
+      if (mounted) setState(() => searchingAddresses = false);
+      if (found != null) return LatLng(found.latitude, found.longitude);
+    }
+    return widget.mapCenter ?? const LatLng(43.8260, -111.7897);
+  }
+
   Future<void> pickMapLocation() async {
+    final start = await mapPickerStart();
+    if (!mounted) return;
     final location = await Navigator.of(context).push<LatLng>(
       MaterialPageRoute(
-        builder: (_) => LocationPickerScreen(
-          initialLocation: selectedLocation ?? const LatLng(43.8260, -111.7897),
-        ),
+        builder: (_) => LocationPickerScreen(initialLocation: start),
       ),
     );
-    if (location != null) {
-      setState(() {
-        selectedLocation = location;
-        locatedAddress = addressController.text.trim();
-        pinWasAutomatic = false;
-        addressLookupError = '';
-      });
-      scheduleDraftSave();
-      scheduleEarlyDuplicateCheck(immediate: true);
+    if (location == null || !mounted) return;
+    setState(() {
+      selectedLocation = location;
+      locatedAddress = addressController.text.trim();
+      pinWasAutomatic = false;
+      addressLookupError = '';
+    });
+    scheduleDraftSave();
+    scheduleEarlyDuplicateCheck(immediate: true);
+    await offerAddressAtPin(location);
+  }
+
+  /// Keeps the address and the pin in the same place. Fills in an empty
+  /// address from the pin, and asks before replacing one in another city.
+  Future<void> offerAddressAtPin(LatLng location) async {
+    final found = await widget.findAddressAtPin(
+      location.latitude,
+      location.longitude,
+    );
+    if (found == null || !mounted || selectedLocation != location) return;
+    final typed = addressController.text.trim();
+    if (typed.isNotEmpty) {
+      if (addressIsInCity(typed, found.city)) return;
+      final useFound = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Update the address?'),
+          content: Text(
+            'The pin is at ${found.address}, but the address says $typed. '
+            'Shoppers get directions to the pin.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Keep my address'),
+            ),
+            FilledButton(
+              key: const Key('use-pin-address'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Use pin address'),
+            ),
+          ],
+        ),
+      );
+      if (useFound != true || !mounted) return;
     }
+    applyingSuggestedAddress = true;
+    addressController.value = TextEditingValue(
+      text: found.address,
+      selection: TextSelection.collapsed(offset: found.address.length),
+    );
+    applyingSuggestedAddress = false;
+    setState(() {
+      locatedAddress = found.address;
+      addressSuggestions = const [];
+    });
+    scheduleDraftSave();
+    scheduleEarlyDuplicateCheck(immediate: true);
   }
 
   String? validationMessageForStep(int step) {
