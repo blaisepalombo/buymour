@@ -13,15 +13,26 @@ function Read-PlainTextSecret([string] $Prompt) {
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $keystorePath = Join-Path $env:USERPROFILE 'OneDrive\Documents\BuyMour\Signing\buymour-upload.jks'
+$pubspecPath = Join-Path $repositoryRoot 'pubspec.yaml'
+$originalPubspec = $null
+$uploaded = $false
 
 try {
     Set-Location $repositoryRoot
 
-    $versionLine = Select-String -Path 'pubspec.yaml' -Pattern '^version:\s*(\S+)\+(\d+)' | Select-Object -First 1
-    if (-not $versionLine) {
+    # Android only installs a build over one with a lower build number, so
+    # every beta takes the next one. Put back if the build or upload fails.
+    $originalPubspec = [IO.File]::ReadAllText($pubspecPath)
+    $versionMatch = [regex]::Match($originalPubspec, '(?m)^version:\s*(\S+)\+(\d+)')
+    if (-not $versionMatch.Success) {
         throw 'Could not read the version from pubspec.yaml.'
     }
-    $betaLabel = "$($versionLine.Matches[0].Groups[1].Value) ($($versionLine.Matches[0].Groups[2].Value))"
+    $versionName = $versionMatch.Groups[1].Value
+    $buildNumber = [int]$versionMatch.Groups[2].Value + 1
+    $bumpedPubspec = $originalPubspec.Remove($versionMatch.Index, $versionMatch.Length).Insert(
+        $versionMatch.Index, "version: $versionName+$buildNumber")
+    [IO.File]::WriteAllText($pubspecPath, $bumpedPubspec, (New-Object Text.UTF8Encoding $false))
+    $betaLabel = "$versionName ($buildNumber)"
     $releaseNotes = "BuyMour beta ${betaLabel}: sales near you (50 mi by default, change it in Filters), pick any city or ZIP to browse, and the map pin now matches the sale address. Please try setting your location, posting a sale, and the map."
 
     if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_MAPS_API_KEY)) {
@@ -65,14 +76,19 @@ try {
         throw 'Firebase App Distribution upload failed.'
     }
 
+    $uploaded = $true
     Write-Host ''
     Write-Host "SUCCESS: BuyMour beta ${betaLabel} is signed and uploaded." -ForegroundColor Green
+    Write-Host "pubspec.yaml now says build $buildNumber. Commit it so the next beta goes higher."
 }
 catch {
     Write-Host ''
     Write-Host "FAILED: $($_.Exception.Message)" -ForegroundColor Red
 }
 finally {
+    if (-not $uploaded -and $null -ne $originalPubspec) {
+        [IO.File]::WriteAllText($pubspecPath, $originalPubspec, (New-Object Text.UTF8Encoding $false))
+    }
     Remove-Item Env:BUYMOUR_ANDROID_KEYSTORE -ErrorAction SilentlyContinue
     Remove-Item Env:BUYMOUR_ANDROID_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:BUYMOUR_ANDROID_KEY_ALIAS -ErrorAction SilentlyContinue
