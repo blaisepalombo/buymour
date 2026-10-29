@@ -278,6 +278,31 @@ void main() {
       expect(formatCityLabel('  ', 'Idaho'), isNull);
     });
 
+    test('pin addresses read like a typed address', () {
+      expect(
+        formatStreetAddress(
+          street: '50 W Main St',
+          city: 'Rexburg',
+          state: 'Idaho',
+          postalCode: '83440',
+        ),
+        '50 W Main St, Rexburg, ID 83440',
+      );
+      expect(
+        formatStreetAddress(street: '50 W Main St', state: 'ID'),
+        '50 W Main St, ID',
+      );
+      expect(formatStreetAddress(street: ' ', city: 'Rexburg'), isNull);
+    });
+
+    test('a typed address in another city than the pin is caught', () {
+      const typed = '1200 Ocean Ave, Santa Monica, CA 90401';
+      expect(addressIsInCity(typed, 'Rexburg'), isFalse);
+      expect(addressIsInCity(typed, 'Santa Monica'), isTrue);
+      expect(addressIsInCity(typed, 'santa monica'), isTrue);
+      expect(addressIsInCity(typed, null), isTrue);
+    });
+
     test('browse areas round-trip and drop the country', () {
       const area = BrowseArea(
         label: 'Gilbert, AZ',
