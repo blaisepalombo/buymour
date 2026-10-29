@@ -22,7 +22,7 @@ try {
         throw 'Could not read the version from pubspec.yaml.'
     }
     $betaLabel = "$($versionLine.Matches[0].Groups[1].Value) ($($versionLine.Matches[0].Groups[2].Value))"
-    $releaseNotes = "BuyMour beta ${betaLabel}: spam protection (App Check) and the latest fixes. Please try signing in, posting a sale, the map, and pulling down on Sales to refresh."
+    $releaseNotes = "BuyMour beta ${betaLabel}: sales near you (50 mi by default, change it in Filters), pick any city or ZIP to browse, and the map pin now matches the sale address. Please try setting your location, posting a sale, and the map."
 
     if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_MAPS_API_KEY)) {
         $env:BUYMOUR_ANDROID_MAPS_API_KEY = Read-PlainTextSecret 'Enter the Android Maps API key'
