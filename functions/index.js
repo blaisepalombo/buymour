@@ -1,11 +1,12 @@
 import { initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { logger } from 'firebase-functions';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret } from 'firebase-functions/params';
 
+import { cities, fetchPermitFeatures, permitSales } from './city-permits.js';
 import { findOrphanPhotos, parsePhotoPath } from './photo-cleanup.js';
 import { buildReportEmail } from './report-email.js';
 
@@ -99,5 +100,63 @@ export const deleteOrphanPhotos = onSchedule(
       checked: files.length,
       deleted,
     });
+  },
+);
+
+// Once a day, copies the garage sale permits that McKinney and Arlington
+// publish into sales, and ends imported sales whose permit has disappeared.
+// Merging keeps anything set by hand, like `hidden` or `source.postUrl`.
+export const importCityPermits = onSchedule(
+  { schedule: 'every day 04:00', timeZone: 'America/Chicago', retryCount: 0 },
+  async () => {
+    const db = getFirestore();
+    const now = new Date();
+    for (const cityKey of Object.keys(cities)) {
+      let sales;
+      try {
+        const features = await fetchPermitFeatures(cities[cityKey], now);
+        sales = permitSales(cityKey, features, now);
+      } catch (error) {
+        logger.error('Could not fetch city permits', { cityKey, error: String(error) });
+        continue;
+      }
+
+      const refs = sales.map(({ id }) => db.collection('sales').doc(id));
+      const existing = refs.length > 0 ? await db.getAll(...refs) : [];
+      const writes = sales.map(({ data }, index) => (batch) =>
+        batch.set(
+          refs[index],
+          existing[index].exists
+            ? data
+            : { ...data, createdAt: FieldValue.serverTimestamp() },
+          { merge: true },
+        ),
+      );
+
+      const importedIds = new Set(sales.map(({ id }) => id));
+      const active = await db
+        .collection('sales')
+        .where('source.city', '==', cityKey)
+        .where('status', '==', 'active')
+        .get();
+      let ended = 0;
+      for (const doc of active.docs) {
+        if (importedIds.has(doc.id) || doc.data().endsAt.toDate() <= now) continue;
+        writes.push((batch) => batch.update(doc.ref, { status: 'ended' }));
+        ended++;
+      }
+
+      for (let start = 0; start < writes.length; start += 400) {
+        const batch = db.batch();
+        for (const write of writes.slice(start, start + 400)) write(batch);
+        await batch.commit();
+      }
+      logger.info('City permits imported', {
+        cityKey,
+        imported: sales.length,
+        added: existing.filter((snapshot) => !snapshot.exists).length,
+        ended,
+      });
+    }
   },
 );
