@@ -524,6 +524,7 @@ class Sale {
     this.schedule = const [],
     this.organizerName,
     this.hidden = false,
+    this.source,
   });
 
   final String? id;
@@ -552,11 +553,21 @@ class Sale {
   /// disappear for shoppers; the owner still sees them in My sales.
   final bool hidden;
 
+  /// Where BuyMour found the sale when no host posted it, like a city's
+  /// garage sale permits. Null for sales hosts post themselves.
+  final SaleSource? source;
+
   List<SaleDayHours> get effectiveSchedule {
     if (schedule.isNotEmpty) return schedule;
     if (startsAt == null || endsAt == null) return const [];
     return [SaleDayHours(startsAt: startsAt!, endsAt: endsAt!)];
   }
+
+  /// The schedule to show shoppers. Empty when the hours aren't known, so
+  /// screens show [time] ("Nov 6–Nov 7 · Hours not listed") instead of the
+  /// all-day window the sale is stored with.
+  List<SaleDayHours> get shownSchedule =>
+      source?.hoursListed == false ? const [] : effectiveSchedule;
 
   bool get hasLocation => latitude != null && longitude != null;
 
@@ -624,6 +635,7 @@ class Sale {
       schedule: schedule,
       organizerName: data['organizerName'] as String?,
       hidden: data['hidden'] == true,
+      source: SaleSource.fromMap(data['source']),
     );
   }
 
@@ -657,6 +669,61 @@ class Sale {
     if (includeCreatedAt) data['createdAt'] = FieldValue.serverTimestamp();
     if (organizerName != null) data['organizerName'] = organizerName;
     return data;
+  }
+}
+
+/// Soonest first. On the same day, sales with photos come before sales
+/// without, so imported permit sales don't crowd out hosts' own posts.
+int compareSalesForShoppers(Sale a, Sale b) {
+  final aStart = a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+  final bStart = b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+  final byDay = dateOnly(aStart).compareTo(dateOnly(bStart));
+  if (byDay != 0) return byDay;
+  final aHasPhotos = a.photoUrls.isNotEmpty;
+  if (aHasPhotos != b.photoUrls.isNotEmpty) return aHasPhotos ? -1 : 1;
+  return aStart.compareTo(bStart);
+}
+
+/// A sale BuyMour copied from public records (functions/city-permits.js)
+/// instead of one a host posted.
+class SaleSource {
+  const SaleSource({
+    required this.name,
+    this.permit = '',
+    this.items = const [],
+    this.postUrl,
+    this.hoursListed = true,
+  });
+
+  /// Who published it, like "City of McKinney".
+  final String name;
+  final String permit;
+
+  /// What the permit says is for sale, like "Kitchen" or "Toys".
+  final List<String> items;
+
+  /// The host's own post about the sale, added by hand when one is found.
+  final String? postUrl;
+
+  /// False when the permit gave dates but no hours.
+  final bool hoursListed;
+
+  static SaleSource? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    final name = raw['name'];
+    if (name is! String || name.trim().isEmpty) return null;
+    final postUrl = raw['postUrl'];
+    return SaleSource(
+      name: name.trim(),
+      permit: raw['permit'] is String ? raw['permit'] as String : '',
+      items: raw['items'] is List
+          ? (raw['items'] as List).whereType<String>().toList()
+          : const [],
+      postUrl: postUrl is String && Uri.tryParse(postUrl)?.hasScheme == true
+          ? postUrl
+          : null,
+      hoursListed: raw['hoursListed'] != false,
+    );
   }
 }
 
@@ -2447,11 +2514,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final visibleSales = allSales
             .where((sale) => sale.isVisibleAt(now))
             .toList();
-        visibleSales.sort((a, b) {
-          final aStart = a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-          final bStart = b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-          return aStart.compareTo(bStart);
-        });
+        visibleSales.sort(compareSalesForShoppers);
         final center = searchCenter;
         final filteredSales = filterSales(
           visibleSales,
@@ -2508,8 +2571,15 @@ class _HomeScreenState extends State<HomeScreen> {
               snapshot.hasData && snapshot.data!.metadata.hasPendingWrites,
         );
         final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+        // Imported sales have no owner, so a signed-out shopper (no uid)
+        // must not match them.
         final ownSales =
-            allSales.where((sale) => sale.ownerId == currentUserId).toList()
+            allSales
+                .where(
+                  (sale) =>
+                      currentUserId != null && sale.ownerId == currentUserId,
+                )
+                .toList()
               ..sort((a, b) {
                 final aStart =
                     a.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -4205,17 +4275,21 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
                         width: 82,
                         height: 82,
                         child: sale.photoUrls.isEmpty
-                            ? ColoredBox(
-                                color: saleTypeTintColor(
-                                  Theme.of(context).colorScheme,
-                                  sale.type,
-                                ),
-                                child: Icon(
-                                  Icons.sell,
-                                  color: mapMarkerColorForSaleType(sale.type),
-                                  size: 34,
-                                ),
-                              )
+                            ? sale.source == null
+                                  ? ColoredBox(
+                                      color: saleTypeTintColor(
+                                        Theme.of(context).colorScheme,
+                                        sale.type,
+                                      ),
+                                      child: Icon(
+                                        Icons.sell,
+                                        color: mapMarkerColorForSaleType(
+                                          sale.type,
+                                        ),
+                                        size: 34,
+                                      ),
+                                    )
+                                  : SaleNoPhotoArt(sale: sale)
                             : Image.network(
                                 sale.photoUrls.first,
                                 key: const Key('map-sale-featured-photo'),
@@ -4255,7 +4329,7 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
                           SaleTypeLabel(saleType: sale.type),
                           const SizedBox(height: 3),
                           DailyScheduleView(
-                            schedule: sale.effectiveSchedule,
+                            schedule: sale.shownSchedule,
                             fallbackText: sale.time,
                             showIcon: false,
                             compact: true,
@@ -6353,7 +6427,7 @@ class MyListingCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             DailyScheduleView(
-              schedule: sale.effectiveSchedule,
+              schedule: sale.shownSchedule,
               fallbackText: sale.time,
               showIcon: false,
               compact: true,
@@ -6636,8 +6710,10 @@ class _SaleCardDetails extends StatelessWidget {
           ),
           Text(
             formatSaleCardScheduleLine(
-              sale.effectiveSchedule,
-              fallbackText: sale.time,
+              sale.shownSchedule,
+              // Cards are narrow: "Oct 29–30 · Hours not listed" shows as
+              // "Oct 29–30", and the sale page spells out the rest.
+              fallbackText: sale.time.split(' · ').first,
             ),
             key: Key('sale-card-schedule-${sale.id}'),
             maxLines: 1,
@@ -6664,6 +6740,142 @@ class _SaleCardDetails extends StatelessWidget {
   }
 }
 
+const _saleItemIcons = <String, IconData>{
+  'Kids': Icons.child_friendly_outlined,
+  'Toys': Icons.toys_outlined,
+  'Clothing': Icons.checkroom_outlined,
+  'Furniture': Icons.chair_outlined,
+  'Kitchen': Icons.restaurant_outlined,
+  'Appliances': Icons.microwave_outlined,
+  'Electronics': Icons.devices_outlined,
+  'Decor': Icons.filter_frames_outlined,
+  'Bedding': Icons.bed_outlined,
+  'Books': Icons.menu_book_outlined,
+  'Tools': Icons.handyman_outlined,
+  'Sports': Icons.sports_baseball_outlined,
+  'Fitness': Icons.fitness_center_outlined,
+  'Antiques': Icons.hourglass_empty,
+  'Purses': Icons.shopping_bag_outlined,
+  'Crafts': Icons.palette_outlined,
+  'Music': Icons.music_note_outlined,
+  'Movies': Icons.movie_outlined,
+  'Household': Icons.home_outlined,
+};
+
+/// What stands in for photos on a sale without any: drawings of the items a
+/// city permit lists, or else the sale type's symbol.
+class SaleNoPhotoArt extends StatelessWidget {
+  const SaleNoPhotoArt({super.key, required this.sale, this.symbolSize = 38});
+
+  final Sale sale;
+  final double symbolSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = saleTypeTintColor(Theme.of(context).colorScheme, sale.type);
+    final ink = mapMarkerColorForSaleType(sale.type);
+    final items = sale.source?.items ?? const <String>[];
+    if (items.isEmpty) {
+      return ColoredBox(
+        color: tint,
+        child: Center(
+          child: SaleTypeSymbol(
+            saleType: sale.type,
+            color: ink,
+            size: symbolSize,
+          ),
+        ),
+      );
+    }
+    return Semantics(
+      label: 'No photos. Items on the permit: ${items.join(', ')}',
+      excludeSemantics: true,
+      child: ColoredBox(
+        color: tint,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final roomy = constraints.maxWidth >= 150;
+            final shown = items.take(roomy ? 6 : 4).toList();
+            // One or two items sit side by side in the middle instead of
+            // in the corner of an empty grid.
+            final columns = math.min(shown.length, roomy ? 3 : 2);
+            final rows = (shown.length / columns).ceil();
+            final padding = roomy ? 14.0 : 8.0;
+            final cellWidth = (constraints.maxWidth - padding * 2) / columns;
+            final cellHeight = math.min(
+              cellWidth,
+              (constraints.maxHeight - padding * 2) / rows,
+            );
+            return Padding(
+              padding: EdgeInsets.all(padding),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var row = 0; row < rows; row++)
+                    SizedBox(
+                      height: cellHeight,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          for (final item
+                              in shown.skip(row * columns).take(columns))
+                            SizedBox(
+                              width: cellWidth,
+                              child: _SaleItemDrawing(
+                                item: item,
+                                color: ink,
+                                showLabel: roomy,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _SaleItemDrawing extends StatelessWidget {
+  const _SaleItemDrawing({
+    required this.item,
+    required this.color,
+    required this.showLabel,
+  });
+
+  final String item;
+  final Color color;
+  final bool showLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(_saleItemIcons[item] ?? Icons.sell_outlined, color: color),
+          if (showLabel) ...[
+            const SizedBox(height: 2),
+            Text(
+              item,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _SaleCardFeaturedPhoto extends StatelessWidget {
   const _SaleCardFeaturedPhoto({super.key, required this.sale});
 
@@ -6681,19 +6893,7 @@ class _SaleCardFeaturedPhoto extends StatelessWidget {
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       ),
       child: photo == null
-          ? ColoredBox(
-              color: saleTypeTintColor(
-                Theme.of(context).colorScheme,
-                sale.type,
-              ),
-              child: Center(
-                child: SaleTypeSymbol(
-                  saleType: sale.type,
-                  color: mapMarkerColorForSaleType(sale.type),
-                  size: 38,
-                ),
-              ),
-            )
+          ? SaleNoPhotoArt(sale: sale)
           : Image.network(
               photo,
               width: double.infinity,
@@ -6768,19 +6968,7 @@ class _SaleCardPhotoCarouselState extends State<_SaleCardPhotoCarousel> {
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       ),
       child: photos.isEmpty
-          ? ColoredBox(
-              color: saleTypeTintColor(
-                Theme.of(context).colorScheme,
-                widget.sale.type,
-              ),
-              child: Center(
-                child: SaleTypeSymbol(
-                  saleType: widget.sale.type,
-                  color: mapMarkerColorForSaleType(widget.sale.type),
-                  size: 38,
-                ),
-              ),
-            )
+          ? SaleNoPhotoArt(sale: widget.sale)
           : Stack(
               fit: StackFit.expand,
               children: [
@@ -6965,10 +7153,7 @@ List<Widget> saleDetailsSections(
       style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
     ),
     const SizedBox(height: 18),
-    DailyScheduleView(
-      schedule: sale.effectiveSchedule,
-      fallbackText: sale.time,
-    ),
+    DailyScheduleView(schedule: sale.shownSchedule, fallbackText: sale.time),
     const SizedBox(height: 12),
     DetailRow(icon: Icons.location_on_outlined, text: sale.displayAddress),
     const SizedBox(height: 12),
@@ -6984,6 +7169,13 @@ List<Widget> saleDetailsSections(
       DetailRow(
         icon: Icons.person_outline,
         text: 'Posted by ${sale.organizerName}',
+      ),
+    ],
+    if (sale.source case final source?) ...[
+      const SizedBox(height: 12),
+      DetailRow(
+        icon: Icons.account_balance_outlined,
+        text: 'From ${source.name} garage sale permits',
       ),
     ],
     const SizedBox(height: 20),
@@ -7022,6 +7214,28 @@ List<Widget> saleDetailsSections(
       label: const Text('Get directions'),
       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
     ),
+    if (sale.source?.postUrl case final postUrl?) ...[
+      const SizedBox(height: 10),
+      OutlinedButton.icon(
+        key: const Key('open-host-post'),
+        onPressed: () =>
+            launchUrl(Uri.parse(postUrl), mode: LaunchMode.externalApplication),
+        icon: const Icon(Icons.open_in_new),
+        label: const Text("See the host's post and photos"),
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+      ),
+    ],
+    if (sale.source case final source?) ...[
+      const SizedBox(height: 18),
+      Center(
+        child: TextButton.icon(
+          key: const Key('claim-permit-sale'),
+          onPressed: () => claimPermitSale(context, sale, source),
+          icon: const Icon(Icons.home_outlined),
+          label: const Text('Is this your sale?'),
+        ),
+      ),
+    ],
     if (sale.id != null &&
         sale.ownerId != AccountController.instance.user?.uid) ...[
       const SizedBox(height: 18),
@@ -7040,6 +7254,37 @@ List<Widget> saleDetailsSections(
       ),
     ],
   ];
+}
+
+/// Opens an email to BuyMour so a host can take over, add photos to, or
+/// remove a sale copied from their permit.
+Future<void> claimPermitSale(
+  BuildContext context,
+  Sale sale,
+  SaleSource source,
+) async {
+  final subject = 'This is my sale (permit ${source.permit})';
+  final body =
+      'Hi BuyMour,\n\nThe sale at ${sale.displayAddress} is mine. '
+      'Please (choose one): let me add photos and edit it / take it down.'
+      '\n\nPermit: ${source.permit} (${source.name})';
+  // Encoded by hand: Uri's queryParameters turns spaces into "+", which
+  // some mail apps show as-is.
+  final uri = Uri.parse(
+    'mailto:beta@buymour.com?subject=${Uri.encodeComponent(subject)}'
+    '&body=${Uri.encodeComponent(body)}',
+  );
+  final launched = await launchUrl(uri);
+  if (!launched && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Email beta@buymour.com with permit ${source.permit} to add photos '
+          'or take this sale down.',
+        ),
+      ),
+    );
+  }
 }
 
 Future<bool> reportSale(Sale sale, ReportReason reason, String note) {
