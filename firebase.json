@@ -55,6 +55,10 @@
       "site": "buymour",
       "public": "landing",
       "cleanUrls": true,
+      "redirects": [
+        { "source": "/rexburg", "destination": "/", "type": 301 },
+        { "source": "/idaho-falls", "destination": "/", "type": 301 }
+      ],
       "headers": [
         {
           "source": "**/*.@(jpg|svg|css)",
