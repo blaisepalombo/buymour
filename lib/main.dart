@@ -8373,10 +8373,20 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         query,
         countries: const ['US'],
         newSessionToken: startNewPlacesSession,
-        locationBias: const places.LatLngBounds(
-          southwest: places.LatLng(lat: 42.0, lng: -114.5),
-          northeast: places.LatLng(lat: 45.5, lng: -109.0),
-        ),
+        // Favor addresses near the host, about 35 miles each way.
+        locationBias: switch (widget.mapCenter) {
+          final center? => places.LatLngBounds(
+            southwest: places.LatLng(
+              lat: center.latitude - 0.5,
+              lng: center.longitude - 0.6,
+            ),
+            northeast: places.LatLng(
+              lat: center.latitude + 0.5,
+              lng: center.longitude + 0.6,
+            ),
+          ),
+          null => null,
+        },
       );
       if (!mounted || generation != addressSearchGeneration) return;
       startNewPlacesSession = false;
@@ -8877,8 +8887,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   /// Where the pin picker opens: the current pin, else the typed address,
-  /// else the host's location, else Rexburg.
-  Future<LatLng> mapPickerStart() async {
+  /// else the host's location. Null when none of those are known.
+  Future<LatLng?> mapPickerStart() async {
     if (selectedLocation != null) return selectedLocation!;
     final typed = addressController.text.trim();
     if (isCompleteAddress(typed)) {
@@ -8889,7 +8899,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       if (mounted) setState(() => searchingAddresses = false);
       if (found != null) return LatLng(found.latitude, found.longitude);
     }
-    return widget.mapCenter ?? const LatLng(43.8260, -111.7897);
+    return widget.mapCenter;
   }
 
   Future<void> pickMapLocation() async {
@@ -10741,16 +10751,20 @@ class _ReviewPhotoGalleryState extends State<ReviewPhotoGallery> {
 }
 
 class LocationPickerScreen extends StatefulWidget {
-  const LocationPickerScreen({super.key, required this.initialLocation});
+  const LocationPickerScreen({super.key, this.initialLocation});
 
-  final LatLng initialLocation;
+  /// Where the pin starts. Without one, the map shows the whole US and the
+  /// pin waits for a tap.
+  final LatLng? initialLocation;
 
   @override
   State<LocationPickerScreen> createState() => _LocationPickerScreenState();
 }
 
 class _LocationPickerScreenState extends State<LocationPickerScreen> {
-  late LatLng selectedLocation;
+  static const _wholeUs = LatLng(39.8283, -98.5795);
+
+  late LatLng? selectedLocation;
 
   @override
   void initState() {
@@ -10772,16 +10786,17 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
           Positioned.fill(
             child: GoogleMap(
               initialCameraPosition: CameraPosition(
-                target: selectedLocation,
-                zoom: 14,
+                target: widget.initialLocation ?? _wholeUs,
+                zoom: widget.initialLocation == null ? 3.5 : 14,
               ),
               onTap: (location) => setState(() => selectedLocation = location),
               markers: {
-                Marker(
-                  markerId: const MarkerId('selected-sale-location'),
-                  position: selectedLocation,
-                  icon: BitmapDescriptor.defaultMarkerWithHue(145),
-                ),
+                if (selectedLocation case final location?)
+                  Marker(
+                    markerId: const MarkerId('selected-sale-location'),
+                    position: location,
+                    icon: BitmapDescriptor.defaultMarkerWithHue(145),
+                  ),
               },
               mapToolbarEnabled: false,
               zoomControlsEnabled: false,
@@ -10792,9 +10807,15 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
             right: 18,
             bottom: 24,
             child: FilledButton.icon(
-              onPressed: () => Navigator.pop(context, selectedLocation),
+              onPressed: selectedLocation == null
+                  ? null
+                  : () => Navigator.pop(context, selectedLocation),
               icon: const Icon(Icons.check),
-              label: const Text('Use this location'),
+              label: Text(
+                selectedLocation == null
+                    ? 'Tap the map to place the pin'
+                    : 'Use this location',
+              ),
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(54),
               ),
