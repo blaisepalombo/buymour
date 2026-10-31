@@ -591,6 +591,10 @@ class FirebaseAccountBackend implements AccountBackend {
     } catch (error) {
       debugPrint('Could not delete every sale photo: $error');
     }
+    final saves = await _profile(user.uid).collection('savedSales').get();
+    for (final save in saves.docs) {
+      await save.reference.delete();
+    }
     await _profile(user.uid).delete();
     await user.delete();
     await _signOutOfGoogle();
