@@ -565,3 +565,29 @@ test('only BuyMour can hide a sale, and owners cannot unhide it', async () => {
   await seedSale();
   await assertFails(updateDoc(doc(db, 'sales', 'sale-1'), { hidden: true }));
 });
+
+test('shoppers, even guests, can save sales privately', async () => {
+  await seedSale();
+  const shopper = anonymousFirestore('shopper-1');
+  const save = (db, uid, saleId, data = { savedAt: serverTimestamp() }) =>
+    setDoc(doc(db, 'users', uid, 'savedSales', saleId), data);
+
+  await assertSucceeds(save(shopper, 'shopper-1', 'sale-1'));
+  // Saving again, as when saves move to a new account, is fine.
+  await assertSucceeds(save(shopper, 'shopper-1', 'sale-1'));
+  await assertSucceeds(getDoc(doc(shopper, 'users', 'shopper-1', 'savedSales', 'sale-1')));
+
+  // Nobody else can read, write, or delete someone's saves.
+  const other = anonymousFirestore('shopper-2');
+  await assertFails(getDoc(doc(other, 'users', 'shopper-1', 'savedSales', 'sale-1')));
+  await assertFails(save(other, 'shopper-1', 'sale-1'));
+  await assertFails(deleteDoc(doc(other, 'users', 'shopper-1', 'savedSales', 'sale-1')));
+  await assertFails(save(testEnvironment.unauthenticatedContext().firestore(), 'shopper-1', 'sale-1'));
+
+  // Only a server timestamp, and only for sales that exist.
+  await assertFails(save(shopper, 'shopper-1', 'sale-1', { savedAt: serverTimestamp(), note: 'x' }));
+  await assertFails(save(shopper, 'shopper-1', 'sale-1', { savedAt: Timestamp.fromDate(new Date('2020-01-01')) }));
+  await assertFails(save(shopper, 'shopper-1', 'missing-sale'));
+
+  await assertSucceeds(deleteDoc(doc(shopper, 'users', 'shopper-1', 'savedSales', 'sale-1')));
+});

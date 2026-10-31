@@ -246,6 +246,20 @@ service cloud.firestore {
       allow update: if request.auth != null
         && request.auth.uid == userId
         && validProfileWrite(resource.data, request.resource.data);
+
+      // Sales a shopper saved (lib/saved_sales.dart). Private to them; guests
+      // can save too, since everyone browses as an anonymous user.
+      match /savedSales/{saleId} {
+        allow read, delete: if request.auth != null
+          && request.auth.uid == userId;
+
+        // Saving again (moving saves to a new account) just rewrites it.
+        allow create, update: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['savedAt'])
+          && request.resource.data.savedAt == request.time
+          && exists(/databases/$(database)/documents/sales/$(saleId));
+      }
     }
 
     // Shoppers report sales. Reports are private: only the Firebase console

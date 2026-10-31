@@ -30,6 +30,7 @@ import 'garage_intro.dart';
 import 'motion.dart';
 import 'place_names.dart';
 import 'reports.dart';
+import 'saved_sales.dart';
 import 'web_image_drop_bridge.dart';
 
 const buymourPlacesApiKey = String.fromEnvironment('BUYMOUR_PLACES_API_KEY');
@@ -135,6 +136,15 @@ Future<void> main() async {
     await FirebaseAuth.instance.signInAnonymously();
   }
   await AccountController.instance.start();
+  final accounts = AccountController.instance;
+  // The account offer on a guest's first save shows once per device.
+  SavedSales.instance
+    ..guestNudgeShown = draftBox.get('saveNudgeShown') == true
+    ..onGuestNudgeShown = (() {
+      unawaited(draftBox.put('saveNudgeShown', true));
+    })
+    ..follow(accounts.user);
+  accounts.addListener(() => SavedSales.instance.follow(accounts.user));
   await DirectionsPreferences.instance.initialize(
     appStore,
     FirebaseAuth.instance.currentUser!.uid,
@@ -1943,15 +1953,17 @@ class _HomeScreenState extends State<HomeScreen> {
     salesStream = createSalesStream();
     loadSavedState();
     AccountController.instance.addListener(onAccountChanged);
+    SavedSales.instance.addListener(onAccountChanged);
   }
 
   @override
   void dispose() {
     AccountController.instance.removeListener(onAccountChanged);
+    SavedSales.instance.removeListener(onAccountChanged);
     super.dispose();
   }
 
-  // My sales follows whoever is signed in.
+  // My sales follows whoever is signed in, and what they've saved.
   void onAccountChanged() {
     if (mounted) setState(() {});
   }
@@ -2001,6 +2013,19 @@ class _HomeScreenState extends State<HomeScreen> {
     final location = await loadShopperLocation();
     if (location != null || !mounted) return;
     await openBrowseAreaSheet(askingWhereShopperIs: true);
+  }
+
+  /// From the "Where are you shopping?" message on Sales.
+  Future<void> useMyLocation() async {
+    final location = await loadShopperLocation();
+    if (location != null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Allow location access, or enter a city or ZIP code instead.',
+        ),
+      ),
+    );
   }
 
   Future<void> openBrowseAreaSheet({bool askingWhereShopperIs = false}) async {
@@ -2587,10 +2612,30 @@ class _HomeScreenState extends State<HomeScreen> {
                     b.startsAt ?? DateTime.fromMillisecondsSinceEpoch(0);
                 return bStart.compareTo(aStart);
               });
+        // Only upcoming saved sales; saves of deleted or ended sales simply
+        // have nothing to show. The Sales filters apply, except distance.
+        final savedIds = SavedSales.instance.ids;
+        final upcomingSaved = visibleSales
+            .where((sale) => savedIds.contains(sale.id))
+            .toList();
+        final savedFilters = shopperFilters.withoutDistance();
+        final savedSales = filterSales(upcomingSaved, savedFilters, now: now);
+
+        // Without a location there's nothing to measure distance from, so
+        // Sales asks where the shopper is instead of listing sales from
+        // everywhere (unless they chose any distance).
+        final needsLocation =
+            center == null && shopperFilters.maxDistanceMiles != null;
 
         final pages = [
           SalesListScreen(
-            sales: filteredSales,
+            sales: needsLocation ? const [] : filteredSales,
+            locationNeeded: needsLocation
+                ? LocationNeededState(
+                    onUseMyLocation: useMyLocation,
+                    onEnterLocation: openBrowseAreaSheet,
+                  )
+                : null,
             hasUpcomingSales: visibleSales.isNotEmpty,
             filters: shopperFilters,
             onOpenFilters: () => openShopperFilters(visibleSales),
@@ -2641,6 +2686,15 @@ class _HomeScreenState extends State<HomeScreen> {
             draft: saleDraft,
             onOpenDraft: startPosting,
             onDiscardDraft: discardDraft,
+            savedSales: savedSales,
+            hasSavedSales: upcomingSaved.isNotEmpty,
+            // Saved ignores distance, so it isn't counted either.
+            savedFilterCount: shopperFilters
+                .withDistance(defaultShopperDistanceMiles)
+                .activeCount,
+            onOpenSavedFilters: () =>
+                openShopperFilters(visibleSales, showDistance: false),
+            onClearSavedFilters: clearShopperFilters,
           ),
           PostSalePlaceholder(
             key: postSaleKey,
@@ -4257,6 +4311,26 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
       mainAxisSize: MainAxisSize.min,
       children: [
         _SheetHandle(onTap: _expandFully, height: _handleHeight),
+        Stack(
+          children: [
+            _buildPreviewHeader(sale),
+            if (sale.id case final saleId?)
+              Positioned(
+                right: 0,
+                top: 0,
+                bottom: 12,
+                child: Center(child: SaveSaleButton(saleId: saleId)),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPreviewHeader(Sale sale) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
         KeyedSubtree(
           key: ValueKey('map-sale-sheet-header-${sale.id ?? sale.title}'),
           child: Semantics(
@@ -4265,7 +4339,7 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
             child: InkWell(
               onTap: _expandFully,
               child: Padding(
-                // Leaves room on the right for the close button.
+                // Leaves room on the right for the save button.
                 padding: const EdgeInsets.fromLTRB(12, 0, 48, 12),
                 child: Row(
                   children: [
@@ -4367,6 +4441,9 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
             automaticallyImplyLeading: false,
             leading: BackButton(onPressed: _collapse),
             title: const SizedBox.shrink(),
+            actions: [
+              if (sale.id case final saleId?) SaveSaleButton(saleId: saleId),
+            ],
           ),
         ),
         Expanded(
@@ -4860,12 +4937,19 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      // No "Any date" chip: picking nothing means any day,
+                      // and tapping the chosen day again clears it.
                       for (final option in SaleDateFilter.values)
-                        ChoiceChip(
-                          label: Text(saleDateFilterLabel(option)),
-                          selected: date == option,
-                          onSelected: (_) => setState(() => date = option),
-                        ),
+                        if (option != SaleDateFilter.any)
+                          ChoiceChip(
+                            key: Key('date-filter-${option.name}'),
+                            label: Text(saleDateFilterLabel(option)),
+                            selected: date == option,
+                            onSelected: (selected) => setState(
+                              () =>
+                                  date = selected ? option : SaleDateFilter.any,
+                            ),
+                          ),
                     ],
                   ),
                   if (widget.saleTypes.isNotEmpty) ...[
@@ -4976,6 +5060,7 @@ class SalesListScreen extends StatefulWidget {
     this.displayPreferences,
     this.areaBar,
     this.nearbyEmptyState,
+    this.locationNeeded,
   });
 
   final List<Sale> sales;
@@ -4986,6 +5071,9 @@ class SalesListScreen extends StatefulWidget {
 
   /// Shown instead of the usual empty message when sales exist farther away.
   final NearbyEmptyState? nearbyEmptyState;
+
+  /// Shown instead of sales until BuyMour knows where the shopper is.
+  final LocationNeededState? locationNeeded;
   final DisplayPreferences? displayPreferences;
   final ShopperFilters filters;
   final VoidCallback? onOpenFilters;
@@ -5053,6 +5141,18 @@ class _SalesListScreenState extends State<SalesListScreen> {
         message: 'Connect to the internet to find current sales.',
         actionLabel: 'Try again',
         onAction: widget.onRetry,
+      );
+    } else if (widget.locationNeeded case final needed?) {
+      body = _SalesStateView(
+        icon: Icons.location_searching,
+        title: 'Where are you shopping?',
+        message:
+            'Turn on location, or enter a city or ZIP code, to see sales '
+            'near you.',
+        actionLabel: 'Use my location',
+        onAction: needed.onUseMyLocation,
+        secondaryActionLabel: 'Enter a location',
+        onSecondaryAction: needed.onEnterLocation,
       );
     } else if (widget.sales.isEmpty && widget.nearbyEmptyState != null) {
       final nearby = widget.nearbyEmptyState!;
@@ -5243,12 +5343,7 @@ class _SalesListScreenState extends State<SalesListScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Upcoming sales',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-      ),
+      appBar: buymourPageAppBar(title: 'Upcoming sales'),
       body: widget.sales.isNotEmpty
           ? Column(
               children: [
@@ -5287,6 +5382,17 @@ class _SalesListScreenState extends State<SalesListScreen> {
             ),
     );
   }
+}
+
+/// The header shared by Sales and My sales, so the page names match.
+PreferredSizeWidget buymourPageAppBar({
+  required String title,
+  List<Widget> actions = const [],
+}) {
+  return AppBar(
+    title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+    actions: actions,
+  );
 }
 
 class _SalesToolbar extends StatelessWidget {
@@ -5495,6 +5601,18 @@ class NearbyEmptyState {
   String get message =>
       'Nothing is posted within ${maxDistanceMiles.round()} miles. '
       'BuyMour is new, so check back soon or look somewhere else.';
+}
+
+/// Shown on Sales when BuyMour doesn't know where the shopper is, instead of
+/// listing sales from all over.
+class LocationNeededState {
+  const LocationNeededState({
+    required this.onUseMyLocation,
+    required this.onEnterLocation,
+  });
+
+  final VoidCallback onUseMyLocation;
+  final VoidCallback onEnterLocation;
 }
 
 /// The location button above the sales list. It shows where sales are
@@ -5938,9 +6056,24 @@ class MyListingsScreen extends StatefulWidget {
     this.draft,
     this.onOpenDraft,
     this.onDiscardDraft,
+    this.savedSales = const [],
+    this.hasSavedSales = false,
+    this.savedFilterCount = 0,
+    this.onOpenSavedFilters,
+    this.onClearSavedFilters,
   });
 
   final List<Sale> sales;
+
+  /// The upcoming sales this shopper has hearted that match the filters,
+  /// soonest first. Ended sales are left out.
+  final List<Sale> savedSales;
+
+  /// Whether any upcoming sale is saved, before filters.
+  final bool hasSavedSales;
+  final int savedFilterCount;
+  final VoidCallback? onOpenSavedFilters;
+  final VoidCallback? onClearSavedFilters;
   final bool isLoading;
   final bool isOffline;
   final Object? error;
@@ -5958,9 +6091,15 @@ class MyListingsScreen extends StatefulWidget {
   State<MyListingsScreen> createState() => _MyListingsScreenState();
 }
 
+enum MySalesView { saved, posted }
+
 class _MyListingsScreenState extends State<MyListingsScreen> {
   String? busySaleId;
   bool discardingDraft = false;
+
+  /// Null until the shopper picks one: hosts start on Posted, everyone else
+  /// on Saved.
+  MySalesView? chosenView;
 
   Future<bool> confirmAction({
     required String title,
@@ -6076,8 +6215,135 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
     }
   }
 
+  Widget buildSaved(BuildContext context) {
+    final saved = widget.savedSales;
+    if (saved.isEmpty) {
+      if (widget.isLoading) {
+        return const _SalesStateView(
+          icon: Icons.cloud_download_outlined,
+          title: 'Loading your saved sales…',
+          message: 'This only takes a moment.',
+          showProgress: true,
+        );
+      }
+      if (widget.hasSavedSales) {
+        return _SalesStateView(
+          icon: Icons.filter_alt_off_outlined,
+          title: 'No saved sales match',
+          message: 'Change or clear your filters to see your saved sales.',
+          actionLabel: 'Clear filters',
+          onAction: widget.onClearSavedFilters,
+        );
+      }
+      return const _SalesStateView(
+        icon: Icons.favorite_border,
+        title: 'No saved sales yet',
+        message: 'Tap the heart on any sale to keep it here.',
+      );
+    }
+    return ListView.separated(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + tabBarInset(context)),
+      itemCount: saved.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      itemBuilder: (context, index) => SaleCard(
+        key: Key('saved-sale-${saved[index].id}'),
+        sale: saved[index],
+        onTap: () => openSale(context, saved[index]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final hasPosts = widget.sales.isNotEmpty || widget.draft != null;
+    final view =
+        chosenView ?? (hasPosts ? MySalesView.posted : MySalesView.saved);
+    final onOpenSavedFilters = widget.onOpenSavedFilters;
+    return Scaffold(
+      appBar: buymourPageAppBar(
+        title: 'My sales',
+        actions: [
+          if (widget.onImportSale != null)
+            IconButton(
+              key: const Key('import-sale-button'),
+              onPressed: widget.onImportSale,
+              tooltip: 'Import a listing',
+              icon: const Icon(Icons.content_paste_go_outlined),
+            ),
+          const BetaInfoButton(),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Laid out like the Sales toolbar: filters on the left, a small
+          // switch on the right.
+          Container(
+            // A fixed height, so the switch doesn't move when the filter
+            // button comes and goes.
+            height: 64,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                if (view == MySalesView.saved && onOpenSavedFilters != null)
+                  _FilterButton(
+                    activeCount: widget.savedFilterCount,
+                    onPressed: onOpenSavedFilters,
+                    iconOnly: true,
+                  ),
+                const Spacer(),
+                SegmentedButton<MySalesView>(
+                  key: const Key('my-sales-view'),
+                  segments: const [
+                    ButtonSegment(
+                      value: MySalesView.saved,
+                      label: Text('Saved'),
+                    ),
+                    ButtonSegment(
+                      value: MySalesView.posted,
+                      label: Text('Posted'),
+                    ),
+                  ],
+                  selected: {view},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (selection) {
+                    unawaited(HapticFeedback.selectionClick());
+                    setState(() => chosenView = selection.first);
+                  },
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity(horizontal: -2, vertical: -2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: view == MySalesView.saved
+                ? buildSaved(context)
+                : buildPosted(context),
+          ),
+        ],
+      ),
+      // The Scaffold already lifts the button past the safe area; this lifts
+      // it the rest of the way over the floating tab bar.
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(
+          bottom: math.max(
+            0,
+            tabBarInset(context) - MediaQuery.viewPaddingOf(context).bottom,
+          ),
+        ),
+        child: FloatingActionButton(
+          key: const Key('post-sale-button'),
+          onPressed: widget.onCreateSale,
+          tooltip: 'Post a sale',
+          shape: const CircleBorder(),
+          child: const Icon(Icons.add, size: 30),
+        ),
+      ),
+    );
+  }
+
+  Widget buildPosted(BuildContext context) {
     Widget body;
     if (widget.isLoading && widget.draft == null) {
       body = const _SalesStateView(
@@ -6166,43 +6432,7 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
         ],
       );
     }
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'My sales',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          if (widget.onImportSale != null)
-            IconButton(
-              key: const Key('import-sale-button'),
-              onPressed: widget.onImportSale,
-              tooltip: 'Import a listing',
-              icon: const Icon(Icons.content_paste_go_outlined),
-            ),
-          const BetaInfoButton(),
-        ],
-      ),
-      body: body,
-      // The Scaffold already lifts the button past the safe area; this lifts
-      // it the rest of the way over the floating tab bar.
-      floatingActionButton: Padding(
-        padding: EdgeInsets.only(
-          bottom: math.max(
-            0,
-            tabBarInset(context) - MediaQuery.viewPaddingOf(context).bottom,
-          ),
-        ),
-        child: FloatingActionButton(
-          key: const Key('post-sale-button'),
-          onPressed: widget.onCreateSale,
-          tooltip: 'Post a sale',
-          shape: const CircleBorder(),
-          child: const Icon(Icons.add, size: 30),
-        ),
-      ),
-    );
+    return body;
   }
 }
 
@@ -6612,9 +6842,11 @@ class SaleCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           Expanded(
-                            child: _SaleCardFeaturedPhoto(
-                              key: Key('sale-card-photo-${sale.id}'),
-                              sale: sale,
+                            child: _withSaveButton(
+                              _SaleCardFeaturedPhoto(
+                                key: Key('sale-card-photo-${sale.id}'),
+                                sale: sale,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 10),
@@ -6630,11 +6862,13 @@ class SaleCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Expanded(
-                          child: _SaleCardPhotoCarousel(
-                            key: Key('sale-card-photo-${sale.id}'),
-                            sale: sale,
-                            showControls: true,
-                            showCounter: true,
+                          child: _withSaveButton(
+                            _SaleCardPhotoCarousel(
+                              key: Key('sale-card-photo-${sale.id}'),
+                              sale: sale,
+                              showControls: true,
+                              showCounter: true,
+                            ),
                           ),
                         ),
                         Padding(
@@ -6660,9 +6894,19 @@ class SaleCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 14),
                       Expanded(child: _SaleCardDetails(sale: sale)),
-                      const SizedBox(
-                        height: 104,
-                        child: Center(child: Icon(Icons.chevron_right)),
+                      // The whole card opens the sale, so the heart can take
+                      // the chevron's place, up in the corner.
+                      SizedBox(
+                        height: sale.id == null ? 104 : 122,
+                        child: sale.id == null
+                            ? const Center(child: Icon(Icons.chevron_right))
+                            : Align(
+                                alignment: Alignment.topCenter,
+                                child: Transform.translate(
+                                  offset: const Offset(8, -8),
+                                  child: SaveSaleButton(saleId: sale.id!),
+                                ),
+                              ),
                       ),
                     ],
                   ),
@@ -6671,6 +6915,39 @@ class SaleCard extends StatelessWidget {
       ),
     );
   }
+
+  /// Puts the heart in the photo's top corner, clear of the carousel's
+  /// arrows and photo counter.
+  Widget _withSaveButton(Widget photo) {
+    final saleId = sale.id;
+    if (saleId == null) return photo;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _SaveButtonRoom(height: 46, child: photo),
+        Positioned(
+          top: 6,
+          right: 6,
+          child: SaveSaleButton(saleId: saleId, onPhoto: true, size: 22),
+        ),
+      ],
+    );
+  }
+}
+
+/// Tells item drawings under a corner heart to start below it.
+class _SaveButtonRoom extends InheritedWidget {
+  const _SaveButtonRoom({required this.height, required super.child});
+
+  final double height;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SaveButtonRoom>()?.height ??
+      0;
+
+  @override
+  bool updateShouldNotify(_SaveButtonRoom oldWidget) =>
+      height != oldWidget.height;
 }
 
 class _SaleCardDetails extends StatelessWidget {
@@ -6801,13 +7078,18 @@ class SaleNoPhotoArt extends StatelessWidget {
             final columns = math.min(shown.length, roomy ? 3 : 2);
             final rows = (shown.length / columns).ceil();
             final padding = roomy ? 14.0 : 8.0;
+            // Below the heart, when one sits in the corner.
+            final top = math.max(padding, _SaveButtonRoom.of(context));
             final cellWidth = (constraints.maxWidth - padding * 2) / columns;
-            final cellHeight = math.min(
-              cellWidth,
-              (constraints.maxHeight - padding * 2) / rows,
+            final cellHeight = math.max(
+              0.0,
+              math.min(
+                cellWidth,
+                (constraints.maxHeight - top - padding) / rows,
+              ),
             );
             return Padding(
-              padding: EdgeInsets.all(padding),
+              padding: EdgeInsets.fromLTRB(padding, top, padding, padding),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -7314,7 +7596,12 @@ class SaleDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const SizedBox.shrink()),
+      appBar: AppBar(
+        title: const SizedBox.shrink(),
+        actions: [
+          if (sale.id case final saleId?) SaveSaleButton(saleId: saleId),
+        ],
+      ),
       body: ListView(
         padding: saleDetailsPadding,
         children: saleDetailsSections(
