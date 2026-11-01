@@ -20,6 +20,18 @@ $uploaded = $false
 try {
     Set-Location $repositoryRoot
 
+    # Betas are built from finished code only: main, with nothing unsaved
+    # in the app's code. Otherwise testers can get work in progress.
+    $branch = (git rev-parse --abbrev-ref HEAD).Trim()
+    if ($branch -ne 'main') {
+        throw "This folder is on the '$branch' branch. Switch to main (git checkout main) before building a beta."
+    }
+    # Untracked files (like stray build folders) don't change the app.
+    $unsaved = git status --porcelain --untracked-files=no -- lib assets android ios web pubspec.yaml pubspec.lock
+    if ($unsaved) {
+        throw "There are unsaved code changes, so this build wouldn't match main:`n$($unsaved -join "`n")"
+    }
+
     # Android only installs a build over one with a lower build number, so
     # every beta takes the next one. Put back if the build or upload fails.
     $originalPubspec = [IO.File]::ReadAllText($pubspecPath)
@@ -33,7 +45,7 @@ try {
         $versionMatch.Index, "version: $versionName+$buildNumber")
     [IO.File]::WriteAllText($pubspecPath, $bumpedPubspec, (New-Object Text.UTF8Encoding $false))
     $betaLabel = "$versionName ($buildNumber)"
-    $releaseNotes = "BuyMour beta ${betaLabel}: sales near you (50 mi by default, change it in Filters), pick any city or ZIP to browse, and the map pin now matches the sale address. Please try setting your location, posting a sale, and the map."
+    $releaseNotes = "BuyMour beta ${betaLabel}: save sales with the heart and find them under My sales > Saved; garage sales from city permits in McKinney and Arlington, TX (with item drawings instead of photos); and Sales asks where you're shopping when your location is off. Please try saving a few sales, signing in, and checking My sales."
 
     if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_MAPS_API_KEY)) {
         $env:BUYMOUR_ANDROID_MAPS_API_KEY = Read-PlainTextSecret 'Enter the Android Maps API key'
