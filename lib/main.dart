@@ -1934,7 +1934,7 @@ String? postingValidationMessage({
     if (trimmedDescription.length > maxSaleDescriptionLength) {
       return 'Keep the description under $maxSaleDescriptionLength characters.';
     }
-    if (categoryCount == 0) return 'Choose at least one category.';
+    if (categoryCount == 0) return 'Choose at least one tag.';
   }
 
   if (step == 2) {
@@ -2795,17 +2795,29 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ];
-        return Scaffold(
-          // The tabs scroll behind the floating bar.
-          extendBody: true,
-          body: FadeIndexedStack(
-            index: isPosting ? 3 : selectedIndex,
-            children: pages,
-          ),
-          bottomNavigationBar: FloatingTabBar(
-            tabs: tabs,
-            selectedIndex: selectedIndex,
-            onDestinationSelected: selectDestination,
+        // While posting, the tab bar is hidden so the form has the screen to
+        // itself. The form's close button (or Back) offers save or discard.
+        return PopScope(
+          canPop: !isPosting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && isPosting) {
+              unawaited(postSaleKey.currentState?.showExitChoices());
+            }
+          },
+          child: Scaffold(
+            // The tabs scroll behind the floating bar.
+            extendBody: true,
+            body: FadeIndexedStack(
+              index: isPosting ? 3 : selectedIndex,
+              children: pages,
+            ),
+            bottomNavigationBar: isPosting
+                ? null
+                : FloatingTabBar(
+                    tabs: tabs,
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: selectDestination,
+                  ),
           ),
         );
       },
@@ -7189,48 +7201,75 @@ class SaleNoPhotoArt extends StatelessWidget {
         color: tint,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final roomy = constraints.maxWidth >= 150;
-            final shown = items.take(roomy ? 6 : 4).toList();
+            var roomy = constraints.maxWidth >= 150;
+            final padding = roomy ? 14.0 : 8.0;
+            // The grid is centered in the picture. With a heart in the top
+            // corner, it keeps that far from the top and the bottom alike,
+            // so it stays centered and clear of the heart.
+            final inset = math.max(padding, _SaveButtonRoom.of(context) - 12);
+            final width = math.max(0.0, constraints.maxWidth - padding * 2);
+            final height = math.max(0.0, constraints.maxHeight - inset * 2);
+            // Every cell is as wide as the longest label, so all the
+            // drawings and labels come out the same size and never touch.
+            var cellWidth = 36.0;
+            if (roomy) {
+              final scaler = MediaQuery.textScalerOf(context);
+              for (final item in items.take(6)) {
+                final painter = TextPainter(
+                  text: TextSpan(text: item, style: _saleItemLabelStyle),
+                  textDirection: TextDirection.ltr,
+                  textScaler: scaler,
+                  maxLines: 1,
+                )..layout();
+                cellWidth = math.max(cellWidth, painter.width + 16);
+                painter.dispose();
+              }
+              // Labels that would leave one item per row aren't worth it;
+              // the icons alone read better.
+              if (items.length > 1 && width < cellWidth * 2) {
+                roomy = false;
+                cellWidth = 36;
+              }
+            }
+            final cellHeight = roomy ? 48.0 : 34.0;
+            final fitColumns = (width / cellWidth).floor().clamp(1, 3);
+            final fitRows = (height / cellHeight).floor().clamp(1, 2);
+            final shown = items.take(fitColumns * fitRows).toList();
             // One or two items sit side by side in the middle instead of
             // in the corner of an empty grid.
-            final columns = math.min(shown.length, roomy ? 3 : 2);
+            final columns = math.min(shown.length, fitColumns);
             final rows = (shown.length / columns).ceil();
-            final padding = roomy ? 14.0 : 8.0;
-            // Below the heart, when one sits in the corner.
-            final top = math.max(padding, _SaveButtonRoom.of(context));
-            final cellWidth = (constraints.maxWidth - padding * 2) / columns;
-            final cellHeight = math.max(
-              0.0,
-              math.min(
-                cellWidth,
-                (constraints.maxHeight - top - padding) / rows,
-              ),
-            );
             return Padding(
-              padding: EdgeInsets.fromLTRB(padding, top, padding, padding),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (var row = 0; row < rows; row++)
-                    SizedBox(
-                      height: cellHeight,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          for (final item
-                              in shown.skip(row * columns).take(columns))
-                            SizedBox(
-                              width: cellWidth,
-                              child: _SaleItemDrawing(
-                                item: item,
-                                color: ink,
-                                showLabel: roomy,
+              padding: EdgeInsets.symmetric(
+                horizontal: padding,
+                vertical: inset,
+              ),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var row = 0; row < rows; row++)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final item
+                                in shown.skip(row * columns).take(columns))
+                              SizedBox(
+                                width: cellWidth,
+                                height: cellHeight,
+                                child: _SaleItemDrawing(
+                                  item: item,
+                                  color: ink,
+                                  showLabel: roomy,
+                                ),
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
               ),
             );
           },
@@ -7253,28 +7292,33 @@ class _SaleItemDrawing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(_saleItemIcons[item] ?? Icons.sell_outlined, color: color),
-          if (showLabel) ...[
-            const SizedBox(height: 2),
-            Text(
-              item,
-              style: TextStyle(
-                color: color,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(
+          _saleItemIcons[item] ?? Icons.sell_outlined,
+          color: color,
+          size: 24,
+        ),
+        if (showLabel) ...[
+          const SizedBox(height: 3),
+          Text(
+            item,
+            maxLines: 1,
+            softWrap: false,
+            style: _saleItemLabelStyle.copyWith(color: color),
+          ),
         ],
-      ),
+      ],
     );
   }
 }
+
+const _saleItemLabelStyle = TextStyle(
+  fontSize: 11,
+  fontWeight: FontWeight.w600,
+  height: 1.2,
+);
 
 class _SaleCardFeaturedPhoto extends StatelessWidget {
   const _SaleCardFeaturedPhoto({super.key, required this.sale});
@@ -9344,7 +9388,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
 
     if (customCategories.length >= 3) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('You can add up to 3 custom item tags.')),
+        const SnackBar(content: Text('You can add up to 3 of your own tags.')),
       );
       return false;
     }
@@ -9359,7 +9403,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
 
     if (alreadyExists) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('That category or tag is already added.')),
+        const SnackBar(content: Text('That tag is already added.')),
       );
       return false;
     }
@@ -9375,7 +9419,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   Future<void> showCustomCategoryDialog() async {
     if (customCategories.length >= 3) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('You can add up to 3 custom item tags.')),
+        const SnackBar(content: Text('You can add up to 3 of your own tags.')),
       );
       return;
     }
@@ -9927,7 +9971,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       'Review your sale',
     ];
     const subtitles = [
-      'Add up to 10 photos. The first one is the featured photo.',
+      'Add up to 10 photos.',
       'Tell shoppers what they can expect.',
       'Help shoppers find the sale.',
       'Let shoppers know when to arrive.',
@@ -9935,50 +9979,30 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     ];
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 8, 2, 22),
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                'Step ${currentStep + 1} of 5',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.primary,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                isEditing || draftStatus.isEmpty
-                    ? '${((currentStep + 1) * 20)}%'
-                    : draftStatus,
-                style: TextStyle(
-                  color: draftStatus == 'Saving draft...'
-                      ? mutedTextColor(context)
-                      : Theme.of(context).colorScheme.primary,
-                  fontWeight: draftStatus.isEmpty
-                      ? FontWeight.normal
-                      : FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
           LinearProgressIndicator(
             value: (currentStep + 1) / 5,
-            minHeight: 7,
+            // The visible "Step N of 5" is gone, so screen readers get it here.
+            semanticsLabel: 'Step ${currentStep + 1} of 5',
+            minHeight: 6,
             borderRadius: BorderRadius.circular(8),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 20),
           Text(
             titles[currentStep],
             style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           Text(
             subtitles[currentStep],
-            style: TextStyle(color: mutedTextColor(context), fontSize: 16),
+            style: TextStyle(
+              color: mutedTextColor(context),
+              fontSize: 14,
+              fontStyle: FontStyle.italic,
+            ),
           ),
         ],
       ),
@@ -9994,28 +10018,30 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Photos',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                  ),
-                ),
-                Text(
-                  '${selectedPhotos.length}/$maxSalePhotos',
-                  style: TextStyle(color: mutedTextColor(context)),
-                ),
-              ],
-            ),
+            // The step title already says "Add photos", so the count only
+            // shows once there are some.
             if (selectedPhotos.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                'The featured photo appears first. Browse with the arrows, thumbnails, or a swipe.',
-                style: TextStyle(color: mutedTextColor(context)),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'The featured photo appears first. Browse with the arrows, thumbnails, or a swipe.',
+                      style: TextStyle(color: mutedTextColor(context)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    '${selectedPhotos.length}/$maxSalePhotos',
+                    style: TextStyle(
+                      color: mutedTextColor(context),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ),
+              const SizedBox(height: 12),
             ],
-            const SizedBox(height: 12),
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 640),
@@ -10046,14 +10072,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                                 const Text(
                                   'Tap to add photos',
                                   style: TextStyle(fontWeight: FontWeight.w800),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'The first one you pick is the featured photo.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: mutedTextColor(context),
-                                  ),
                                 ),
                               ],
                             ),
@@ -10438,9 +10456,23 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             ),
           ),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 14),
+        TextFormField(
+          controller: descriptionController,
+          minLines: 4,
+          maxLines: 7,
+          maxLength: maxSaleDescriptionLength,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'Description',
+            hintText: 'Mention the best items and any useful details.',
+            alignLabelWithHint: true,
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 14),
         const Text(
-          'Categories',
+          'Tags',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 5),
@@ -10449,9 +10481,15 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           style: TextStyle(color: mutedTextColor(context)),
         ),
         const SizedBox(height: 10),
+        // On phones chips keep a 48px tap area, which already spaces the
+        // rows apart; elsewhere the rows need the gap added.
         Wrap(
           spacing: 8,
-          runSpacing: 8,
+          runSpacing:
+              Theme.of(context).materialTapTargetSize ==
+                  MaterialTapTargetSize.padded
+              ? 0
+              : 8,
           children: [
             ...categories.map((category) {
               final selected = selectedCategories.contains(category);
@@ -10501,20 +10539,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               onPressed: showCustomCategoryDialog,
             ),
           ],
-        ),
-        const SizedBox(height: 22),
-        TextFormField(
-          controller: descriptionController,
-          minLines: 4,
-          maxLines: 7,
-          maxLength: maxSaleDescriptionLength,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(
-            labelText: 'Description',
-            hintText: 'Mention the best items and any useful details.',
-            alignLabelWithHint: true,
-            border: OutlineInputBorder(),
-          ),
         ),
       ],
     );
@@ -10619,6 +10643,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           controller: unitController,
           textCapitalization: TextCapitalization.words,
           maxLength: 40,
+          // 40 characters is plenty; a counter here is just clutter.
+          buildCounter:
+              (_, {required currentLength, required isFocused, maxLength}) =>
+                  null,
           decoration: const InputDecoration(
             labelText: 'Apartment, suite, or unit (optional)',
             hintText: 'Example: Apt 4B',
@@ -10626,7 +10654,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             border: OutlineInputBorder(),
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 180),
           child: hasPin
@@ -10944,6 +10972,24 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           isEditing ? 'Edit sale' : 'Post a sale',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
+        actions: [
+          if (!isEditing && draftStatus.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 18),
+              child: Center(
+                child: Text(
+                  draftStatus,
+                  style: TextStyle(
+                    color: draftStatus == 'Saving draft...'
+                        ? mutedTextColor(context)
+                        : Theme.of(context).colorScheme.primary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
       // Tapping outside a text box or scrolling puts the keyboard away, so
       // the tags and buttons below it are reachable.

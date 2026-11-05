@@ -622,7 +622,7 @@ void main() {
       );
       expect(
         validate(step: 1, categoryCount: 0),
-        'Choose at least one category.',
+        'Choose at least one tag.',
       );
     });
 
