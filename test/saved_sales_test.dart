@@ -243,14 +243,15 @@ void main() {
     List<Sale> sales = const [],
     List<Sale> savedSales = const [],
     bool hasSavedSales = false,
-    int savedFilterCount = 0,
+    ShopperFilters savedFilters = const ShopperFilters(),
     VoidCallback? onClearSavedFilters,
   }) => MaterialApp(
     home: MyListingsScreen(
       sales: sales,
       savedSales: savedSales,
       hasSavedSales: hasSavedSales,
-      savedFilterCount: savedFilterCount,
+      savedFilters: savedFilters,
+      onSavedFiltersChanged: (_) {},
       onOpenSavedFilters: () {},
       onClearSavedFilters: onClearSavedFilters,
       isLoading: false,
@@ -293,7 +294,7 @@ void main() {
     await tester.pumpWidget(
       mySales(
         hasSavedSales: true,
-        savedFilterCount: 1,
+        savedFilters: const ShopperFilters(date: SaleDateFilter.today),
         onClearSavedFilters: () => cleared = true,
       ),
     );
@@ -361,5 +362,94 @@ void main() {
     await tester.tap(find.text('Enter a location'));
     expect(usedLocation, isTrue);
     expect(enteredLocation, isTrue);
+  });
+
+  test('the Posted filter keeps only recently posted sales', () {
+    final now = DateTime(2026, 11, 5, 12);
+    Sale postedAgo(String id, Duration ago) => Sale(
+      id: id,
+      title: 'Sale $id',
+      address: '123 Main St, McKinney, TX',
+      time: 'Sat',
+      description: 'Tools.',
+      categories: const ['Tools'],
+      color: buymourGreen,
+      pinAlignment: Alignment.center,
+      latitude: 33.2,
+      longitude: -96.7,
+      startsAt: now.add(const Duration(days: 1)),
+      endsAt: now.add(const Duration(days: 1, hours: 6)),
+      createdAt: now.subtract(ago),
+    );
+    final sales = [
+      postedAgo('hour', const Duration(hours: 1)),
+      postedAgo('two-days', const Duration(days: 2)),
+      postedAgo('five-days', const Duration(days: 5)),
+      postedAgo('month', const Duration(days: 30)),
+    ];
+    List<String> ids(PostedFilter posted) => filterSales(
+      sales,
+      ShopperFilters(posted: posted, maxDistanceMiles: null),
+      now: now,
+    ).map((sale) => sale.id!).toList();
+
+    expect(ids(PostedFilter.any), ['hour', 'two-days', 'five-days', 'month']);
+    expect(ids(PostedFilter.day), ['hour']);
+    expect(ids(PostedFilter.threeDays), ['hour', 'two-days']);
+    expect(ids(PostedFilter.week), ['hour', 'two-days', 'five-days']);
+    expect(const ShopperFilters(posted: PostedFilter.week).activeCount, 1);
+  });
+
+  Widget chips(ShopperFilters filters) => MaterialApp(
+    home: Scaffold(
+      body: SizedBox(
+        width: 393,
+        child: SalesListScreen(
+          sales: [sale('a')],
+          hasUpcomingSales: true,
+          filters: filters,
+          onFiltersChanged: (_) {},
+          onClearFilters: () {},
+          onOpenFilters: () {},
+          isLoading: false,
+          isOffline: false,
+          error: null,
+          onRetry: () {},
+        ),
+      ),
+    ),
+  );
+
+  testWidgets('one filter has no Clear all; two or more do', (tester) async {
+    await tester.pumpWidget(
+      chips(const ShopperFilters(date: SaleDateFilter.today)),
+    );
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Clear all'), findsNothing);
+
+    await tester.pumpWidget(
+      chips(
+        const ShopperFilters(
+          date: SaleDateFilter.today,
+          posted: PostedFilter.week,
+        ),
+      ),
+    );
+    expect(find.text('Posted last week'), findsOneWidget);
+    // It may sit past the faded edge, one swipe away.
+    expect(find.text('Clear all', skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets('the filter button has no count badge on Sales', (tester) async {
+    await tester.pumpWidget(
+      chips(const ShopperFilters(date: SaleDateFilter.today)),
+    );
+    final badge = tester.widget<Badge>(
+      find.ancestor(
+        of: find.byKey(const Key('sales-filter-button')),
+        matching: find.byType(Badge),
+      ),
+    );
+    expect(badge.isLabelVisible, isFalse);
   });
 }
