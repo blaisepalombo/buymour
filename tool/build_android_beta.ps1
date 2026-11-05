@@ -45,7 +45,7 @@ try {
         $versionMatch.Index, "version: $versionName+$buildNumber")
     [IO.File]::WriteAllText($pubspecPath, $bumpedPubspec, (New-Object Text.UTF8Encoding $false))
     $betaLabel = "$versionName ($buildNumber)"
-    $releaseNotes = "BuyMour beta ${betaLabel}: save sales with the heart and find them under My sales > Saved; garage sales from city permits in McKinney and Arlington, TX (with item drawings instead of photos); and Sales asks where you're shopping when your location is off. Please try saving a few sales, signing in, and checking My sales."
+    $releaseNotes = "BuyMour beta ${betaLabel}: a simpler Post a sale form (no tab bar while posting, Tags instead of Categories, cleaner spacing); a new Posted filter (last 24 hours, 3 days, or week); tidier filter chips on phones; and evenly sized item drawings on sales without photos. Please try posting a sale and using the filters."
 
     if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_MAPS_API_KEY)) {
         $env:BUYMOUR_ANDROID_MAPS_API_KEY = Read-PlainTextSecret 'Enter the Android Maps API key'
