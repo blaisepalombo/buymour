@@ -741,7 +741,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Tap to add photos'), findsOneWidget);
-    expect(find.textContaining('first one you pick'), findsOneWidget);
+    expect(find.textContaining('featured'), findsNothing);
+    expect(find.textContaining('of 5'), findsNothing);
     expect(
       find.byKey(const Key('add-photo-tile')),
       findsNothing,

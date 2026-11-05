@@ -2795,17 +2795,29 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ];
-        return Scaffold(
-          // The tabs scroll behind the floating bar.
-          extendBody: true,
-          body: FadeIndexedStack(
-            index: isPosting ? 3 : selectedIndex,
-            children: pages,
-          ),
-          bottomNavigationBar: FloatingTabBar(
-            tabs: tabs,
-            selectedIndex: selectedIndex,
-            onDestinationSelected: selectDestination,
+        // While posting, the tab bar is hidden so the form has the screen to
+        // itself. The form's close button (or Back) offers save or discard.
+        return PopScope(
+          canPop: !isPosting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && isPosting) {
+              unawaited(postSaleKey.currentState?.showExitChoices());
+            }
+          },
+          child: Scaffold(
+            // The tabs scroll behind the floating bar.
+            extendBody: true,
+            body: FadeIndexedStack(
+              index: isPosting ? 3 : selectedIndex,
+              children: pages,
+            ),
+            bottomNavigationBar: isPosting
+                ? null
+                : FloatingTabBar(
+                    tabs: tabs,
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: selectDestination,
+                  ),
           ),
         );
       },
@@ -9927,7 +9939,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       'Review your sale',
     ];
     const subtitles = [
-      'Add up to 10 photos. The first one is the featured photo.',
+      'Add up to 10 photos.',
       'Tell shoppers what they can expect.',
       'Help shoppers find the sale.',
       'Let shoppers know when to arrive.',
@@ -9941,13 +9953,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         children: [
           Row(
             children: [
-              Text(
-                'Step ${currentStep + 1} of 5',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.primary,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
               const Spacer(),
               Text(
                 isEditing || draftStatus.isEmpty
@@ -9967,6 +9972,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           const SizedBox(height: 10),
           LinearProgressIndicator(
             value: (currentStep + 1) / 5,
+            // The visible "Step N of 5" is gone, so screen readers get it here.
+            semanticsLabel: 'Step ${currentStep + 1} of 5',
             minHeight: 7,
             borderRadius: BorderRadius.circular(8),
           ),
@@ -9978,7 +9985,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           const SizedBox(height: 5),
           Text(
             subtitles[currentStep],
-            style: TextStyle(color: mutedTextColor(context), fontSize: 16),
+            style: TextStyle(
+              color: mutedTextColor(context),
+              fontSize: 14,
+              fontStyle: FontStyle.italic,
+            ),
           ),
         ],
       ),
@@ -10046,14 +10057,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                                 const Text(
                                   'Tap to add photos',
                                   style: TextStyle(fontWeight: FontWeight.w800),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'The first one you pick is the featured photo.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: mutedTextColor(context),
-                                  ),
                                 ),
                               ],
                             ),
@@ -10438,7 +10441,21 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             ),
           ),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 14),
+        TextFormField(
+          controller: descriptionController,
+          minLines: 4,
+          maxLines: 7,
+          maxLength: maxSaleDescriptionLength,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'Description',
+            hintText: 'Mention the best items and any useful details.',
+            alignLabelWithHint: true,
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 14),
         const Text(
           'Categories',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
@@ -10501,20 +10518,6 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
               onPressed: showCustomCategoryDialog,
             ),
           ],
-        ),
-        const SizedBox(height: 22),
-        TextFormField(
-          controller: descriptionController,
-          minLines: 4,
-          maxLines: 7,
-          maxLength: maxSaleDescriptionLength,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(
-            labelText: 'Description',
-            hintText: 'Mention the best items and any useful details.',
-            alignLabelWithHint: true,
-            border: OutlineInputBorder(),
-          ),
         ),
       ],
     );
