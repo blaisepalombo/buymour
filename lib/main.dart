@@ -535,6 +535,7 @@ class Sale {
     this.organizerName,
     this.hidden = false,
     this.source,
+    this.createdAt,
   });
 
   final String? id;
@@ -566,6 +567,10 @@ class Sale {
   /// Where BuyMour found the sale when no host posted it, like a city's
   /// garage sale permits. Null for sales hosts post themselves.
   final SaleSource? source;
+
+  /// When the sale was posted (or first imported). Null while a new post is
+  /// still being saved.
+  final DateTime? createdAt;
 
   List<SaleDayHours> get effectiveSchedule {
     if (schedule.isNotEmpty) return schedule;
@@ -646,6 +651,10 @@ class Sale {
       organizerName: data['organizerName'] as String?,
       hidden: data['hidden'] == true,
       source: SaleSource.fromMap(data['source']),
+      createdAt: switch (data['createdAt']) {
+        final Timestamp stamp => stamp.toDate(),
+        _ => null,
+      },
     );
   }
 
@@ -871,6 +880,26 @@ String? potentialDuplicateReason(Sale candidate, Sale existing) {
 
 enum SaleDateFilter { any, today, tomorrow, thisWeekend }
 
+/// How recently a sale was posted, for finding what's new.
+enum PostedFilter {
+  any(null),
+  day(Duration(days: 1)),
+  threeDays(Duration(days: 3)),
+  week(Duration(days: 7));
+
+  const PostedFilter(this.within);
+
+  /// Null for any time.
+  final Duration? within;
+}
+
+String postedFilterLabel(PostedFilter filter) => switch (filter) {
+  PostedFilter.any => 'Any time',
+  PostedFilter.day => 'Last 24 hours',
+  PostedFilter.threeDays => 'Last 3 days',
+  PostedFilter.week => 'Last week',
+};
+
 /// Shoppers see sales this close to their area unless they pick another
 /// distance, so someone far from any sale isn't shown sales across the country.
 const defaultShopperDistanceMiles = 50.0;
@@ -886,12 +915,14 @@ class ShopperFilters {
     this.saleTypes = const {},
     this.categories = const {},
     this.date = SaleDateFilter.any,
+    this.posted = PostedFilter.any,
     this.maxDistanceMiles = defaultShopperDistanceMiles,
   });
 
   final Set<String> saleTypes;
   final Set<String> categories;
   final SaleDateFilter date;
+  final PostedFilter posted;
 
   /// Null shows sales at any distance.
   final double? maxDistanceMiles;
@@ -903,12 +934,27 @@ class ShopperFilters {
       saleTypes.length +
       categories.length +
       (date == SaleDateFilter.any ? 0 : 1) +
+      (posted == PostedFilter.any ? 0 : 1) +
       (maxDistanceMiles == defaultShopperDistanceMiles ? 0 : 1);
+
+  ShopperFilters copyWith({
+    Set<String>? saleTypes,
+    Set<String>? categories,
+    SaleDateFilter? date,
+    PostedFilter? posted,
+  }) => ShopperFilters(
+    saleTypes: saleTypes ?? this.saleTypes,
+    categories: categories ?? this.categories,
+    date: date ?? this.date,
+    posted: posted ?? this.posted,
+    maxDistanceMiles: maxDistanceMiles,
+  );
 
   ShopperFilters withDistance(double? miles) => ShopperFilters(
     saleTypes: saleTypes,
     categories: categories,
     date: date,
+    posted: posted,
     maxDistanceMiles: miles,
   );
 
@@ -973,6 +1019,14 @@ List<Sale> filterSales(
           return false;
         }
         if (!_saleMatchesDate(sale, filters.date, now)) return false;
+        // A sale still being saved has no post time yet; it's brand new.
+        final within = filters.posted.within;
+        final postedAt = sale.createdAt;
+        if (within != null &&
+            postedAt != null &&
+            now.difference(postedAt) > within) {
+          return false;
+        }
 
         final maxDistance = filters.maxDistanceMiles;
         if (maxDistance != null && shopperLocation != null) {
@@ -2688,10 +2742,15 @@ class _HomeScreenState extends State<HomeScreen> {
             onDiscardDraft: discardDraft,
             savedSales: savedSales,
             hasSavedSales: upcomingSaved.isNotEmpty,
-            // Saved ignores distance, so it isn't counted either.
-            savedFilterCount: shopperFilters
-                .withDistance(defaultShopperDistanceMiles)
-                .activeCount,
+            // Saved ignores distance, so its chips leave distance out.
+            savedFilters: shopperFilters.withDistance(
+              defaultShopperDistanceMiles,
+            ),
+            onSavedFiltersChanged: (filters) => setState(
+              () => shopperFilters = filters.withDistance(
+                shopperFilters.maxDistanceMiles,
+              ),
+            ),
             onOpenSavedFilters: () =>
                 openShopperFilters(visibleSales, showDistance: false),
             onClearSavedFilters: clearShopperFilters,
@@ -4787,36 +4846,31 @@ class _ActiveFilterChips extends StatelessWidget {
         InputChip(
           label: Text(saleTypeDisplayLabel(type)),
           onDeleted: () => onChanged(
-            ShopperFilters(
-              saleTypes: {...filters.saleTypes}..remove(type),
-              categories: filters.categories,
-              date: filters.date,
-              maxDistanceMiles: filters.maxDistanceMiles,
-            ),
+            filters.copyWith(saleTypes: {...filters.saleTypes}..remove(type)),
           ),
         ),
       for (final category in filters.categories)
         InputChip(
           label: Text(category),
           onDeleted: () => onChanged(
-            ShopperFilters(
-              saleTypes: filters.saleTypes,
+            filters.copyWith(
               categories: {...filters.categories}..remove(category),
-              date: filters.date,
-              maxDistanceMiles: filters.maxDistanceMiles,
             ),
           ),
         ),
       if (filters.date != SaleDateFilter.any)
         InputChip(
           label: Text(saleDateFilterLabel(filters.date)),
-          onDeleted: () => onChanged(
-            ShopperFilters(
-              saleTypes: filters.saleTypes,
-              categories: filters.categories,
-              maxDistanceMiles: filters.maxDistanceMiles,
-            ),
+          onDeleted: () =>
+              onChanged(filters.copyWith(date: SaleDateFilter.any)),
+        ),
+      if (filters.posted != PostedFilter.any)
+        InputChip(
+          label: Text(
+            'Posted ${postedFilterLabel(filters.posted).toLowerCase()}',
           ),
+          onDeleted: () =>
+              onChanged(filters.copyWith(posted: PostedFilter.any)),
         ),
       if (filters.maxDistanceMiles != defaultShopperDistanceMiles)
         InputChip(
@@ -4830,19 +4884,30 @@ class _ActiveFilterChips extends StatelessWidget {
         ),
     ];
 
+    // One chip's × already clears it; "Clear all" is only worth it for more.
+    if (chips.length >= 2) {
+      chips.add(TextButton(onPressed: onClear, child: const Text('Clear all')));
+    }
     return SizedBox(
       height: inline ? 40 : 52,
-      child: ListView.separated(
-        key: const Key('active-filter-chips'),
-        padding: inline
-            ? EdgeInsets.zero
-            : const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        scrollDirection: Axis.horizontal,
-        itemCount: chips.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) => index == chips.length
-            ? TextButton(onPressed: onClear, child: const Text('Clear all'))
-            : chips[index],
+      // The right edge fades, so chips running off it read as "swipe for
+      // more" rather than cut off.
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (bounds) => const LinearGradient(
+          colors: [Colors.black, Colors.black, Colors.transparent],
+          stops: [0, 0.9, 1],
+        ).createShader(bounds),
+        child: ListView.separated(
+          key: const Key('active-filter-chips'),
+          padding: inline
+              ? const EdgeInsets.only(right: 24)
+              : const EdgeInsets.fromLTRB(16, 6, 40, 6),
+          scrollDirection: Axis.horizontal,
+          itemCount: chips.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, index) => chips[index],
+        ),
       ),
     );
   }
@@ -4872,6 +4937,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
   late Set<String> saleTypes;
   late Set<String> categories;
   late SaleDateFilter date;
+  late PostedFilter posted;
   double? maxDistanceMiles;
 
   @override
@@ -4880,6 +4946,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
     saleTypes = {...widget.initialFilters.saleTypes};
     categories = {...widget.initialFilters.categories};
     date = widget.initialFilters.date;
+    posted = widget.initialFilters.posted;
     maxDistanceMiles = widget.initialFilters.maxDistanceMiles;
   }
 
@@ -4887,6 +4954,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
     saleTypes: saleTypes,
     categories: categories,
     date: date,
+    posted: posted,
     maxDistanceMiles: maxDistanceMiles,
   );
 
@@ -4899,6 +4967,7 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
       saleTypes.clear();
       categories.clear();
       date = SaleDateFilter.any;
+      posted = PostedFilter.any;
       maxDistanceMiles = defaultShopperDistanceMiles;
     });
   }
@@ -4948,6 +5017,25 @@ class _ShopperFilterSheetState extends State<ShopperFilterSheet> {
                             onSelected: (selected) => setState(
                               () =>
                                   date = selected ? option : SaleDateFilter.any,
+                            ),
+                          ),
+                    ],
+                  ),
+                  const _FilterSectionTitle('Posted'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      // Like When: nothing picked means any time.
+                      for (final option in PostedFilter.values)
+                        if (option != PostedFilter.any)
+                          ChoiceChip(
+                            key: Key('posted-filter-${option.name}'),
+                            label: Text(postedFilterLabel(option)),
+                            selected: posted == option,
+                            onSelected: (selected) => setState(
+                              () =>
+                                  posted = selected ? option : PostedFilter.any,
                             ),
                           ),
                     ],
@@ -5414,34 +5502,47 @@ class _SalesToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chips = filters.isEmpty || onFiltersChanged == null
+        ? null
+        : _ActiveFilterChips(
+            filters: filters,
+            onChanged: onFiltersChanged!,
+            onClear: onClearFilters,
+            inline: true,
+          );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       child: LayoutBuilder(
-        builder: (context, constraints) => Row(
-          children: [
-            _FilterButton(
-              activeCount: filters.activeCount,
-              onPressed: onOpenFilters,
-              iconOnly: constraints.maxWidth < 500,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: filters.isEmpty || onFiltersChanged == null
-                  ? const SizedBox.shrink()
-                  : _ActiveFilterChips(
-                      filters: filters,
-                      onChanged: onFiltersChanged!,
-                      onClear: onClearFilters,
-                      inline: true,
-                    ),
-            ),
-            const SizedBox(width: 8),
-            _SalesViewToggle(
-              selected: selectedView,
-              onSelected: onViewSelected,
-            ),
-          ],
-        ),
+        builder: (context, constraints) {
+          // Phones put the chips on their own row, so they get the width.
+          final narrow = constraints.maxWidth < 500;
+          final row = Row(
+            children: [
+              // No count badge: the chips already show what's on.
+              _FilterButton(
+                activeCount: 0,
+                onPressed: onOpenFilters,
+                iconOnly: narrow,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: narrow || chips == null
+                    ? const SizedBox.shrink()
+                    : chips,
+              ),
+              const SizedBox(width: 8),
+              _SalesViewToggle(
+                selected: selectedView,
+                onSelected: onViewSelected,
+              ),
+            ],
+          );
+          if (!narrow || chips == null) return row;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [row, const SizedBox(height: 4), chips],
+          );
+        },
       ),
     );
   }
@@ -6058,7 +6159,8 @@ class MyListingsScreen extends StatefulWidget {
     this.onDiscardDraft,
     this.savedSales = const [],
     this.hasSavedSales = false,
-    this.savedFilterCount = 0,
+    this.savedFilters = const ShopperFilters(),
+    this.onSavedFiltersChanged,
     this.onOpenSavedFilters,
     this.onClearSavedFilters,
   });
@@ -6071,7 +6173,10 @@ class MyListingsScreen extends StatefulWidget {
 
   /// Whether any upcoming sale is saved, before filters.
   final bool hasSavedSales;
-  final int savedFilterCount;
+
+  /// The filters applied to Saved, shown as chips.
+  final ShopperFilters savedFilters;
+  final ValueChanged<ShopperFilters>? onSavedFiltersChanged;
   final VoidCallback? onOpenSavedFilters;
   final VoidCallback? onClearSavedFilters;
   final bool isLoading;
@@ -6284,9 +6389,10 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
+                // No count badge: the chips below show what's on.
                 if (view == MySalesView.saved && onOpenSavedFilters != null)
                   _FilterButton(
-                    activeCount: widget.savedFilterCount,
+                    activeCount: 0,
                     onPressed: onOpenSavedFilters,
                     iconOnly: true,
                   ),
@@ -6316,6 +6422,18 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
               ],
             ),
           ),
+          if (view == MySalesView.saved &&
+              !widget.savedFilters.isEmpty &&
+              widget.onSavedFiltersChanged != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: _ActiveFilterChips(
+                filters: widget.savedFilters,
+                onChanged: widget.onSavedFiltersChanged!,
+                onClear: widget.onClearSavedFilters,
+                inline: true,
+              ),
+            ),
           Expanded(
             child: view == MySalesView.saved
                 ? buildSaved(context)
