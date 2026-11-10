@@ -8072,9 +8072,38 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         addressController.text.trim().isNotEmpty &&
         selectedLocation == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) handleAddressChanged();
+        if (mounted) placePinFromRestoredAddress();
       });
     }
+  }
+
+  /// A draft (like an imported post) can arrive with an address or area but
+  /// no pin. Place the pin there, and fall back to suggestions if the
+  /// address can't be found.
+  Future<void> placePinFromRestoredAddress() async {
+    final typed = addressController.text.trim();
+    if (typed.length < 3) return;
+    setState(() => searchingAddresses = true);
+    final found = await widget
+        .findTypedAddress(typed)
+        .timeout(const Duration(seconds: 6), onTimeout: () => null);
+    if (!mounted) return;
+    final stillSame =
+        addressController.text.trim() == typed && selectedLocation == null;
+    if (found == null || !stillSame) {
+      setState(() => searchingAddresses = false);
+      if (stillSame) handleAddressChanged();
+      return;
+    }
+    setState(() {
+      selectedLocation = LatLng(found.latitude, found.longitude);
+      locatedAddress = typed;
+      pinWasAutomatic = true;
+      searchingAddresses = false;
+      addressLookupError = '';
+    });
+    scheduleDraftSave();
+    scheduleEarlyDuplicateCheck(immediate: true);
   }
 
   void restoreSale(Sale sale) {

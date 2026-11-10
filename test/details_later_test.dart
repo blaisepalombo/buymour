@@ -195,7 +195,7 @@ void main() {
     expect(checked, isTrue);
     expect(
       tester.getSemantics(find.byType(CheckboxListTile)),
-      containsSemantics(
+      isSemantics(
         label:
             "I'll add the hours later\nFor sales that share their hours closer to the day.",
         hasCheckedState: true,
@@ -203,5 +203,43 @@ void main() {
         hasTapAction: true,
       ),
     );
+  });
+
+  testWidgets('an imported area gets its pin placed automatically', (
+    tester,
+  ) async {
+    String? lookedUp;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PostSalePlaceholder(
+          initialDraft: SaleDraft(
+            updatedAt: DateTime(2026, 11, 10),
+            currentStep: 2,
+            title: 'Estate sale',
+            address: 'Stonebridge Ranch, McKinney, TX',
+            description: 'A whole house of things.',
+            saleType: 'Estate sale',
+            selectedCategories: const ['Furniture'],
+            customCategories: const [],
+            photos: const [],
+            schedule: const [],
+            hasCustomizedDailyHours: false,
+            addressLater: true,
+          ),
+          findTypedAddress: (address) {
+            lookedUp = address;
+            return Future<({double latitude, double longitude})?>.value((
+              latitude: 33.18,
+              longitude: -96.68,
+            ));
+          },
+          onSalePosted: (_, _) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(lookedUp, 'Stonebridge Ranch, McKinney, TX');
+    expect(find.text('Pin placed automatically'), findsOneWidget);
+    expect(find.text('City or neighborhood'), findsOneWidget);
   });
 }
