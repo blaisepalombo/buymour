@@ -75,7 +75,7 @@ test('draftFromPost parses the structured reply and handles refusals', async () 
     beta: {
       messages: {
         create: async (params) => {
-          assert.equal(params.model, 'claude-opus-5-5');
+          assert.equal(params.model, 'claude-sonnet-5-5');
           assert.equal(params.output_config.format.type, 'json_schema');
           return { stop_reason: stopReason, content: [{ type: 'text', text }] };
         },
