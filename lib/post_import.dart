@@ -94,6 +94,8 @@ class PostImportResult {
     required this.address,
     required this.days,
     required this.missing,
+    this.addressLater = false,
+    this.hoursLater = false,
   });
 
   final bool isSale;
@@ -104,6 +106,12 @@ class PostImportResult {
   final String address;
   final List<SaleDayHours> days;
   final List<String> missing;
+
+  /// The post gave an area, not a street address; [address] is that area.
+  final bool addressLater;
+
+  /// The post gave the days but not the hours; each day is a whole day.
+  final bool hoursLater;
 
   factory PostImportResult.fromJson(Map<Object?, Object?> json) {
     List<String> strings(Object? value) =>
@@ -118,28 +126,38 @@ class PostImportResult {
       return DateTime(day.year, day.month, day.day, hour, minute);
     }
 
+    final hoursLater = json['hoursLater'] == true;
     final days = <SaleDayHours>[];
     final rawDays = json['days'];
     if (rawDays is List) {
       for (final raw in rawDays.whereType<Map>()) {
         final date = raw['date'] as String? ?? '';
-        final start = at(date, raw['start'] as String? ?? '');
-        final end = at(date, raw['end'] as String? ?? '');
+        final start = hoursLater
+            ? at(date, '00:00')
+            : at(date, raw['start'] as String? ?? '');
+        final end = hoursLater
+            ? at(date, '23:59')
+            : at(date, raw['end'] as String? ?? '');
         if (start != null && end != null && end.isAfter(start)) {
           days.add(SaleDayHours(startsAt: start, endsAt: end));
         }
       }
     }
     days.sort((a, b) => a.startsAt.compareTo(b.startsAt));
+    final addressLater = json['addressLater'] == true;
     return PostImportResult(
       isSale: json['isSale'] == true,
       title: json['title'] as String? ?? '',
       description: json['description'] as String? ?? '',
       saleType: json['saleType'] as String? ?? 'Garage sale',
       tags: strings(json['tags']),
-      address: json['address'] as String? ?? '',
+      address: addressLater
+          ? json['area'] as String? ?? ''
+          : json['address'] as String? ?? '',
       days: days,
       missing: strings(json['missing']),
+      addressLater: addressLater,
+      hoursLater: hoursLater,
     );
   }
 
@@ -169,7 +187,9 @@ class PostImportResult {
           : DateTime(first.year, first.month, first.day),
       endDate: last == null ? null : DateTime(last.year, last.month, last.day),
       schedule: days,
-      hasCustomizedDailyHours: !sameHours,
+      hasCustomizedDailyHours: !hoursLater && !sameHours,
+      addressLater: addressLater,
+      hoursLater: hoursLater,
     );
   }
 }

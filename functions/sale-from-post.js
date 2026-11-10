@@ -46,14 +46,19 @@ export const draftSchema = {
       type: 'string',
       description: 'Street address with city and state, or an empty string if the post has none.',
     },
+    area: {
+      type: 'string',
+      description:
+        'When there is no street address: the neighborhood and city, or just the city, with the state. Otherwise an empty string.',
+    },
     days: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
           date: { type: 'string', description: 'YYYY-MM-DD' },
-          start: { type: 'string', description: '24-hour HH:MM' },
-          end: { type: 'string', description: '24-hour HH:MM' },
+          start: { type: 'string', description: '24-hour HH:MM, or an empty string if the hours are not given' },
+          end: { type: 'string', description: '24-hour HH:MM, or an empty string if the hours are not given' },
         },
         required: ['date', 'start', 'end'],
         additionalProperties: false,
@@ -65,7 +70,7 @@ export const draftSchema = {
       items: { type: 'string' },
     },
   },
-  required: ['isSale', 'title', 'description', 'saleType', 'tags', 'address', 'days', 'missing'],
+  required: ['isSale', 'title', 'description', 'saleType', 'tags', 'address', 'area', 'days', 'missing'],
   additionalProperties: false,
 };
 
@@ -78,8 +83,9 @@ Rules:
 - Ignore comments, ads, and other posts on the page. Use the main sale post.
 - Write the title and description in your own words; do not copy the post's wording. The description is 2 to 4 short sentences about what is for sale and anything a shopper needs to know (cash only, early birds, parking). Plain text, no emoji, no hashtags, no phone numbers, and no names of private people.
 - Pick the closest sale type and up to 4 tags from the allowed lists, based on the items mentioned or shown.
-- Resolve dates like "this Saturday" against today's date. When a post has no year, use the next upcoming date. Use 24-hour times. If a day has no end time, leave that day out and say so in missing.
-- If something is unclear or absent (address, hours, dates), leave it out and add a short note to missing.
+- Resolve dates like "this Saturday" against today's date. When a post has no year, use the next upcoming date. Use 24-hour times.
+- Many posts share the address or hours later ("address TBA", "times TBD"). If the hours are not given for a day, keep the day with empty start and end. If there is no street address, leave address empty and put the neighborhood or city in area. Never guess a street address.
+- If something is unclear or absent (address, hours, dates), add a short note to missing.
 - If the post is not a sale, set isSale to false and leave the other fields empty.`;
 
 /** Checks the request and returns clean input, or throws a message to show. */
@@ -135,24 +141,29 @@ const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 export function cleanDraft(raw) {
   const draft = raw && typeof raw === 'object' ? raw : {};
   const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
-  const days = (Array.isArray(draft.days) ? draft.days : [])
-    .filter((day) =>
-      day &&
-      datePattern.test(day.date) &&
-      timePattern.test(day.start) &&
-      timePattern.test(day.end) &&
-      day.end > day.start)
+  const datedDays = (Array.isArray(draft.days) ? draft.days : [])
+    .filter((day) => day && datePattern.test(day.date))
     .sort((a, b) => a.date.localeCompare(b.date))
     .filter((day, index, all) => index === 0 || all[index - 1].date !== day.date)
-    .slice(0, 7)
-    .map(({ date, start, end }) => ({ date, start, end }));
+    .slice(0, 7);
+  const hasHours = (day) =>
+    timePattern.test(day.start) && timePattern.test(day.end) && day.end > day.start;
+  // If any day is missing its hours, the hours come later for the whole sale.
+  const hoursLater = datedDays.length > 0 && !datedDays.every(hasHours);
+  const days = datedDays.map(({ date, start, end }) =>
+    hoursLater ? { date, start: '', end: '' } : { date, start, end });
+  const address = text(draft.address, 200);
+  const area = address ? '' : text(draft.area, 200);
   return {
     isSale: draft.isSale === true,
     title: text(draft.title, 80),
     description: text(draft.description, 2000),
     saleType: saleTypes.includes(draft.saleType) ? draft.saleType : 'Garage sale',
     tags: [...new Set((Array.isArray(draft.tags) ? draft.tags : []).filter((tag) => saleTags.includes(tag)))].slice(0, 4),
-    address: text(draft.address, 200),
+    address,
+    area,
+    addressLater: address === '' && area !== '',
+    hoursLater,
     days,
     missing: (Array.isArray(draft.missing) ? draft.missing : [])
       .filter((note) => typeof note === 'string' && note.trim())

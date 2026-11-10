@@ -498,6 +498,19 @@ String formatSaleCardLocation(String address) {
   return '$street · $city';
 }
 
+/// The sale's dates when the hours aren't known yet, like
+/// "Sat, Nov 14, 2026 · Hours coming soon".
+String formatSaleDatesHoursLater(List<SaleDayHours> schedule) {
+  if (schedule.isEmpty) return '';
+  final first = schedule.first.startsAt;
+  final last = schedule.last.startsAt;
+  final dates = dateOnly(first) == dateOnly(last)
+      ? formatSaleDate(first)
+      : '${_monthNames[first.month - 1]} ${first.day}–'
+            '${_monthNames[last.month - 1]} ${last.day}, ${last.year}';
+  return '$dates · Hours coming soon';
+}
+
 String formatSaleScheduleSummary(List<SaleDayHours> schedule) {
   if (schedule.isEmpty) return '';
   if (schedule.length == 1) return formatSaleDayHours(schedule.first);
@@ -534,6 +547,8 @@ class Sale {
     this.hidden = false,
     this.source,
     this.createdAt,
+    this.addressLater = false,
+    this.hoursLater = false,
   });
 
   final String? id;
@@ -570,6 +585,14 @@ class Sale {
   /// still being saved.
   final DateTime? createdAt;
 
+  /// The host will add the street address later. Until then [address] is a
+  /// city or neighborhood and the pin sits in that area.
+  final bool addressLater;
+
+  /// The host will add the hours later. The days are known; each is stored
+  /// as a whole day so the sale still appears and ends on time.
+  final bool hoursLater;
+
   List<SaleDayHours> get effectiveSchedule {
     if (schedule.isNotEmpty) return schedule;
     if (startsAt == null || endsAt == null) return const [];
@@ -580,11 +603,12 @@ class Sale {
   /// screens show [time] ("Nov 6–Nov 7 · Hours not listed") instead of the
   /// all-day window the sale is stored with.
   List<SaleDayHours> get shownSchedule =>
-      source?.hoursListed == false ? const [] : effectiveSchedule;
+      source?.hoursListed == false || hoursLater ? const [] : effectiveSchedule;
 
   bool get hasLocation => latitude != null && longitude != null;
 
   String get displayAddress {
+    if (addressLater) return '$address · Exact address coming soon';
     final detail = unit.trim();
     if (detail.isEmpty) return address;
     final alreadyLabeled = RegExp(
@@ -653,6 +677,8 @@ class Sale {
         final Timestamp stamp => stamp.toDate(),
         _ => null,
       },
+      addressLater: data['addressLater'] == true,
+      hoursLater: data['hoursLater'] == true,
     );
   }
 
@@ -682,6 +708,9 @@ class Sale {
       'schedule': effectiveSchedule
           .map((day) => day.toFirestore())
           .toList(growable: false),
+      // Always written, so unticking either box clears it on an update.
+      'addressLater': addressLater,
+      'hoursLater': hoursLater,
     };
     if (includeCreatedAt) data['createdAt'] = FieldValue.serverTimestamp();
     if (organizerName != null) data['organizerName'] = organizerName;
@@ -864,7 +893,11 @@ String? potentialDuplicateReason(Sale candidate, Sale existing) {
 
   final candidateAddress = normalizedSaleAddress(candidate.address);
   final existingAddress = normalizedSaleAddress(existing.address);
-  if (candidateAddress.isNotEmpty && candidateAddress == existingAddress) {
+  // Two sales in the same area aren't the same sale.
+  final sameStreetAddress = !candidate.addressLater && !existing.addressLater;
+  if (sameStreetAddress &&
+      candidateAddress.isNotEmpty &&
+      candidateAddress == existingAddress) {
     return 'It has the same address and overlapping sale dates.';
   }
 
@@ -1162,6 +1195,8 @@ class SaleDraft {
     this.endDate,
     this.latitude,
     this.longitude,
+    this.addressLater = false,
+    this.hoursLater = false,
   });
 
   final DateTime updatedAt;
@@ -1180,6 +1215,10 @@ class SaleDraft {
   final bool hasCustomizedDailyHours;
   final double? latitude;
   final double? longitude;
+
+  /// See [Sale.addressLater] and [Sale.hoursLater].
+  final bool addressLater;
+  final bool hoursLater;
 
   String get displayTitle =>
       title.trim().isEmpty ? 'Untitled sale' : title.trim();
@@ -1248,6 +1287,8 @@ class SaleDraft {
           data['hasCustomizedDailyHours'] as bool? ?? false,
       latitude: (data['latitude'] as num?)?.toDouble(),
       longitude: (data['longitude'] as num?)?.toDouble(),
+      addressLater: data['addressLater'] == true,
+      hoursLater: data['hoursLater'] == true,
     );
   }
 
@@ -1275,6 +1316,8 @@ class SaleDraft {
     'hasCustomizedDailyHours': hasCustomizedDailyHours,
     'latitude': latitude,
     'longitude': longitude,
+    'addressLater': addressLater,
+    'hoursLater': hoursLater,
   };
 }
 
@@ -1534,6 +1577,7 @@ String? postingValidationMessage({
   required DateTime? endsAt,
   required DateTime now,
   List<SaleDayHours> schedule = const [],
+  bool addressLater = false,
 }) {
   if (step == 0 && photoCount == 0) {
     return 'Add at least one photo before continuing.';
@@ -1557,11 +1601,19 @@ String? postingValidationMessage({
 
   if (step == 2) {
     final trimmedAddress = address.trim();
-    if (trimmedAddress.length < 6) return 'Enter the sale address.';
+    if (trimmedAddress.length < 6) {
+      return addressLater
+          ? 'Enter the city or neighborhood.'
+          : 'Enter the sale address.';
+    }
     if (trimmedAddress.length > 200) {
       return 'Keep the address under 200 characters.';
     }
-    if (!hasLocation) return 'Set the exact map location.';
+    if (!hasLocation) {
+      return addressLater
+          ? 'Choose the area from the suggestions or place the pin.'
+          : 'Set the exact map location.';
+    }
   }
 
   if (step == 3) {
@@ -6475,6 +6527,43 @@ class MyListingCard extends StatelessWidget {
   }
 }
 
+/// An "I'll add this later" box on the posting form.
+class LaterCheckbox extends StatelessWidget {
+  const LaterCheckbox({
+    super.key,
+    required this.value,
+    required this.title,
+    required this.subtitle,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final String title;
+  final String subtitle;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: value ? colors.secondaryContainer : colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: value ? colors.primary : colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: CheckboxListTile(
+        value: value,
+        onChanged: (checked) => onChanged(checked ?? false),
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: const EdgeInsets.fromLTRB(6, 2, 14, 2),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+        subtitle: Text(subtitle),
+      ),
+    );
+  }
+}
+
 class DailyScheduleView extends StatelessWidget {
   const DailyScheduleView({
     super.key,
@@ -6753,7 +6842,10 @@ class _SaleCardDetails extends StatelessWidget {
             ),
           ),
           Text(
-            formatSaleCardLocation(sale.displayAddress),
+            // Cards are one line, so lead with what matters.
+            sale.addressLater
+                ? 'Address coming soon · ${sale.address}'
+                : formatSaleCardLocation(sale.displayAddress),
             key: Key('sale-card-address-${sale.id}'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -7268,17 +7360,27 @@ List<Widget> saleDetailsSections(
     const SizedBox(height: 8),
     Text(sale.description, style: const TextStyle(fontSize: 16, height: 1.5)),
     const SizedBox(height: 32),
-    FilledButton.icon(
-      onPressed: () => openDirections(
-        context,
-        sale,
-        preferences: directionsPreferences ?? DirectionsPreferences.instance,
-        launcher: directionsLauncher,
+    if (sale.addressLater)
+      // The pin is only the area, so directions would lead to the wrong spot.
+      DetailRow(
+        key: const Key('address-coming-soon'),
+        icon: Icons.schedule_outlined,
+        text:
+            'The host will add the exact address soon. Save this sale to '
+            'find it again.',
+      )
+    else
+      FilledButton.icon(
+        onPressed: () => openDirections(
+          context,
+          sale,
+          preferences: directionsPreferences ?? DirectionsPreferences.instance,
+          launcher: directionsLauncher,
+        ),
+        icon: const Icon(Icons.directions),
+        label: const Text('Get directions'),
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
       ),
-      icon: const Icon(Icons.directions),
-      label: const Text('Get directions'),
-      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-    ),
     if (sale.source?.postUrl case final postUrl?) ...[
       const SizedBox(height: 10),
       OutlinedButton.icon(
@@ -7893,6 +7995,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   DateTime? endDate;
   final dayHours = <DateTime, EditableSaleDayHours>{};
   bool hasCustomizedDailyHours = false;
+
+  /// "I'll add the exact address later" and "I'll add the hours later".
+  bool addressLater = false;
+  bool hoursLater = false;
   LatLng? selectedLocation;
   String locatedAddress = '';
   Timer? draftSaveTimer;
@@ -7979,6 +8085,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     saleType = sale.type;
     selectedLocation = sale.hasLocation ? sale.location : null;
     locatedAddress = sale.hasLocation ? sale.address.trim() : '';
+    addressLater = sale.addressLater;
+    hoursLater = sale.hoursLater;
     restoreSchedule(sale.effectiveSchedule);
     for (final category in sale.categories) {
       if (categories.contains(category)) {
@@ -8003,6 +8111,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     customCategories.addAll(draft.customCategories.take(3));
     startDate = draft.startDate == null ? null : dateOnly(draft.startDate!);
     endDate = draft.endDate == null ? null : dateOnly(draft.endDate!);
+    addressLater = draft.addressLater;
+    hoursLater = draft.hoursLater;
     restoreSchedule(draft.schedule);
     hasCustomizedDailyHours = draft.hasCustomizedDailyHours;
     if (draft.hasLocation) {
@@ -8021,6 +8131,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         opens: TimeOfDay.fromDateTime(day.startsAt),
         closes: TimeOfDay.fromDateTime(day.endsAt),
       );
+    }
+    if (hoursLater) {
+      // Stored as whole days; start from the usual hours if the box is
+      // unticked later.
+      dayHours.clear();
+      syncDailyHours();
+      hasCustomizedDailyHours = false;
+      return;
     }
     final firstHours = schedule.first;
     hasCustomizedDailyHours = schedule
@@ -8082,6 +8200,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       hasCustomizedDailyHours: hasCustomizedDailyHours,
       latitude: selectedLocation?.latitude,
       longitude: selectedLocation?.longitude,
+      addressLater: addressLater,
+      hoursLater: hoursLater,
     );
   }
 
@@ -8114,7 +8234,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       title: titleController.text.trim(),
       address: addressController.text.trim(),
       unit: unitController.text.trim(),
-      time: formatSaleScheduleSummary(schedule),
+      time: scheduleLabel(schedule),
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
       color: buymourGreen,
@@ -8127,8 +8247,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       latitude: selectedLocation?.latitude,
       longitude: selectedLocation?.longitude,
       schedule: schedule,
+      addressLater: addressLater,
+      hoursLater: hoursLater,
     );
   }
+
+  String scheduleLabel(List<SaleDayHours> schedule) => hoursLater
+      ? formatSaleDatesHoursLater(schedule)
+      : formatSaleScheduleSummary(schedule);
 
   void scheduleEarlyDuplicateCheck({bool immediate = false}) {
     if (!draftReady || isEditing) return;
@@ -8398,6 +8524,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       endDate = null;
       dayHours.clear();
       hasCustomizedDailyHours = false;
+      addressLater = false;
+      hoursLater = false;
       selectedLocation = null;
       selectedPhotos.clear();
       earlyDuplicateMatch = null;
@@ -8727,7 +8855,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   Future<LatLng?> mapPickerStart() async {
     if (selectedLocation != null) return selectedLocation!;
     final typed = addressController.text.trim();
-    if (isCompleteAddress(typed)) {
+    if (addressLater ? typed.length >= 3 : isCompleteAddress(typed)) {
       setState(() => searchingAddresses = true);
       final found = await widget
           .findTypedAddress(typed)
@@ -8755,7 +8883,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     });
     scheduleDraftSave();
     scheduleEarlyDuplicateCheck(immediate: true);
-    await offerAddressAtPin(location);
+    // An area stays an area; the street address comes later.
+    if (!addressLater) await offerAddressAtPin(location);
   }
 
   /// Keeps the address and the pin in the same place. Fills in an empty
@@ -8821,6 +8950,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       endsAt: schedule.isEmpty ? null : schedule.last.endsAt,
       now: DateTime.now(),
       schedule: schedule,
+      addressLater: addressLater,
     );
   }
 
@@ -8828,9 +8958,22 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       DateTime(date.year, date.month, date.day, time.hour, time.minute);
 
   List<SaleDayHours> buildDailySchedule() {
-    if (startDate == null || endDate == null || dayHours.isEmpty) {
-      return const [];
+    if (startDate == null || endDate == null) return const [];
+    if (hoursLater) {
+      // Whole days, so the sale shows on its days and ends after the last.
+      return [
+        for (
+          var date = startDate!;
+          !date.isAfter(endDate!);
+          date = date.add(const Duration(days: 1))
+        )
+          SaleDayHours(
+            startsAt: date,
+            endsAt: DateTime(date.year, date.month, date.day, 23, 59),
+          ),
+      ];
     }
+    if (dayHours.isEmpty) return const [];
     final schedule = <SaleDayHours>[];
     for (
       var date = startDate!;
@@ -9024,8 +9167,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       id: widget.initialSale?.id,
       title: title,
       address: addressController.text.trim(),
-      unit: unitController.text.trim(),
-      time: formatSaleScheduleSummary(schedule),
+      // A unit only makes sense with the street address.
+      unit: addressLater ? '' : unitController.text.trim(),
+      time: scheduleLabel(schedule),
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
       color: buymourGreen,
@@ -9042,6 +9186,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       longitude: selectedLocation!.longitude,
       photoUrls: widget.initialSale?.photoUrls ?? const [],
       schedule: schedule,
+      addressLater: addressLater,
+      hoursLater: hoursLater,
     );
 
     if (!isEditing) {
@@ -9687,19 +9833,29 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   Widget buildLocationStep() {
-    final hasUsableAddress = isCompleteAddress(addressController.text.trim());
+    final typedAddress = addressController.text.trim();
+    final hasUsableAddress = addressLater
+        ? typedAddress.length >= 3
+        : isCompleteAddress(typedAddress);
     final hasPin = selectedLocation != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextFormField(
+          key: const Key('sale-address-field'),
           controller: addressController,
           textCapitalization: TextCapitalization.words,
-          keyboardType: TextInputType.streetAddress,
-          autofillHints: const [AutofillHints.fullStreetAddress],
+          keyboardType: addressLater
+              ? TextInputType.text
+              : TextInputType.streetAddress,
+          autofillHints: addressLater
+              ? const [AutofillHints.addressCity]
+              : const [AutofillHints.fullStreetAddress],
           decoration: InputDecoration(
-            labelText: 'Sale address',
-            hintText: 'Start typing an address',
+            labelText: addressLater ? 'City or neighborhood' : 'Sale address',
+            hintText: addressLater
+                ? 'Example: Stonebridge Ranch, McKinney'
+                : 'Start typing an address',
             prefixIcon: const Icon(Icons.location_on_outlined),
             suffixIcon: searchingAddresses
                 ? const Padding(
@@ -9781,22 +9937,24 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           ),
         ],
         const SizedBox(height: 12),
-        TextFormField(
-          controller: unitController,
-          textCapitalization: TextCapitalization.words,
-          maxLength: 40,
-          // 40 characters is plenty; a counter here is just clutter.
-          buildCounter:
-              (_, {required currentLength, required isFocused, maxLength}) =>
-                  null,
-          decoration: const InputDecoration(
-            labelText: 'Apartment, suite, or unit (optional)',
-            hintText: 'Example: Apt 4B',
-            prefixIcon: Icon(Icons.meeting_room_outlined),
-            border: OutlineInputBorder(),
+        if (!addressLater) ...[
+          TextFormField(
+            controller: unitController,
+            textCapitalization: TextCapitalization.words,
+            maxLength: 40,
+            // 40 characters is plenty; a counter here is just clutter.
+            buildCounter:
+                (_, {required currentLength, required isFocused, maxLength}) =>
+                    null,
+            decoration: const InputDecoration(
+              labelText: 'Apartment, suite, or unit (optional)',
+              hintText: 'Example: Apt 4B',
+              prefixIcon: Icon(Icons.meeting_room_outlined),
+              border: OutlineInputBorder(),
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
+          const SizedBox(height: 10),
+        ],
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 180),
           child: hasPin
@@ -9852,7 +10010,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                   key: const ValueKey('pin-help'),
                   padding: const EdgeInsets.only(left: 4, top: 4),
                   child: Text(
-                    placesClient != null
+                    addressLater
+                        ? (placesClient != null
+                              ? 'Choose a suggestion to place the pin in that area.'
+                              : 'Tap the pin to place it in that area.')
+                        : placesClient != null
                         ? 'Choose a suggested address to place the pin automatically.'
                         : hasUsableAddress
                         ? 'Tap the pin to confirm the exact location.'
@@ -9861,8 +10023,43 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                   ),
                 ),
         ),
+        const SizedBox(height: 8),
+        LaterCheckbox(
+          key: const Key('address-later-checkbox'),
+          value: addressLater,
+          title: "I'll add the exact address later",
+          subtitle: addressLater
+              ? 'Shoppers see the area now. Edit the sale to add the address.'
+              : 'For sales that share the address closer to the day.',
+          onChanged: setAddressLater,
+        ),
       ],
     );
+  }
+
+  void setAddressLater(bool value) {
+    if (value == addressLater) return;
+    setState(() {
+      addressLater = value;
+      // A street address and an area are different things, so the pin
+      // has to be placed again for the new one.
+      selectedLocation = null;
+      locatedAddress = '';
+      addressSuggestions = const [];
+      addressLookupError = '';
+      if (value) unitController.clear();
+    });
+    scheduleDraftSave();
+  }
+
+  void setHoursLater(bool value) {
+    if (value == hoursLater) return;
+    setState(() {
+      hoursLater = value;
+      if (!value) syncDailyHours();
+    });
+    scheduleDraftSave();
+    scheduleEarlyDuplicateCheck();
   }
 
   Widget buildScheduleStep() {
@@ -9912,8 +10109,18 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             ),
           ],
         ),
-        if (dayHours.isNotEmpty) ...[
-          const SizedBox(height: 24),
+        const SizedBox(height: 12),
+        LaterCheckbox(
+          key: const Key('hours-later-checkbox'),
+          value: hoursLater,
+          title: "I'll add the hours later",
+          subtitle: hoursLater
+              ? 'Shoppers see "Hours coming soon." Edit the sale to add them.'
+              : 'For sales that share their hours closer to the day.',
+          onChanged: setHoursLater,
+        ),
+        if (!hoursLater && dayHours.isNotEmpty) ...[
+          const SizedBox(height: 12),
           Row(
             children: [
               const Expanded(
@@ -9988,11 +10195,15 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                 color: Theme.of(context).colorScheme.primary,
               ),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  "The first day's hours are copied to every day. Changing "
-                  'another day only changes that day. After the final day, the '
-                  'listing is automatically hidden from shoppers.',
+                  hoursLater
+                      ? 'The sale shows on these days. After the final day, '
+                            'the listing is automatically hidden from shoppers.'
+                      : "The first day's hours are copied to every day. "
+                            'Changing another day only changes that day. After '
+                            'the final day, the listing is automatically hidden '
+                            'from shoppers.',
                 ),
               ),
             ],
@@ -10024,11 +10235,18 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             ),
           ),
         const SizedBox(height: 18),
-        DailyScheduleView(schedule: buildDailySchedule()),
+        hoursLater
+            ? DailyScheduleView(
+                schedule: const [],
+                fallbackText: formatSaleDatesHoursLater(buildDailySchedule()),
+              )
+            : DailyScheduleView(schedule: buildDailySchedule()),
         const SizedBox(height: 12),
         DetailRow(
           icon: Icons.location_on_outlined,
-          text: addressController.text.trim(),
+          text: addressLater
+              ? '${addressController.text.trim()} · Exact address coming soon'
+              : addressController.text.trim(),
         ),
         const SizedBox(height: 18),
         Wrap(

@@ -269,6 +269,23 @@ test('create accepts a full ten-photo multi-day listing', async () => {
   ));
 });
 
+test('a sale can say the address and hours come later', async () => {
+  const db = ownerFirestore();
+  await assertSucceeds(postSale(db, 'later', validSale('owner-1', {
+    address: 'Stonebridge Ranch, McKinney, TX',
+    addressLater: true,
+    hoursLater: true,
+  })));
+  await assertFails(postSale(db, 'bad-flag', validSale('owner-1', { hoursLater: 'yes' })));
+
+  await seedSale({ addressLater: true });
+  const owner = ownerFirestore();
+  await assertSucceeds(updateDoc(doc(owner, 'sales', 'sale-1'), {
+    address: '123 Main Street, McKinney, TX',
+    addressLater: false,
+  }));
+});
+
 test('an owner can make a valid update', async () => {
   await seedSale();
   const db = ownerFirestore();
