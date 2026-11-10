@@ -29,6 +29,7 @@ import 'floating_tab_bar.dart';
 import 'garage_intro.dart';
 import 'motion.dart';
 import 'place_names.dart';
+import 'post_import.dart';
 import 'reports.dart';
 import 'saved_sales.dart';
 import 'web_image_drop_bridge.dart';
@@ -2187,7 +2188,13 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final importedDraft = await Navigator.of(context).push<SaleDraft>(
-      MaterialPageRoute(builder: (_) => const ImportSaleScreen()),
+      MaterialPageRoute(
+        builder: (_) => ImportSaleScreen(
+          showPostLinkImport: canImportPostLinks(
+            AccountController.instance.user,
+          ),
+        ),
+      ),
     );
     if (importedDraft == null || !mounted) return;
     await widget.draftStore.save(importedDraft);
@@ -8189,7 +8196,10 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
 }
 
 class ImportSaleScreen extends StatefulWidget {
-  const ImportSaleScreen({super.key});
+  const ImportSaleScreen({super.key, this.showPostLinkImport = false});
+
+  /// The admin-only "Import from a link" tool (see post_import.dart).
+  final bool showPostLinkImport;
 
   @override
   State<ImportSaleScreen> createState() => _ImportSaleScreenState();
@@ -8403,6 +8413,16 @@ class _ImportSaleScreenState extends State<ImportSaleScreen> {
     }
   }
 
+  Future<void> importFromLink() async {
+    final draft = await Navigator.of(context).push<SaleDraft>(
+      MaterialPageRoute(
+        builder: (_) =>
+            PostLinkImportScreen(initialUrl: sourceUrlController.text),
+      ),
+    );
+    if (draft != null && mounted) Navigator.pop(context, draft);
+  }
+
   void reviewImport() {
     final rawText = postTextController.text.trim();
     if (rawText.isEmpty) {
@@ -8460,6 +8480,29 @@ class _ImportSaleScreenState extends State<ImportSaleScreen> {
             'Copy the post text, then add any photos you saved. You will review every detail before it is published.',
             style: TextStyle(color: mutedTextColor(context), height: 1.35),
           ),
+          if (widget.showPostLinkImport) ...[
+            const SizedBox(height: 18),
+            Card.outlined(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                key: const Key('import-from-link-button'),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                leading: const Icon(Icons.auto_awesome),
+                title: const Text(
+                  'Import from a link',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: const Text(
+                  'Admin only. Open a Facebook post and Claude writes the listing.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: importFromLink,
+              ),
+            ),
+          ],
           const SizedBox(height: 22),
           TextField(
             key: const Key('import-post-text'),
