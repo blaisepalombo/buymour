@@ -1,7 +1,8 @@
 // Turns the text and photos of a sale post (read on the admin's phone) into a
-// clean BuyMour draft with Claude. Only the BuyMour admin account may call it.
+// clean BuyMour draft with Claude. Only the import accounts below may call it.
 
-export const adminEmails = new Set(['buymour@gmail.com']);
+// Accounts allowed to import posts. Server-side only; the app checks hashes.
+export const adminEmails = new Set(['buymour@gmail.com', 'emily14hale@gmail.com']);
 
 export const saleTypes = [
   'Garage sale',
