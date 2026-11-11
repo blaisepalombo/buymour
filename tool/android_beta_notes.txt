@@ -1,1 +1,1 @@
-Posting a sale now lets you add the address or the hours later: tick the box on those steps, and shoppers see "coming soon" until you edit the sale. Also a security update and smaller fixes. Please try posting a sale with the address or hours left for later.
+A new sale page: a small map you can tap to open a full map, plus Get directions and Save (now a bookmark) always at the bottom. Sale times are easier to read, and posting lets you add the address or hours later. Also a security update. Please open a few sales, try the map, and save one.
