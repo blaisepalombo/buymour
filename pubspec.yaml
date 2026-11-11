@@ -36,7 +36,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   firebase_core: ^4.15.0
   firebase_analytics: ^12.6.0
-  cloud_firestore: ^6.10.0
+  cloud_firestore: 6.10.2
   firebase_auth: ^6.7.0
   google_maps_flutter: ^2.18.1
   google_places_sdk_plus: ^1.0.0
