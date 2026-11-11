@@ -125,6 +125,7 @@ Widget mapApp(
   LatLng? shopperLocation,
   Future<LatLng?> Function()? onLocateMe,
   ThemeData? theme,
+  ValueChanged<bool>? onSaleOpenChanged,
 }) {
   return MaterialApp(
     theme: theme,
@@ -137,6 +138,7 @@ Widget mapApp(
         isOffline: false,
         error: null,
         onRetry: () {},
+        onSaleOpenChanged: onSaleOpenChanged,
       ),
     ),
   );
@@ -827,19 +829,40 @@ void main() {
       await tester.pumpAndSettle();
 
       // A click on the open page that also reaches the map underneath.
-      tester.widget<GoogleMap>(find.byType(GoogleMap)).onTap!(
+      tester.widget<GoogleMap>(find.byType(GoogleMap).first).onTap!(
         const LatLng(43.8, -111.8),
       );
       await tester.pump();
       await tester.tap(find.byType(BackButton));
       // The Back click reaching the map right after.
-      tester.widget<GoogleMap>(find.byType(GoogleMap)).onTap!(
+      tester.widget<GoogleMap>(find.byType(GoogleMap).first).onTap!(
         const LatLng(43.8, -111.8),
       );
       await tester.pumpAndSettle();
 
       expect(sheet, findsOneWidget);
       expect(pinSelected(tester), isTrue);
+    });
+
+    testWidgets('a fully open sale says so, so the tab bar can step aside', (
+      tester,
+    ) async {
+      final changes = <bool>[];
+      await tester.pumpWidget(
+        mapApp(detailSale(), onSaleOpenChanged: changes.add),
+      );
+      tester.widget<GoogleMap>(find.byType(GoogleMap)).markers.single.onTap!();
+      await tester.pumpAndSettle();
+      expect(changes, isEmpty);
+
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(changes, [true]);
+      expect(find.byKey(const Key('sale-action-bar')), findsOneWidget);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(changes, [true, false]);
     });
 
     testWidgets('choosing another pin shows the new sale photo', (
@@ -1398,6 +1421,8 @@ void main() {
       ),
     );
 
+    await tester.ensureVisible(find.byKey(const ValueKey('sale-photo-0')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sale-photo-0')));
     await tester.pumpAndSettle();
 
@@ -1465,6 +1490,8 @@ void main() {
       ),
     );
 
+    await tester.ensureVisible(find.byKey(const ValueKey('sale-photo-0')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sale-photo-0')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('full-screen-photo-pages')), findsOneWidget);

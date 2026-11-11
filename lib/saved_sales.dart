@@ -53,7 +53,7 @@ class SavedSales extends ChangeNotifier {
   bool _isGuest = false;
   Set<String> _savedIds = {};
 
-  /// Taps still being written, so the heart changes right away.
+  /// Taps still being written, so the button changes right away.
   final _pending = <String, bool>{};
 
   /// Whether this device has already offered a guest an account for their
@@ -104,7 +104,7 @@ class SavedSales extends ChangeNotifier {
   }
 
   /// Saves the sale, or unsaves it if it's already saved. Returns whether
-  /// it's saved now. The heart changes at once; a failed write puts it back
+  /// it's saved now. The button changes at once; a failed write puts it back
   /// and rethrows.
   Future<bool> toggle(String saleId) async {
     final uid = _uid;
@@ -143,7 +143,7 @@ class SavedSales extends ChangeNotifier {
   }
 }
 
-/// Saves or unsaves a sale and says so in a small pill. Tapping the heart
+/// Saves or unsaves a sale and says so in a small pill. Tapping Save
 /// again undoes it. The first time a guest ever saves, a dialog offers an
 /// account instead; the sale is saved either way, and signing in keeps it.
 Future<void> toggleSavedSale(
@@ -164,11 +164,11 @@ Future<void> toggleSavedSale(
       SnackBar(
         // A pill just wide enough for its words, floating above the tab bar.
         behavior: SnackBarBehavior.floating,
-        width: saving ? 140 : 210,
+        width: saving ? 200 : 210,
         shape: const StadiumBorder(),
         duration: const Duration(seconds: 2),
         content: Text(
-          saving ? 'Saved' : 'Removed from saved',
+          saving ? 'Saved to My sales' : 'Removed from saved',
           textAlign: TextAlign.center,
         ),
       ),
@@ -207,7 +207,7 @@ Future<void> _offerAccountForSaves(BuildContext context) async {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Icon(
-                Icons.favorite,
+                Icons.bookmark_sharp,
                 size: 36,
                 color: Theme.of(dialogContext).colorScheme.primary,
               ),
@@ -242,55 +242,62 @@ Future<void> _offerAccountForSaves(BuildContext context) async {
   if (signIn == true && context.mounted) await openAccountSignIn(context);
 }
 
-/// The heart that saves a sale. [onPhoto] gives it a backing circle so it
-/// stays visible over photos.
+/// The Save button on a sale's page: a round bookmark next to Get
+/// directions, filled once saved. [labeled] adds the word Save (or Saved)
+/// for when it stands alone, without a directions button beside it.
 class SaveSaleButton extends StatelessWidget {
   const SaveSaleButton({
     super.key,
     required this.saleId,
-    this.onPhoto = false,
-    this.size = 24,
+    this.labeled = false,
     this.savedSales,
   });
 
   final String saleId;
-  final bool onPhoto;
-  final double size;
+  final bool labeled;
   final SavedSales? savedSales;
 
   @override
   Widget build(BuildContext context) {
     final controller = savedSales ?? SavedSales.instance;
-    final colorScheme = Theme.of(context).colorScheme;
+    final colors = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
         final saved = controller.isSaved(saleId);
-        final color = saved ? colorScheme.primary : colorScheme.onSurface;
+        void toggle() =>
+            toggleSavedSale(context, saleId, savedSales: controller);
+        final icon = Icon(
+          saved ? Icons.bookmark_sharp : Icons.bookmark_border_sharp,
+        );
         return Semantics(
           button: true,
           toggled: saved,
           label: 'Save sale',
           excludeSemantics: true,
-          onTap: () => toggleSavedSale(context, saleId, savedSales: controller),
-          child: IconButton(
-            key: Key('save-sale-$saleId'),
-            tooltip: saved ? 'Remove from saved' : 'Save sale',
-            onPressed: () =>
-                toggleSavedSale(context, saleId, savedSales: controller),
-            iconSize: size,
-            style: onPhoto
-                ? IconButton.styleFrom(
-                    backgroundColor: colorScheme.surface.withValues(
-                      alpha: 0.55,
-                    ),
-                  )
-                : null,
-            icon: Icon(
-              saved ? Icons.favorite : Icons.favorite_border,
-              color: color,
-            ),
-          ),
+          onTap: toggle,
+          child: labeled
+              ? OutlinedButton.icon(
+                  key: Key('save-sale-$saleId'),
+                  onPressed: toggle,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                  icon: icon,
+                  label: Text(saved ? 'Saved' : 'Save'),
+                )
+              : IconButton.outlined(
+                  key: Key('save-sale-$saleId'),
+                  tooltip: saved ? 'Remove from saved' : 'Save sale',
+                  onPressed: toggle,
+                  iconSize: 24,
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size.square(52),
+                    foregroundColor: colors.primary,
+                    side: BorderSide(color: colors.outline),
+                  ),
+                  icon: icon,
+                ),
         );
       },
     );

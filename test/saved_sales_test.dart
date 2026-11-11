@@ -126,7 +126,7 @@ void main() {
     expect(memberSaves.takeGuestNudge(), isFalse);
   });
 
-  testWidgets('the heart saves a sale and says so', (tester) async {
+  testWidgets('Save saves a sale and says so', (tester) async {
     final saved = SavedSales(FakeSavedSalesStore())..follow(member);
     await tester.pumpWidget(
       MaterialApp(
@@ -139,7 +139,7 @@ void main() {
     );
     await tester.pump();
     final heart = find.byKey(const Key('save-sale-a'));
-    expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+    expect(find.byIcon(Icons.bookmark_border_sharp), findsOneWidget);
     expect(
       tester.getSemantics(heart),
       matchesSemantics(
@@ -153,8 +153,8 @@ void main() {
 
     await tester.tap(heart);
     await tester.pump();
-    expect(find.byIcon(Icons.favorite), findsOneWidget);
-    expect(find.text('Saved'), findsOneWidget);
+    expect(find.byIcon(Icons.bookmark_sharp), findsOneWidget);
+    expect(find.text('Saved to My sales'), findsOneWidget);
     expect(
       tester.getSemantics(heart),
       matchesSemantics(
@@ -166,12 +166,12 @@ void main() {
       ),
     );
 
-    // No Undo button: tapping the heart again is the undo.
+    // No Undo button: tapping Save again is the undo.
     expect(find.text('Undo'), findsNothing);
     await tester.tap(heart);
     await tester.pumpAndSettle();
     expect(saved.isSaved('a'), isFalse);
-    expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+    expect(find.byIcon(Icons.bookmark_border_sharp), findsOneWidget);
     expect(find.text('Removed from saved'), findsOneWidget);
   });
 
@@ -211,7 +211,7 @@ void main() {
     await tester.tap(find.byKey(const Key('save-sale-b')));
     await tester.pump();
     expect(find.byKey(const Key('save-account-offer')), findsNothing);
-    expect(find.text('Saved'), findsOneWidget);
+    expect(find.text('Saved to My sales'), findsOneWidget);
   });
 
   test('a device that already asked doesn’t ask again', () {
@@ -451,5 +451,20 @@ void main() {
       ),
     );
     expect(badge.isLabelVisible, isFalse);
+  });
+
+  testWidgets('a labeled Save says Save, then Saved', (tester) async {
+    final saved = SavedSales(FakeSavedSalesStore())..follow(member);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SaveSaleButton(saleId: 'a', labeled: true, savedSales: saved),
+        ),
+      ),
+    );
+    expect(find.text('Save'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('save-sale-a')));
+    await tester.pump();
+    expect(find.text('Saved'), findsOneWidget);
   });
 }

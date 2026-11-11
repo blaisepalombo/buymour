@@ -1669,6 +1669,10 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int selectedIndex = 0;
   bool isPosting = false;
+
+  /// A sale on the Map tab is pulled up to its full page, which covers the
+  /// map, so the tab bar steps aside for its pinned actions.
+  bool mapSaleOpen = false;
   ShopperFilters shopperFilters = const ShopperFilters();
   LatLng? shopperLocation;
   Future<LatLng?>? shopperLocationRequest;
@@ -2417,6 +2421,11 @@ class _HomeScreenState extends State<HomeScreen> {
             isOffline: isOffline,
             error: snapshot.error,
             onRetry: retrySales,
+            onSaleOpenChanged: (open) {
+              if (mounted && open != mapSaleOpen) {
+                setState(() => mapSaleOpen = open);
+              }
+            },
           ),
           MyListingsScreen(
             sales: ownSales,
@@ -2506,7 +2515,8 @@ class _HomeScreenState extends State<HomeScreen> {
               index: isPosting ? 3 : selectedIndex,
               children: pages,
             ),
-            bottomNavigationBar: isPosting
+            bottomNavigationBar:
+                isPosting || (selectedIndex == 1 && mapSaleOpen)
                 ? null
                 : FloatingTabBar(
                     tabs: tabs,
@@ -2982,10 +2992,14 @@ class MapScreen extends StatefulWidget {
     required this.isOffline,
     required this.error,
     required this.onRetry,
+    this.onSaleOpenChanged,
   });
 
   final List<Sale> sales;
   final LatLng? shopperLocation;
+
+  /// Whether a sale is pulled up to its full page over the map.
+  final ValueChanged<bool>? onSaleOpenChanged;
   final Future<LatLng?> Function()? onLocateMe;
   final bool hasUpcomingSales;
   final ShopperFilters filters;
@@ -3083,6 +3097,7 @@ class _MapScreenState extends State<MapScreen> {
 
   void dismissSalePreview() {
     _sheetExpanded = false;
+    widget.onSaleOpenChanged?.call(false);
     if (selectedSale == null) return;
     setState(() => selectedSale = null);
   }
@@ -3389,6 +3404,7 @@ class _MapScreenState extends State<MapScreen> {
                       onInteraction: _ignoreMapTapsBriefly,
                       onExpandedChanged: (expanded) =>
                           _sheetExpanded = expanded,
+                      onFullyOpenChanged: widget.onSaleOpenChanged,
                     ),
             ),
           ),
@@ -3894,10 +3910,15 @@ class _MapSaleSheet extends StatefulWidget {
     required this.onClose,
     required this.onInteraction,
     required this.onExpandedChanged,
+    this.onFullyOpenChanged,
   });
 
   final Sale sale;
   final VoidCallback onClose;
+
+  /// True once the sheet is the full sale page, false as soon as it starts
+  /// back down, so the tab bar is only hidden while the page is open.
+  final ValueChanged<bool>? onFullyOpenChanged;
 
   /// Called whenever the sheet is touched, so stray map taps are ignored.
   final VoidCallback onInteraction;
@@ -3931,6 +3952,7 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
   double _collapsedHeight = 132;
   double _available = 0;
   bool _expanded = false;
+  bool _fullyOpen = false;
   bool _countedOpen = false;
 
   @override
@@ -3949,6 +3971,10 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
 
   @override
   void dispose() {
+    if (_fullyOpen) {
+      final notify = widget.onFullyOpenChanged;
+      WidgetsBinding.instance.addPostFrameCallback((_) => notify?.call(false));
+    }
     _expand.dispose();
     _pull.dispose();
     super.dispose();
@@ -3969,6 +3995,11 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
       // Rebuild so Back knows whether to shrink the sheet or leave the map.
       setState(() => _expanded = expanded);
       widget.onExpandedChanged(expanded);
+    }
+    final fullyOpen = _expand.value >= .999;
+    if (fullyOpen != _fullyOpen) {
+      _fullyOpen = fullyOpen;
+      widget.onFullyOpenChanged?.call(fullyOpen);
     }
     // Count a sale-detail view once each time the page is fully open.
     if (_expand.value >= 1 && !_countedOpen) {
@@ -4077,18 +4108,7 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
       mainAxisSize: MainAxisSize.min,
       children: [
         _SheetHandle(onTap: _expandFully, height: _handleHeight),
-        Stack(
-          children: [
-            _buildPreviewHeader(sale),
-            if (sale.id case final saleId?)
-              Positioned(
-                right: 0,
-                top: 0,
-                bottom: 12,
-                child: Center(child: SaveSaleButton(saleId: saleId)),
-              ),
-          ],
-        ),
+        _buildPreviewHeader(sale),
       ],
     );
   }
@@ -4212,9 +4232,6 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
             automaticallyImplyLeading: false,
             leading: BackButton(onPressed: _collapse),
             title: const SizedBox.shrink(),
-            actions: [
-              if (sale.id case final saleId?) SaveSaleButton(saleId: saleId),
-            ],
           ),
         ),
         Expanded(
@@ -4226,14 +4243,18 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
                 // Clamping, so pulling down at the top shrinks the sheet
                 // instead of bouncing the page.
                 physics: const ClampingScrollPhysics(),
-                padding: saleDetailsPadding.copyWith(
-                  bottom: saleDetailsPadding.bottom + tabBarInset(context),
+                padding: saleDetailsPadding,
+                children: saleDetailsSections(
+                  context,
+                  sale,
+                  inlineActions: false,
+                  showMapPreview: true,
                 ),
-                children: saleDetailsSections(context, sale),
               ),
             ),
           ),
         ),
+        SaleActionBar(sale: sale),
       ],
     );
   }
@@ -5879,7 +5900,7 @@ class MyListingsScreen extends StatefulWidget {
 
   final List<Sale> sales;
 
-  /// The upcoming sales this shopper has hearted that match the filters,
+  /// The upcoming sales this shopper has saved that match the filters,
   /// soonest first. Ended sales are left out.
   final List<Sale> savedSales;
 
@@ -6053,9 +6074,9 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
         );
       }
       return const _SalesStateView(
-        icon: Icons.favorite_border,
+        icon: Icons.bookmark_border_sharp,
         title: 'No saved sales yet',
-        message: 'Tap the heart on any sale to keep it here.',
+        message: 'Open a sale and tap Save to keep it here.',
       );
     }
     return ListView.separated(
@@ -6706,11 +6727,9 @@ class SaleCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           Expanded(
-                            child: _withSaveButton(
-                              _SaleCardFeaturedPhoto(
-                                key: Key('sale-card-photo-${sale.id}'),
-                                sale: sale,
-                              ),
+                            child: _SaleCardFeaturedPhoto(
+                              key: Key('sale-card-photo-${sale.id}'),
+                              sale: sale,
                             ),
                           ),
                           const SizedBox(height: 10),
@@ -6726,13 +6745,11 @@ class SaleCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Expanded(
-                          child: _withSaveButton(
-                            _SaleCardPhotoCarousel(
-                              key: Key('sale-card-photo-${sale.id}'),
-                              sale: sale,
-                              showControls: true,
-                              showCounter: true,
-                            ),
+                          child: _SaleCardPhotoCarousel(
+                            key: Key('sale-card-photo-${sale.id}'),
+                            sale: sale,
+                            showControls: true,
+                            showCounter: true,
                           ),
                         ),
                         Padding(
@@ -6758,20 +6775,7 @@ class SaleCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 14),
                       Expanded(child: _SaleCardDetails(sale: sale)),
-                      // The whole card opens the sale, so the heart can take
-                      // the chevron's place, up in the corner.
-                      SizedBox(
-                        height: sale.id == null ? 104 : 122,
-                        child: sale.id == null
-                            ? const Center(child: Icon(Icons.chevron_right))
-                            : Align(
-                                alignment: Alignment.topCenter,
-                                child: Transform.translate(
-                                  offset: const Offset(8, -8),
-                                  child: SaveSaleButton(saleId: sale.id!),
-                                ),
-                              ),
-                      ),
+                      const Icon(Icons.chevron_right),
                     ],
                   ),
                 ),
@@ -6779,39 +6783,6 @@ class SaleCard extends StatelessWidget {
       ),
     );
   }
-
-  /// Puts the heart in the photo's top corner, clear of the carousel's
-  /// arrows and photo counter.
-  Widget _withSaveButton(Widget photo) {
-    final saleId = sale.id;
-    if (saleId == null) return photo;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        _SaveButtonRoom(height: 46, child: photo),
-        Positioned(
-          top: 6,
-          right: 6,
-          child: SaveSaleButton(saleId: saleId, onPhoto: true, size: 22),
-        ),
-      ],
-    );
-  }
-}
-
-/// Tells item drawings under a corner heart to start below it.
-class _SaveButtonRoom extends InheritedWidget {
-  const _SaveButtonRoom({required this.height, required super.child});
-
-  final double height;
-
-  static double of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_SaveButtonRoom>()?.height ??
-      0;
-
-  @override
-  bool updateShouldNotify(_SaveButtonRoom oldWidget) =>
-      height != oldWidget.height;
 }
 
 class _SaleCardDetails extends StatelessWidget {
@@ -6935,10 +6906,8 @@ class SaleNoPhotoArt extends StatelessWidget {
           builder: (context, constraints) {
             var roomy = constraints.maxWidth >= 150;
             final padding = roomy ? 14.0 : 8.0;
-            // The grid is centered in the picture. With a heart in the top
-            // corner, it keeps that far from the top and the bottom alike,
-            // so it stays centered and clear of the heart.
-            final inset = math.max(padding, _SaveButtonRoom.of(context) - 12);
+            // The grid is centered in the picture.
+            final inset = padding;
             final width = math.max(0.0, constraints.maxWidth - padding * 2);
             final height = math.max(0.0, constraints.maxHeight - inset * 2);
             // Every cell is as wide as the longest label, so all the
@@ -7316,13 +7285,22 @@ class SaleTypeLabel extends StatelessWidget {
 
 /// The sale page content, shared by the full sale page and the map sheet so
 /// the fully open sheet looks exactly like the page.
+/// The sale page's content. [inlineActions] puts Get directions and Save in
+/// the page (the map sheet); the full sale page pins them in a bar at the
+/// bottom ([SaleActionBar]) and shows a small map ([showMapPreview]).
 List<Widget> saleDetailsSections(
   BuildContext context,
   Sale sale, {
   DirectionsPreferences? directionsPreferences,
   Future<bool> Function(Uri uri)? directionsLauncher,
   SaleReportSubmitter? onReport,
+  bool inlineActions = true,
+  bool showMapPreview = false,
+  VoidCallback? onMapPreviewTap,
 }) {
+  final canClaim = sale.source != null;
+  final canReport =
+      sale.id != null && sale.ownerId != AccountController.instance.user?.uid;
   return [
     Text(
       sale.title,
@@ -7378,8 +7356,8 @@ List<Widget> saleDetailsSections(
     ),
     const SizedBox(height: 8),
     Text(sale.description, style: const TextStyle(fontSize: 16, height: 1.5)),
-    const SizedBox(height: 32),
-    if (sale.addressLater)
+    if (sale.addressLater) ...[
+      const SizedBox(height: 24),
       // The pin is only the area, so directions would lead to the wrong spot.
       DetailRow(
         key: const Key('address-coming-soon'),
@@ -7387,19 +7365,30 @@ List<Widget> saleDetailsSections(
         text:
             'The host will add the exact address soon. Save this sale to '
             'find it again.',
-      )
-    else
-      FilledButton.icon(
-        onPressed: () => openDirections(
-          context,
-          sale,
-          preferences: directionsPreferences ?? DirectionsPreferences.instance,
-          launcher: directionsLauncher,
-        ),
-        icon: const Icon(Icons.directions),
-        label: const Text('Get directions'),
-        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
       ),
+    ],
+    if (showMapPreview && sale.hasLocation) ...[
+      const SizedBox(height: 24),
+      SaleMapPreview(
+        sale: sale,
+        onTap:
+            onMapPreviewTap ??
+            () => showSaleMapPopup(
+              context,
+              sale,
+              directionsPreferences: directionsPreferences,
+              directionsLauncher: directionsLauncher,
+            ),
+      ),
+    ],
+    if (inlineActions) ...[
+      const SizedBox(height: 32),
+      SaleActions(
+        sale: sale,
+        directionsPreferences: directionsPreferences,
+        directionsLauncher: directionsLauncher,
+      ),
+    ],
     if (sale.source?.postUrl case final postUrl?) ...[
       const SizedBox(height: 10),
       OutlinedButton.icon(
@@ -7411,32 +7400,36 @@ List<Widget> saleDetailsSections(
         style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
       ),
     ],
-    if (sale.source case final source?) ...[
+    if (canClaim || canReport) ...[
       const SizedBox(height: 18),
-      Center(
-        child: TextButton.icon(
-          key: const Key('claim-permit-sale'),
-          onPressed: () => claimPermitSale(context, sale, source),
-          icon: const Icon(Icons.home_outlined),
-          label: const Text('Is this your sale?'),
-        ),
-      ),
-    ],
-    if (sale.id != null &&
-        sale.ownerId != AccountController.instance.user?.uid) ...[
-      const SizedBox(height: 18),
-      Center(
-        child: TextButton.icon(
-          key: const Key('report-sale'),
-          onPressed: () => showReportSaleSheet(
-            context,
-            onSubmit:
-                onReport ?? (reason, note) => reportSale(sale, reason, note),
-          ),
-          icon: const Icon(Icons.flag_outlined),
-          label: const Text('Report this sale'),
-          style: TextButton.styleFrom(foregroundColor: mutedTextColor(context)),
-        ),
+      // Side by side, and onto two lines when the text is large.
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        children: [
+          if (sale.source case final source?)
+            TextButton.icon(
+              key: const Key('claim-permit-sale'),
+              onPressed: () => claimPermitSale(context, sale, source),
+              icon: const Icon(Icons.home_outlined),
+              label: const Text('Is this your sale?'),
+            ),
+          if (canReport)
+            TextButton.icon(
+              key: const Key('report-sale'),
+              onPressed: () => showReportSaleSheet(
+                context,
+                onSubmit:
+                    onReport ??
+                    (reason, note) => reportSale(sale, reason, note),
+              ),
+              icon: const Icon(Icons.flag_outlined),
+              label: const Text('Report this sale'),
+              style: TextButton.styleFrom(
+                foregroundColor: mutedTextColor(context),
+              ),
+            ),
+        ],
       ),
     ],
   ];
@@ -7500,12 +7493,7 @@ class SaleDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const SizedBox.shrink(),
-        actions: [
-          if (sale.id case final saleId?) SaveSaleButton(saleId: saleId),
-        ],
-      ),
+      appBar: AppBar(title: const SizedBox.shrink()),
       body: ListView(
         padding: saleDetailsPadding,
         children: saleDetailsSections(
@@ -7513,7 +7501,14 @@ class SaleDetailScreen extends StatelessWidget {
           sale,
           directionsPreferences: directionsPreferences,
           directionsLauncher: directionsLauncher,
+          inlineActions: false,
+          showMapPreview: true,
         ),
+      ),
+      bottomNavigationBar: SaleActionBar(
+        sale: sale,
+        directionsPreferences: directionsPreferences,
+        directionsLauncher: directionsLauncher,
       ),
     );
   }
@@ -7926,6 +7921,370 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Get directions and Save for a sale. With the address still to come
+/// there's nowhere to go yet, so Save stands alone with its label.
+class SaleActions extends StatelessWidget {
+  const SaleActions({
+    super.key,
+    required this.sale,
+    this.directionsPreferences,
+    this.directionsLauncher,
+  });
+
+  final Sale sale;
+  final DirectionsPreferences? directionsPreferences;
+  final Future<bool> Function(Uri uri)? directionsLauncher;
+
+  @override
+  Widget build(BuildContext context) {
+    final saleId = sale.id;
+    if (sale.addressLater) {
+      return saleId == null
+          ? const SizedBox.shrink()
+          : SaveSaleButton(saleId: saleId, labeled: true);
+    }
+    return _DirectionsAndSave(
+      directions: FilledButton.icon(
+        onPressed: () => openDirections(
+          context,
+          sale,
+          preferences: directionsPreferences ?? DirectionsPreferences.instance,
+          launcher: directionsLauncher,
+        ),
+        icon: const Icon(Icons.directions),
+        label: const Text('Get directions'),
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+      ),
+      save: saleId == null ? null : SaveSaleButton(saleId: saleId),
+    );
+  }
+}
+
+/// [SaleActions] pinned to the bottom of the sale page, in thumb reach
+/// however long the page is.
+class SaleActionBar extends StatelessWidget {
+  const SaleActionBar({
+    super.key,
+    required this.sale,
+    this.directionsPreferences,
+    this.directionsLauncher,
+  });
+
+  final Sale sale;
+  final DirectionsPreferences? directionsPreferences;
+  final Future<bool> Function(Uri uri)? directionsLauncher;
+
+  @override
+  Widget build(BuildContext context) {
+    if (sale.addressLater && sale.id == null) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    final bar = DecoratedBox(
+      key: const Key('sale-action-bar'),
+      decoration: BoxDecoration(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        border: Border(top: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: SaleActions(
+            sale: sale,
+            directionsPreferences: directionsPreferences,
+            directionsLauncher: directionsLauncher,
+          ),
+        ),
+      ),
+    );
+    // Kept in place (just hidden) so the page doesn't shift behind the
+    // pop-up.
+    return ValueListenableBuilder<bool>(
+      valueListenable: saleMapPopupOpen,
+      builder: (context, popupOpen, _) => Visibility(
+        visible: !popupOpen,
+        maintainSize: true,
+        maintainAnimation: true,
+        maintainState: true,
+        child: bar,
+      ),
+    );
+  }
+}
+
+/// The sale's pin, or for a sale whose address comes later, a circle around
+/// the area. Shared by the small map and the pop-up.
+Set<Marker> _saleMapMarkers(Sale sale, BitmapDescriptor? pin) =>
+    sale.addressLater
+    ? const {}
+    : {
+        Marker(
+          markerId: const MarkerId('sale'),
+          position: sale.location,
+          icon: pin ?? BitmapDescriptor.defaultMarker,
+        ),
+      };
+
+/// The same pins the Map tab draws, made once per sale type.
+final _saleMapPins = <String, Future<BitmapDescriptor>>{};
+
+Future<BitmapDescriptor> saleMapPin(String saleType) {
+  final type = _mapPinSaleTypes.contains(saleType) ? saleType : 'Other';
+  return _saleMapPins[type] ??= createMapMarkerIcon(type, selected: true);
+}
+
+Set<Circle> _saleMapCircles(Sale sale) => sale.addressLater
+    ? {
+        Circle(
+          circleId: const CircleId('area'),
+          center: sale.location,
+          radius: 900,
+          fillColor: buymourGreen.withValues(alpha: 0.18),
+          strokeColor: buymourGreen,
+          strokeWidth: 2,
+        ),
+      }
+    : const {};
+
+/// True while the map pop-up is open, so the page's own action bar steps
+/// aside and the pop-up's Get directions is the only one on screen.
+final saleMapPopupOpen = ValueNotifier<bool>(false);
+
+/// Opens a map of the sale that can be dragged and zoomed, over the page.
+Future<void> showSaleMapPopup(
+  BuildContext context,
+  Sale sale, {
+  DirectionsPreferences? directionsPreferences,
+  Future<bool> Function(Uri uri)? directionsLauncher,
+}) async {
+  saleMapPopupOpen.value = true;
+  try {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => SaleMapPopup(
+        sale: sale,
+        directionsPreferences: directionsPreferences,
+        directionsLauncher: directionsLauncher,
+      ),
+    );
+  } finally {
+    saleMapPopupOpen.value = false;
+  }
+}
+
+/// A large pop-up map of one sale, with Get directions and Save below it.
+class SaleMapPopup extends StatelessWidget {
+  const SaleMapPopup({
+    super.key,
+    required this.sale,
+    this.directionsPreferences,
+    this.directionsLauncher,
+  });
+
+  final Sale sale;
+  final DirectionsPreferences? directionsPreferences;
+  final Future<bool> Function(Uri uri)? directionsLauncher;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final mapHeight = math.min(size.height * 0.62, 560.0);
+    final colors = Theme.of(context).colorScheme;
+    return FutureBuilder<BitmapDescriptor>(
+      future: saleMapPin(sale.type),
+      builder: (context, snapshot) {
+        final pin = snapshot.data;
+        return Dialog(
+          key: const Key('sale-map-popup'),
+          insetPadding: const EdgeInsets.all(16),
+          backgroundColor: colors.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: mapHeight,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: Semantics(
+                          label: sale.addressLater
+                              ? 'Map of the area around ${sale.address}'
+                              : 'Map showing ${sale.displayAddress}',
+                          child: GoogleMap(
+                            initialCameraPosition: CameraPosition(
+                              target: sale.location,
+                              zoom: sale.addressLater ? 13 : 15.5,
+                            ),
+                            style:
+                                Theme.of(context).brightness == Brightness.dark
+                                ? shopperDarkMapStyle
+                                : shopperMapStyle,
+                            markers: _saleMapMarkers(sale, pin),
+                            circles: _saleMapCircles(sale),
+                            webCameraControlEnabled: false,
+                            mapToolbarEnabled: false,
+                            zoomControlsEnabled: false,
+                            myLocationButtonEnabled: false,
+                            // One finger moves the map in a pop-up on the web too.
+                            webGestureHandling: WebGestureHandling.greedy,
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 10,
+                        right: 10,
+                        // On web the map is an HTML element, so the button needs
+                        // a layer above it to take taps.
+                        child: PointerInterceptor(
+                          child: IconButton.filledTonal(
+                            key: const Key('close-sale-map'),
+                            tooltip: 'Close map',
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        sale.displayAddress,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SaleActions(
+                        sale: sale,
+                        directionsPreferences: directionsPreferences,
+                        directionsLauncher: directionsLauncher,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A small map of where the sale is, above the actions. It doesn't move or
+/// zoom, so it never catches a scroll meant for the page. A sale whose
+/// address comes later shows a circle around the area instead of a pin.
+class SaleMapPreview extends StatelessWidget {
+  const SaleMapPreview({super.key, required this.sale, this.onTap});
+
+  final Sale sale;
+
+  /// Opens the map pop-up. Null leaves the preview as a picture.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final area = sale.addressLater;
+    final place = area ? sale.address : sale.displayAddress;
+    return FutureBuilder<BitmapDescriptor>(
+      future: saleMapPin(sale.type),
+      builder: (context, snapshot) {
+        final pin = snapshot.data;
+        return Semantics(
+          key: const Key('sale-map-preview'),
+          image: onTap == null,
+          button: onTap != null,
+          label: area ? 'Map of the area around $place' : 'Map showing $place',
+          hint: onTap == null ? null : 'Opens the map',
+          onTap: onTap,
+          excludeSemantics: true,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: SizedBox(
+              height: 170,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  IgnorePointer(
+                    child: GoogleMap(
+                      initialCameraPosition: CameraPosition(
+                        target: sale.location,
+                        zoom: area ? 12.5 : 15,
+                      ),
+                      style: Theme.of(context).brightness == Brightness.dark
+                          ? shopperDarkMapStyle
+                          : shopperMapStyle,
+                      markers: _saleMapMarkers(sale, pin),
+                      circles: _saleMapCircles(sale),
+                      liteModeEnabled:
+                          defaultTargetPlatform == TargetPlatform.android,
+                      webCameraControlEnabled: false,
+                      mapToolbarEnabled: false,
+                      zoomControlsEnabled: false,
+                      myLocationButtonEnabled: false,
+                      compassEnabled: false,
+                      scrollGesturesEnabled: false,
+                      zoomGesturesEnabled: false,
+                      rotateGesturesEnabled: false,
+                      tiltGesturesEnabled: false,
+                    ),
+                  ),
+                  if (onTap != null)
+                    // On web the map is an HTML element, so taps need a layer
+                    // above it to reach Flutter.
+                    PointerInterceptor(
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          key: const Key('open-sale-map'),
+                          onTap: onTap,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Get directions across most of the width, with the round Save button
+/// beside it.
+class _DirectionsAndSave extends StatelessWidget {
+  const _DirectionsAndSave({required this.directions, this.save});
+
+  final Widget directions;
+  final Widget? save;
+
+  @override
+  Widget build(BuildContext context) {
+    final save = this.save;
+    if (save == null) return directions;
+    return Row(
+      children: [
+        Expanded(child: directions),
+        const SizedBox(width: 10),
+        save,
+      ],
     );
   }
 }
