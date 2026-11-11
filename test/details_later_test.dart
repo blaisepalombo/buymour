@@ -242,4 +242,73 @@ void main() {
     expect(find.text('Pin placed automatically'), findsOneWidget);
     expect(find.text('City or neighborhood'), findsOneWidget);
   });
+
+  testWidgets('the sale page pins its actions and shows a small map', (
+    tester,
+  ) async {
+    final sale = Sale.fromMap(
+      laterSaleData(addressLater: false, hoursLater: false),
+      id: 'pinned',
+    );
+    await tester.pumpWidget(MaterialApp(home: SaleDetailScreen(sale: sale)));
+    final bar = find.byKey(const Key('sale-action-bar'));
+    expect(bar, findsOneWidget);
+    expect(
+      find.descendant(of: bar, matching: find.text('Get directions')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: bar,
+        matching: find.byKey(const Key('save-sale-pinned')),
+      ),
+      findsOneWidget,
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('sale-map-preview')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const Key('sale-map-preview')), findsOneWidget);
+  });
+
+  testWidgets('with the address to come, the bar only offers Save', (
+    tester,
+  ) async {
+    final sale = Sale.fromMap(laterSaleData(), id: 'later');
+    await tester.pumpWidget(MaterialApp(home: SaleDetailScreen(sale: sale)));
+    expect(find.text('Get directions'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sale-action-bar')),
+        matching: find.text('Save'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('tapping the small map opens a map that can be closed', (
+    tester,
+  ) async {
+    final sale = Sale.fromMap(
+      laterSaleData(addressLater: false, hoursLater: false),
+      id: 'popup',
+    );
+    await tester.pumpWidget(MaterialApp(home: SaleDetailScreen(sale: sale)));
+    final preview = find.byKey(const Key('open-sale-map'));
+    await tester.scrollUntilVisible(
+      preview,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sale-map-popup')), findsOneWidget);
+    // Only the pop-up offers directions while it's open.
+    expect(find.text('Get directions').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('close-sale-map')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sale-map-popup')), findsNothing);
+  });
 }
