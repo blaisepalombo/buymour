@@ -1,10 +1,11 @@
 // Admin tool: open a Facebook (or any) sale post in a built-in browser, read
 // it on the phone, and let Claude (through the draftSaleFromPost function)
-// turn it into a draft. Only the BuyMour account sees it.
+// turn it into a draft. Only the import accounts see it.
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -13,14 +14,26 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'accounts.dart';
 import 'main.dart';
 
-const buymourAdminEmails = {'buymour@gmail.com'};
+/// SHA-256 of each account allowed to import posts (lowercase email). The
+/// app ships to the public, so it holds fingerprints rather than personal
+/// emails; the draftSaleFromPost function keeps the real list and checks
+/// every call itself.
+const _importAccountHashes = {
+  // buymour@gmail.com
+  '4c4dc61c453aaf617662b8d5e9e7a9d12002843849a990c397af78a00eec9b9a',
+  // A tester's account (#81: no personal emails in shipped code).
+  '0e9e8163be323a01c0d5348af29f5d21e1a13b2b31c2babd06efbeca58afa7d3',
+};
 
-/// The link import is for the verified BuyMour account, on a phone.
-bool canImportPostLinks(AccountUser? user) =>
-    !kIsWeb &&
-    user != null &&
-    user.isVerified &&
-    buymourAdminEmails.contains(user.email?.toLowerCase());
+/// The link import is for the verified import accounts, on a phone.
+bool canImportPostLinks(AccountUser? user) {
+  final email = user?.email?.trim().toLowerCase();
+  if (kIsWeb || user == null || !user.isVerified || email == null) {
+    return false;
+  }
+  final hash = sha256.convert(utf8.encode(email)).toString();
+  return _importAccountHashes.contains(hash);
+}
 
 /// Reads the open page: its text, and the large photos in it.
 const _readPostScript = r'''

@@ -53,6 +53,7 @@ dependencies:
   geocoding: ^5.0.1
   webview_flutter: ^4.14.1
   cloud_functions: ^6.5.1
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
