@@ -14,6 +14,9 @@ function Read-PlainTextSecret([string] $Prompt) {
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $keystorePath = Join-Path $env:USERPROFILE 'OneDrive\Documents\BuyMour\Signing\buymour-upload.jks'
 $pubspecPath = Join-Path $repositoryRoot 'pubspec.yaml'
+# What testers see in App Distribution. Edit it with each release (or type
+# new notes when the build asks), and commit it with the version bump.
+$notesPath = Join-Path $PSScriptRoot 'android_beta_notes.txt'
 $originalPubspec = $null
 $uploaded = $false
 
@@ -45,7 +48,21 @@ try {
         $versionMatch.Index, "version: $versionName+$buildNumber")
     [IO.File]::WriteAllText($pubspecPath, $bumpedPubspec, (New-Object Text.UTF8Encoding $false))
     $betaLabel = "$versionName ($buildNumber)"
-    $releaseNotes = "BuyMour beta ${betaLabel}: a simpler Post a sale form (no tab bar while posting, Tags instead of Categories, cleaner spacing); a new Posted filter (last 24 hours, 3 days, or week); tidier filter chips on phones; and evenly sized item drawings on sales without photos. Please try posting a sale and using the filters."
+
+    $notes = if (Test-Path $notesPath) { ([IO.File]::ReadAllText($notesPath)).Trim() } else { '' }
+    Write-Host ''
+    Write-Host "What's new in $betaLabel (from tool\android_beta_notes.txt):" -ForegroundColor Cyan
+    Write-Host $(if ($notes) { $notes } else { '(none yet)' })
+    Write-Host ''
+    $typedNotes = (Read-Host 'Press Enter to use these notes, or type new ones').Trim()
+    if ($typedNotes) {
+        $notes = $typedNotes
+        [IO.File]::WriteAllText($notesPath, "$notes`n", (New-Object Text.UTF8Encoding $false))
+    }
+    if (-not $notes) {
+        throw 'Testers need notes. Type them when asked, or write them in tool\android_beta_notes.txt.'
+    }
+    $releaseNotes = "BuyMour beta ${betaLabel}: $notes"
 
     if ([string]::IsNullOrWhiteSpace($env:BUYMOUR_ANDROID_MAPS_API_KEY)) {
         $env:BUYMOUR_ANDROID_MAPS_API_KEY = Read-PlainTextSecret 'Enter the Android Maps API key'
@@ -91,7 +108,7 @@ try {
     $uploaded = $true
     Write-Host ''
     Write-Host "SUCCESS: BuyMour beta ${betaLabel} is signed and uploaded." -ForegroundColor Green
-    Write-Host "pubspec.yaml now says build $buildNumber. Commit it so the next beta goes higher."
+    Write-Host "pubspec.yaml now says build $buildNumber. Commit it (and tool\android_beta_notes.txt) so the next beta goes higher."
 }
 catch {
     Write-Host ''

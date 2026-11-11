@@ -1,0 +1,1 @@
+Posting a sale now lets you add the address or the hours later: tick the box on those steps, and shoppers see "coming soon" until you edit the sale. Also a security update and smaller fixes. Please try posting a sale with the address or hours left for later.
