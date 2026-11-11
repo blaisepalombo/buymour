@@ -961,7 +961,7 @@ void main() {
     );
 
     expect(find.text('Neighborhood sale'), findsOneWidget);
-    expect(find.text('Sat, Oct 10, 2026 · 8:00 AM–2:00 PM'), findsOneWidget);
+    expect(find.text('Sat, Oct 10 · 8 AM–2 PM'), findsOneWidget);
     expect(find.text('123 Main Street'), findsOneWidget);
     expect(find.text('Garage Sale'), findsOneWidget);
     expect(
@@ -1022,7 +1022,7 @@ void main() {
     expect(border.top.color, isNot(Colors.transparent));
   });
 
-  test('long card schedules show the first day and remaining day count', () {
+  test('long multi-day previews show only the days', () {
     final schedule = List.generate(
       4,
       (index) => SaleDayHours(
@@ -1031,14 +1031,10 @@ void main() {
       ),
     );
 
-    final lines = formatSaleCardScheduleLines(schedule);
-
-    expect(lines, hasLength(2));
-    expect(lines.first, contains('Sat, Oct 10'));
-    expect(lines.last, '+ 3 more days');
+    expect(formatSalePreviewLine(schedule), 'Sat–Tue, Oct 10–13');
   });
 
-  test('card schedule combines two hour groups into one compact line', () {
+  test('previews add the hours only when every day shares them', () {
     final schedule = [
       SaleDayHours(
         startsAt: DateTime(2026, 10, 10, 8),
@@ -1050,7 +1046,17 @@ void main() {
       ),
     ];
 
-    expect(formatSaleCardScheduleLine(schedule), 'Sat 8–2 · Sun 10–1');
+    expect(formatSalePreviewLine(schedule), 'Sat–Sun, Oct 10–11');
+    expect(
+      formatSalePreviewLine([
+        for (final day in [10, 11])
+          SaleDayHours(
+            startsAt: DateTime(2026, 10, day, 8),
+            endsAt: DateTime(2026, 10, day, 14),
+          ),
+      ]),
+      'Sat–Sun, Oct 10–11 · 8 AM–2 PM',
+    );
   });
 
   test('card location keeps the useful street and city', () {
@@ -1100,7 +1106,7 @@ void main() {
       tester.getSize(cards.at(0)).height,
       tester.getSize(cards.at(1)).height,
     );
-    expect(find.textContaining('+2 more'), findsOneWidget);
+    expect(find.text('Sat–Tue, Oct 10–13'), findsOneWidget);
     for (final id in ['short', 'long']) {
       final photo = tester.getRect(find.byKey(Key('sale-card-photo-$id')));
       final schedule = tester.getRect(
@@ -1372,8 +1378,8 @@ void main() {
 
     await tester.pumpWidget(MaterialApp(home: SaleDetailScreen(sale: sale)));
 
-    expect(find.text('Sat, Oct 10 · 8:00 AM–4:00 PM'), findsOneWidget);
-    expect(find.text('Sun, Oct 11 · 9:00 AM–1:00 PM'), findsOneWidget);
+    expect(find.text('Sat, Oct 10 · 8 AM–4 PM'), findsOneWidget);
+    expect(find.text('Sun, Oct 11 · 9 AM–1 PM'), findsOneWidget);
   });
 
   testWidgets('sale photos open, swipe, and close in the full-screen viewer', (

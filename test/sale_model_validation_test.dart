@@ -459,8 +459,8 @@ void main() {
         ),
       ];
 
-      expect(formatSaleScheduleLines(schedule), [
-        'Tuesday–Thursday · 9:00 AM–5:00 PM',
+      expect(formatSaleScheduleRows(schedule), [
+        (day: 'Tue–Thu, Oct 13–15', hours: '9 AM–5 PM'),
       ]);
       expect(
         formatSaleScheduleSummary(schedule),
@@ -545,7 +545,7 @@ void main() {
         ),
       ];
 
-      expect(formatSaleScheduleLines(schedule), hasLength(2));
+      expect(formatSaleScheduleRows(schedule), hasLength(2));
     });
 
     test('groups adjacent matching days and leaves other hours separate', () {
@@ -564,9 +564,9 @@ void main() {
         ),
       ];
 
-      expect(formatSaleScheduleLines(schedule), [
-        'Tuesday–Wednesday · 9:00 AM–5:00 PM',
-        'Thu, Oct 15 · 10:00 AM–2:00 PM',
+      expect(formatSaleScheduleRows(schedule), [
+        (day: 'Tue–Wed, Oct 13–14', hours: '9 AM–5 PM'),
+        (day: 'Thu, Oct 15', hours: '10 AM–2 PM'),
       ]);
     });
   });
