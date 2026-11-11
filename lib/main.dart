@@ -372,7 +372,8 @@ String formatSameHoursSchedule(List<SaleDayHours> schedule) {
       '${formatSaleTime(first.endsAt)}';
 }
 
-List<String> formatSaleScheduleLines(List<SaleDayHours> schedule) {
+/// Consecutive days with the same hours, in order.
+List<List<SaleDayHours>> groupSaleDays(List<SaleDayHours> schedule) {
   if (schedule.isEmpty) return const [];
   final ordered = [...schedule]
     ..sort((first, second) => first.startsAt.compareTo(second.startsAt));
@@ -389,37 +390,92 @@ List<String> formatSaleScheduleLines(List<SaleDayHours> schedule) {
     }
   }
   groups.add(currentGroup);
-
-  return groups
-      .map(
-        (group) => group.length > 1
-            ? formatSameHoursSchedule(group)
-            : formatSaleDayHours(
-                group.single,
-                includeYear: ordered.length == 1,
-              ),
-      )
-      .toList(growable: false);
+  return groups;
 }
 
-List<String> formatSaleCardScheduleLines(
+/// "Oct 24", "Oct 24–26", or "Oct 31–Nov 2", with the year only when asked.
+String _saleDateSpan(
+  DateTime first,
+  DateTime last, {
+  bool includeYear = false,
+}) {
+  final start = '${_monthNames[first.month - 1]} ${first.day}';
+  final year = includeYear ? ', ${last.year}' : '';
+  if (dateOnly(first) == dateOnly(last)) return '$start$year';
+  final end = first.month == last.month && first.year == last.year
+      ? '${last.day}'
+      : '${_monthNames[last.month - 1]} ${last.day}';
+  return '$start–$end$year';
+}
+
+/// "Fri, Oct 24" or "Fri–Sun, Oct 24–26".
+String _saleDayRangeLabel(
+  DateTime first,
+  DateTime last, {
+  bool includeYear = false,
+}) {
+  final firstDay = _weekdayNames[first.weekday - 1];
+  final days = dateOnly(first) == dateOnly(last)
+      ? firstDay
+      : '$firstDay–${_weekdayNames[last.weekday - 1]}';
+  return '$days, ${_saleDateSpan(first, last, includeYear: includeYear)}';
+}
+
+/// The sale page's schedule: one row per day, or per run of days with the
+/// same hours. The year shows only when the sale crosses into another year.
+List<({String day, String hours})> formatSaleScheduleRows(
+  List<SaleDayHours> schedule,
+) {
+  final groups = groupSaleDays(schedule);
+  if (groups.isEmpty) return const [];
+  final includeYear =
+      groups.first.first.startsAt.year != groups.last.last.startsAt.year;
+  return [
+    for (final group in groups)
+      (
+        day: _saleDayRangeLabel(
+          group.first.startsAt,
+          group.last.startsAt,
+          includeYear: includeYear,
+        ),
+        hours: _formatCompactSaleTimeRange(group.first),
+      ),
+  ];
+}
+
+/// One short line for previews (cards, the map sheet): the days, plus the
+/// hours only when every day shares them. "Sat, Oct 25 · 8 AM–2 PM",
+/// "Fri–Sun, Oct 24–26", "Fri, Sat & Mon, Oct 24–27", "Oct 24–Nov 2 · 5 days".
+String formatSalePreviewLine(
   List<SaleDayHours> schedule, {
+  bool showHours = true,
   String? fallbackText,
 }) {
-  if (schedule.isEmpty) {
-    final fallback = fallbackText?.trim() ?? '';
-    return fallback.isEmpty ? const [] : [fallback];
-  }
-  final lines = formatSaleScheduleLines(schedule);
-  if (lines.length <= 2) return lines;
-
+  if (schedule.isEmpty) return fallbackText?.trim() ?? '';
   final ordered = [...schedule]
     ..sort((first, second) => first.startsAt.compareTo(second.startsAt));
-  final remainingDays = ordered.length - 1;
-  return [
-    formatSaleDayHours(ordered.first, includeYear: false),
-    '+ $remainingDays more ${remainingDays == 1 ? 'day' : 'days'}',
-  ];
+  final first = ordered.first.startsAt;
+  final last = ordered.last.startsAt;
+  final consecutive = [
+    for (var i = 1; i < ordered.length; i++)
+      saleDaysAreConsecutive(ordered[i - 1], ordered[i]),
+  ].every((value) => value);
+  final String days;
+  if (consecutive) {
+    days = _saleDayRangeLabel(first, last);
+  } else if (ordered.length <= 3) {
+    final names = [
+      for (final day in ordered) _weekdayNames[day.startsAt.weekday - 1],
+    ];
+    final joined = names.length == 2
+        ? names.join(' & ')
+        : '${names.take(names.length - 1).join(', ')} & ${names.last}';
+    days = '$joined, ${_saleDateSpan(first, last)}';
+  } else {
+    days = '${_saleDateSpan(first, last)} · ${ordered.length} days';
+  }
+  if (!showHours || !saleScheduleUsesSameHours(ordered)) return days;
+  return '$days · ${_formatCompactSaleTimeRange(ordered.first)}';
 }
 
 String _formatCompactSaleTime(DateTime value, {bool showPeriod = true}) {
@@ -442,40 +498,6 @@ String _formatCompactSaleTimeRange(
   final samePeriod = (day.startsAt.hour < 12) == (day.endsAt.hour < 12);
   return '${_formatCompactSaleTime(day.startsAt, showPeriod: !samePeriod)}–'
       '${_formatCompactSaleTime(day.endsAt)}';
-}
-
-String formatSaleCardScheduleLine(
-  List<SaleDayHours> schedule, {
-  String? fallbackText,
-}) {
-  if (schedule.isEmpty) return fallbackText?.trim() ?? '';
-  final ordered = [...schedule]
-    ..sort((first, second) => first.startsAt.compareTo(second.startsAt));
-  final groups = <List<SaleDayHours>>[];
-  var currentGroup = <SaleDayHours>[ordered.first];
-  for (final day in ordered.skip(1)) {
-    final previous = currentGroup.last;
-    if (saleDaysAreConsecutive(previous, day) &&
-        saleDaysUseSameHours(previous, day)) {
-      currentGroup.add(day);
-    } else {
-      groups.add(currentGroup);
-      currentGroup = [day];
-    }
-  }
-  groups.add(currentGroup);
-
-  final visibleGroups = groups.take(2).map((group) {
-    final first = group.first;
-    final last = group.last;
-    final dayLabel = group.length == 1
-        ? _weekdayNames[first.startsAt.weekday - 1]
-        : '${_weekdayNames[first.startsAt.weekday - 1]}–'
-              '${_weekdayNames[last.startsAt.weekday - 1]}';
-    return '$dayLabel ${_formatCompactSaleTimeRange(first, showPeriods: groups.length == 1)}';
-  }).toList();
-  if (groups.length > 2) visibleGroups.add('+${groups.length - 2} more');
-  return visibleGroups.join(' · ');
 }
 
 String formatSaleCardLocation(String address) {
@@ -4146,11 +4168,16 @@ class _MapSaleSheetState extends State<_MapSaleSheet>
                           const SizedBox(height: 3),
                           SaleTypeLabel(saleType: sale.type),
                           const SizedBox(height: 3),
-                          DailyScheduleView(
-                            schedule: sale.shownSchedule,
-                            fallbackText: sale.time,
-                            showIcon: false,
-                            compact: true,
+                          Text(
+                            salePreviewLine(sale),
+                            key: const Key('map-sheet-schedule'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           const SizedBox(height: 4),
                           Text(
@@ -6459,11 +6486,15 @@ class MyListingCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            DailyScheduleView(
-              schedule: sale.shownSchedule,
-              fallbackText: sale.time,
-              showIcon: false,
-              compact: true,
+            Text(
+              salePreviewLine(sale),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.primary,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const SizedBox(height: 5),
             Text(
@@ -6564,82 +6595,75 @@ class LaterCheckbox extends StatelessWidget {
   }
 }
 
+/// The sale page's schedule: one line per day (or run of days with the same
+/// hours), like "Sat, Nov 21 · 6 AM–4 PM". Laid out like [DetailRow], so it
+/// lines up with the rows below it. Long lines wrap instead of shrinking.
 class DailyScheduleView extends StatelessWidget {
   const DailyScheduleView({
     super.key,
     required this.schedule,
     this.fallbackText,
     this.showIcon = true,
-    this.compact = false,
-    this.summarizeForCard = false,
-    this.reservedLineCount = 0,
   });
 
   final List<SaleDayHours> schedule;
   final String? fallbackText;
   final bool showIcon;
-  final bool compact;
-  final bool summarizeForCard;
-  final int reservedLineCount;
 
   @override
   Widget build(BuildContext context) {
-    final lines = summarizeForCard
-        ? formatSaleCardScheduleLines(schedule, fallbackText: fallbackText)
-        : schedule.isEmpty
-        ? [?fallbackText]
-        : formatSaleScheduleLines(schedule);
-    final fontSize = compact ? 13.0 : 16.0;
-    const textHeight = 1.35;
+    final colors = Theme.of(context).colorScheme;
     final textStyle = TextStyle(
-      color: Theme.of(context).colorScheme.primary,
+      color: colors.primary,
+      fontSize: 16,
       fontWeight: FontWeight.w700,
-      fontSize: fontSize,
-      height: textHeight,
+      height: 1.35,
     );
-    final scheduleColumn = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: lines
-          .map(
-            (line) => SizedBox(
-              width: double.infinity,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  line,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: textStyle,
-                ),
-              ),
-            ),
-          )
-          .toList(),
-    );
-    final scheduleText = reservedLineCount > 0
-        ? SizedBox(
-            height: fontSize * textHeight * reservedLineCount + 10,
-            child: scheduleColumn,
-          )
-        : scheduleColumn;
-
-    if (!showIcon) return scheduleText;
-    return Row(
+    final lines = [
+      for (final row in formatSaleScheduleRows(schedule))
+        '${row.day} · ${row.hours}',
+    ];
+    if (lines.isEmpty && (fallbackText ?? '').isNotEmpty) {
+      lines.add(fallbackText!);
+    }
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(
-          Icons.schedule,
-          color: Theme.of(context).colorScheme.primary,
-          size: 26,
-        ),
-        const SizedBox(width: 16),
-        Expanded(child: scheduleText),
+        for (final (index, line) in lines.indexed)
+          Padding(
+            padding: EdgeInsets.only(top: index == 0 ? 0 : 4),
+            child: Text(
+              line,
+              key: Key('schedule-line-$index'),
+              style: textStyle,
+            ),
+          ),
+      ],
+    );
+
+    if (!showIcon) return content;
+    return Row(
+      // One line sits centered on the icon, like the rows below it; more
+      // lines start level with it.
+      crossAxisAlignment: lines.length > 1
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      children: [
+        Icon(Icons.schedule, color: colors.primary),
+        const SizedBox(width: 12),
+        Expanded(child: content),
       ],
     );
   }
 }
+
+/// A sale's days on one line, for previews like the map sheet and cards.
+/// Uses the stored days even when the hours aren't known, just without hours.
+String salePreviewLine(Sale sale) => formatSalePreviewLine(
+  sale.effectiveSchedule,
+  showHours: sale.shownSchedule.isNotEmpty,
+  fallbackText: sale.time.split(' · ').first,
+);
 
 class SaleCard extends StatelessWidget {
   const SaleCard({
@@ -6826,12 +6850,7 @@ class _SaleCardDetails extends StatelessWidget {
             ),
           ),
           Text(
-            formatSaleCardScheduleLine(
-              sale.shownSchedule,
-              // Cards are narrow: "Oct 29–30 · Hours not listed" shows as
-              // "Oct 29–30", and the sale page spells out the rest.
-              fallbackText: sale.time.split(' · ').first,
-            ),
+            salePreviewLine(sale),
             key: Key('sale-card-schedule-${sale.id}'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
