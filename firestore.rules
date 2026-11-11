@@ -23,7 +23,9 @@ service cloud.firestore {
         'createdAt',
         'schedule',
         'organizerName',
-        'hidden'
+        'hidden',
+        'addressLater',
+        'hoursLater'
       ];
     }
 
@@ -179,7 +181,9 @@ service cloud.firestore {
         && data.longitude >= -180
         && data.longitude <= 180
         && validPhotoUrls(data.photoUrls)
-        && (!('organizerName' in data) || validDisplayName(data.organizerName));
+        && (!('organizerName' in data) || validDisplayName(data.organizerName))
+        && (!('addressLater' in data) || data.addressLater is bool)
+        && (!('hoursLater' in data) || data.hoursLater is bool);
     }
 
     // Google and Apple accounts arrive verified; email accounts must confirm

@@ -17,7 +17,6 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:google_places_sdk_plus/google_places_sdk_plus.dart' as places;
 import 'package:geolocator/geolocator.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
-import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:url_launcher/link.dart';
@@ -29,12 +28,11 @@ import 'floating_tab_bar.dart';
 import 'garage_intro.dart';
 import 'motion.dart';
 import 'place_names.dart';
+import 'post_import.dart';
 import 'reports.dart';
 import 'saved_sales.dart';
-import 'web_image_drop_bridge.dart';
 
 const buymourPlacesApiKey = String.fromEnvironment('BUYMOUR_PLACES_API_KEY');
-const buymourImageProxyUrl = String.fromEnvironment('BUYMOUR_IMAGE_PROXY_URL');
 
 /// Developer-only: points the app at the local Firebase emulators so demo
 /// data (see tool/seed-demo-sales.mjs) never touches production. Off unless
@@ -500,6 +498,19 @@ String formatSaleCardLocation(String address) {
   return '$street · $city';
 }
 
+/// The sale's dates when the hours aren't known yet, like
+/// "Sat, Nov 14, 2026 · Hours coming soon".
+String formatSaleDatesHoursLater(List<SaleDayHours> schedule) {
+  if (schedule.isEmpty) return '';
+  final first = schedule.first.startsAt;
+  final last = schedule.last.startsAt;
+  final dates = dateOnly(first) == dateOnly(last)
+      ? formatSaleDate(first)
+      : '${_monthNames[first.month - 1]} ${first.day}–'
+            '${_monthNames[last.month - 1]} ${last.day}, ${last.year}';
+  return '$dates · Hours coming soon';
+}
+
 String formatSaleScheduleSummary(List<SaleDayHours> schedule) {
   if (schedule.isEmpty) return '';
   if (schedule.length == 1) return formatSaleDayHours(schedule.first);
@@ -536,6 +547,8 @@ class Sale {
     this.hidden = false,
     this.source,
     this.createdAt,
+    this.addressLater = false,
+    this.hoursLater = false,
   });
 
   final String? id;
@@ -572,6 +585,14 @@ class Sale {
   /// still being saved.
   final DateTime? createdAt;
 
+  /// The host will add the street address later. Until then [address] is a
+  /// city or neighborhood and the pin sits in that area.
+  final bool addressLater;
+
+  /// The host will add the hours later. The days are known; each is stored
+  /// as a whole day so the sale still appears and ends on time.
+  final bool hoursLater;
+
   List<SaleDayHours> get effectiveSchedule {
     if (schedule.isNotEmpty) return schedule;
     if (startsAt == null || endsAt == null) return const [];
@@ -582,11 +603,12 @@ class Sale {
   /// screens show [time] ("Nov 6–Nov 7 · Hours not listed") instead of the
   /// all-day window the sale is stored with.
   List<SaleDayHours> get shownSchedule =>
-      source?.hoursListed == false ? const [] : effectiveSchedule;
+      source?.hoursListed == false || hoursLater ? const [] : effectiveSchedule;
 
   bool get hasLocation => latitude != null && longitude != null;
 
   String get displayAddress {
+    if (addressLater) return '$address · Exact address coming soon';
     final detail = unit.trim();
     if (detail.isEmpty) return address;
     final alreadyLabeled = RegExp(
@@ -655,6 +677,8 @@ class Sale {
         final Timestamp stamp => stamp.toDate(),
         _ => null,
       },
+      addressLater: data['addressLater'] == true,
+      hoursLater: data['hoursLater'] == true,
     );
   }
 
@@ -684,6 +708,9 @@ class Sale {
       'schedule': effectiveSchedule
           .map((day) => day.toFirestore())
           .toList(growable: false),
+      // Always written, so unticking either box clears it on an update.
+      'addressLater': addressLater,
+      'hoursLater': hoursLater,
     };
     if (includeCreatedAt) data['createdAt'] = FieldValue.serverTimestamp();
     if (organizerName != null) data['organizerName'] = organizerName;
@@ -866,7 +893,11 @@ String? potentialDuplicateReason(Sale candidate, Sale existing) {
 
   final candidateAddress = normalizedSaleAddress(candidate.address);
   final existingAddress = normalizedSaleAddress(existing.address);
-  if (candidateAddress.isNotEmpty && candidateAddress == existingAddress) {
+  // Two sales in the same area aren't the same sale.
+  final sameStreetAddress = !candidate.addressLater && !existing.addressLater;
+  if (sameStreetAddress &&
+      candidateAddress.isNotEmpty &&
+      candidateAddress == existingAddress) {
     return 'It has the same address and overlapping sale dates.';
   }
 
@@ -1164,6 +1195,8 @@ class SaleDraft {
     this.endDate,
     this.latitude,
     this.longitude,
+    this.addressLater = false,
+    this.hoursLater = false,
   });
 
   final DateTime updatedAt;
@@ -1182,6 +1215,10 @@ class SaleDraft {
   final bool hasCustomizedDailyHours;
   final double? latitude;
   final double? longitude;
+
+  /// See [Sale.addressLater] and [Sale.hoursLater].
+  final bool addressLater;
+  final bool hoursLater;
 
   String get displayTitle =>
       title.trim().isEmpty ? 'Untitled sale' : title.trim();
@@ -1250,6 +1287,8 @@ class SaleDraft {
           data['hasCustomizedDailyHours'] as bool? ?? false,
       latitude: (data['latitude'] as num?)?.toDouble(),
       longitude: (data['longitude'] as num?)?.toDouble(),
+      addressLater: data['addressLater'] == true,
+      hoursLater: data['hoursLater'] == true,
     );
   }
 
@@ -1277,387 +1316,9 @@ class SaleDraft {
     'hasCustomizedDailyHours': hasCustomizedDailyHours,
     'latitude': latitude,
     'longitude': longitude,
+    'addressLater': addressLater,
+    'hoursLater': hoursLater,
   };
-}
-
-class ImportedSaleContent {
-  const ImportedSaleContent({
-    required this.title,
-    required this.address,
-    required this.description,
-    required this.saleType,
-    required this.categories,
-    required this.startDate,
-    required this.endDate,
-    required this.schedule,
-  });
-
-  final String title;
-  final String address;
-  final String description;
-  final String saleType;
-  final List<String> categories;
-  final DateTime? startDate;
-  final DateTime? endDate;
-  final List<SaleDayHours> schedule;
-}
-
-ImportedSaleContent parseImportedSaleText(
-  String rawText, {
-  String sourceUrl = '',
-  DateTime? now,
-}) {
-  final lines = rawText
-      .split(RegExp(r'[\r\n]+'))
-      .map((line) => line.trim())
-      .where((line) => line.isNotEmpty)
-      .toList(growable: false);
-  final flattened = lines.join(' ');
-  final lower = flattened.toLowerCase();
-  final current = now ?? DateTime.now();
-
-  const knownTypes = <String, List<String>>{
-    'Garage sale': ['garage sale'],
-    'Yard sale': ['yard sale'],
-    'Estate sale': ['estate sale'],
-    'Community sale': ['community sale', 'neighborhood sale'],
-    'Moving sale': ['moving sale', 'moving out sale'],
-    'Church sale': ['church sale', 'rummage sale'],
-  };
-  var saleType = 'Other';
-  for (final entry in knownTypes.entries) {
-    if (entry.value.any(lower.contains)) {
-      saleType = entry.key;
-      break;
-    }
-  }
-
-  const categoryKeywords = <String, List<String>>{
-    'Tools': ['tool', 'drill', 'saw'],
-    'Electronics': ['electronic', 'computer', 'tv', 'television'],
-    'Furniture': ['furniture', 'table', 'chair', 'couch', 'sofa'],
-    'Antiques': ['antique'],
-    'Collectibles': ['collectible', 'collection'],
-    'Clothing': ['clothing', 'clothes', 'shoes'],
-    'Baby/kids': ['baby', 'kids', 'children', 'toys'],
-    'Automotive': ['automotive', 'car parts', 'tires'],
-    'Sporting goods': ['sporting', 'camping', 'bicycle', 'bike'],
-    'Household': ['household', 'kitchen', 'decor'],
-  };
-  final categories = <String>[];
-  for (final entry in categoryKeywords.entries) {
-    if (entry.value.any(lower.contains)) categories.add(entry.key);
-  }
-
-  final streetAddressPattern = RegExp(
-    r"\b\d{1,6}\s+(?:[NSEW]\.?(?:\s+|$))?[A-Za-z0-9][A-Za-z0-9 .#'\-]*?\s+(?:St(?:reet)?|Ave(?:nue)?|Rd|Road|Dr(?:ive)?|Ln|Lane|Ct|Court|Way|Blvd|Boulevard|Pkwy|Parkway|Cir|Circle)\.?\b(?:\s*,\s*[A-Za-z .'\-]+\s*,\s*[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?)?",
-    caseSensitive: false,
-  );
-  final gridAddressPattern = RegExp(
-    r"\b\d{1,6}\s+[NSEW]\.?\s+\d{1,6}\s+[NSEW]\.?\b(?:\s*,\s*[A-Za-z .'\-]+\s*,\s*[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?)?",
-    caseSensitive: false,
-  );
-  final broadAddressPattern = RegExp(
-    r"\b\d{1,6}\s+[^,\n]{2,80},\s*[A-Za-z .'\-]+,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\b",
-    caseSensitive: false,
-  );
-
-  String addressFromLine(String line) {
-    var candidate = line.trim().replaceFirst(RegExp(r'^[^0-9A-Za-z]+'), '');
-    candidate = candidate
-        .replaceFirst(
-          RegExp(
-            r'^(?:address|location|where)\s*[:\-]\s*',
-            caseSensitive: false,
-          ),
-          '',
-        )
-        .trim()
-        .replaceFirst(RegExp(r'^[^0-9A-Za-z]+'), '');
-    for (final pattern in [
-      gridAddressPattern,
-      streetAddressPattern,
-      broadAddressPattern,
-    ]) {
-      final match = pattern.firstMatch(candidate);
-      if (match != null) return match.group(0)!.trim();
-    }
-    return '';
-  }
-
-  final address = lines
-      .map(addressFromLine)
-      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
-
-  final urlPattern = RegExp(r'https?://\S+', caseSensitive: false);
-  final title = lines.firstWhere(
-    (line) =>
-        !urlPattern.hasMatch(line) &&
-        addressFromLine(line).isEmpty &&
-        !RegExp(
-          r'^(date|time|address|location|where|when)\s*:',
-          caseSensitive: false,
-        ).hasMatch(line),
-    orElse: () => saleType == 'Other' ? 'Imported sale' : saleType,
-  );
-
-  final normalizedText = flattened
-      .replaceAll(RegExp(r'[\u00a0\u202f]'), ' ')
-      .replaceAll(RegExp(r'[–—]'), '-');
-  final normalizedLines = lines
-      .map(
-        (line) => line
-            .replaceAll(RegExp(r'[\u00a0\u202f]'), ' ')
-            .replaceAll(RegExp(r'[–—]'), '-'),
-      )
-      .toList(growable: false);
-  const months = <String, int>{
-    'jan': 1,
-    'feb': 2,
-    'mar': 3,
-    'apr': 4,
-    'may': 5,
-    'jun': 6,
-    'jul': 7,
-    'aug': 8,
-    'sep': 9,
-    'oct': 10,
-    'nov': 11,
-    'dec': 12,
-  };
-  final monthDatePattern = RegExp(
-    r'\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Sept(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?',
-    caseSensitive: false,
-  );
-  final sameMonthRangePattern = RegExp(
-    r'\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Sept(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:-|to|through)\s*(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?',
-    caseSensitive: false,
-  );
-  final numericDatePattern = RegExp(
-    r'(?<!\d)(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?(?!\d)',
-  );
-
-  DateTime? parsedDate(int year, int month, int day) {
-    final value = DateTime(year, month, day);
-    return value.year == year && value.month == month && value.day == day
-        ? value
-        : null;
-  }
-
-  int resolvedYear(String? text, int month, int day, [DateTime? previous]) {
-    var year = int.tryParse(text ?? '') ?? current.year;
-    if (year < 100) year += 2000;
-    var candidate = DateTime(year, month, day);
-    if (text == null && previous != null && candidate.isBefore(previous)) {
-      year = previous.year + 1;
-      candidate = DateTime(year, month, day);
-    }
-    if (text == null &&
-        previous == null &&
-        candidate.isBefore(dateOnly(current))) {
-      year++;
-    }
-    return year;
-  }
-
-  DateTime? startDate;
-  DateTime? endDate;
-  final monthDates = monthDatePattern.allMatches(normalizedText).toList();
-  if (monthDates.isNotEmpty) {
-    final parsedDates = <DateTime>[];
-    DateTime? previous;
-    for (final match in monthDates) {
-      final month = months[match.group(1)!.substring(0, 3).toLowerCase()]!;
-      final day = int.parse(match.group(2)!);
-      final year = resolvedYear(match.group(3), month, day, previous);
-      final date = parsedDate(year, month, day);
-      if (date != null) {
-        parsedDates.add(date);
-        previous = date;
-      }
-    }
-    if (parsedDates.isNotEmpty) {
-      parsedDates.sort();
-      startDate = parsedDates.first;
-      endDate = parsedDates.last;
-    }
-
-    final rangeMatch = sameMonthRangePattern.firstMatch(normalizedText);
-    if (rangeMatch != null) {
-      final month = months[rangeMatch.group(1)!.substring(0, 3).toLowerCase()]!;
-      final firstDay = int.parse(rangeMatch.group(2)!);
-      final lastDay = int.parse(rangeMatch.group(3)!);
-      final year = resolvedYear(rangeMatch.group(4), month, firstDay);
-      startDate = parsedDate(year, month, firstDay) ?? startDate;
-      endDate = parsedDate(year, month, lastDay) ?? endDate;
-    }
-  } else {
-    final numericDates = numericDatePattern.allMatches(normalizedText).toList();
-    if (numericDates.isNotEmpty) {
-      final parsedDates = <DateTime>[];
-      DateTime? previous;
-      for (final match in numericDates) {
-        final month = int.parse(match.group(1)!);
-        final day = int.parse(match.group(2)!);
-        final year = resolvedYear(match.group(3), month, day, previous);
-        final date = parsedDate(year, month, day);
-        if (date != null) {
-          parsedDates.add(date);
-          previous = date;
-        }
-      }
-      if (parsedDates.isNotEmpty) {
-        parsedDates.sort();
-        startDate = parsedDates.first;
-        endDate = parsedDates.last;
-      }
-    }
-  }
-
-  final timePattern = RegExp(
-    r'\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\s*(?:-|to)\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b',
-    caseSensitive: false,
-  );
-  int hour24(String hourText, String meridiem) {
-    var hour = int.parse(hourText) % 12;
-    if (meridiem.toLowerCase().startsWith('p')) hour += 12;
-    return hour;
-  }
-
-  ({TimeOfDay opens, TimeOfDay closes})? parsedHours(String text) {
-    final match = timePattern.firstMatch(text);
-    if (match == null) return null;
-    final openingHour = int.parse(match.group(1)!);
-    final closingHour = int.parse(match.group(4)!);
-    final openingMinute = int.tryParse(match.group(2) ?? '') ?? 0;
-    final closingMinute = int.tryParse(match.group(5) ?? '') ?? 0;
-    if (openingHour < 1 ||
-        openingHour > 12 ||
-        closingHour < 1 ||
-        closingHour > 12 ||
-        openingMinute > 59 ||
-        closingMinute > 59) {
-      return null;
-    }
-    final closingMeridiem = match.group(6)!;
-    var openingMeridiem = match.group(3);
-    openingMeridiem ??=
-        closingMeridiem.toLowerCase().startsWith('p') &&
-            (openingHour >= 7 || openingHour >= closingHour)
-        ? 'am'
-        : closingMeridiem;
-    final opens = TimeOfDay(
-      hour: hour24('$openingHour', openingMeridiem),
-      minute: openingMinute,
-    );
-    final closes = TimeOfDay(
-      hour: hour24('$closingHour', closingMeridiem),
-      minute: closingMinute,
-    );
-    final openMinutes = opens.hour * 60 + opens.minute;
-    final closeMinutes = closes.hour * 60 + closes.minute;
-    if (closeMinutes <= openMinutes) return null;
-    return (opens: opens, closes: closes);
-  }
-
-  ({TimeOfDay opens, TimeOfDay closes})? parsedEndpointHours(String text) {
-    final matches = RegExp(
-      r'\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b',
-      caseSensitive: false,
-    ).allMatches(text).toList();
-    if (matches.length < 2) return null;
-    final first = matches.first;
-    final last = matches.last;
-    final opens = TimeOfDay(
-      hour: hour24(first.group(1)!, first.group(3)!),
-      minute: int.tryParse(first.group(2) ?? '') ?? 0,
-    );
-    final closes = TimeOfDay(
-      hour: hour24(last.group(1)!, last.group(3)!),
-      minute: int.tryParse(last.group(2) ?? '') ?? 0,
-    );
-    if (closes.hour * 60 + closes.minute <= opens.hour * 60 + opens.minute) {
-      return null;
-    }
-    return (opens: opens, closes: closes);
-  }
-
-  const weekdayNames = <int, List<String>>{
-    DateTime.monday: ['monday', 'mon'],
-    DateTime.tuesday: ['tuesday', 'tue', 'tues'],
-    DateTime.wednesday: ['wednesday', 'wed'],
-    DateTime.thursday: ['thursday', 'thu', 'thur', 'thurs'],
-    DateTime.friday: ['friday', 'fri'],
-    DateTime.saturday: ['saturday', 'sat'],
-    DateTime.sunday: ['sunday', 'sun'],
-  };
-
-  bool lineNamesDay(String line, DateTime day) {
-    final lowerLine = line.toLowerCase();
-    final weekdayPattern = RegExp(
-      '\\b(?:${weekdayNames[day.weekday]!.join('|')})\\b',
-      caseSensitive: false,
-    );
-    if (weekdayPattern.hasMatch(lowerLine)) return true;
-    final monthName = _monthNames[day.month - 1].substring(0, 3);
-    return RegExp(
-          '\\b$monthName(?:[a-z]+)?\\.?\\s+${day.day}(?:st|nd|rd|th)?\\b',
-          caseSensitive: false,
-        ).hasMatch(line) ||
-        RegExp('(?<!\\d)${day.month}/${day.day}(?!\\d)').hasMatch(line);
-  }
-
-  final schedule = <SaleDayHours>[];
-  final defaultHours =
-      parsedHours(normalizedText) ?? parsedEndpointHours(normalizedText);
-  if (startDate != null && endDate != null && defaultHours != null) {
-    for (
-      var day = startDate;
-      !day.isAfter(endDate);
-      day = day.add(const Duration(days: 1))
-    ) {
-      final matchingLine = normalizedLines.cast<String?>().firstWhere(
-        (line) => lineNamesDay(line!, day) && parsedHours(line) != null,
-        orElse: () => null,
-      );
-      final hours = matchingLine == null
-          ? defaultHours
-          : parsedHours(matchingLine)!;
-      schedule.add(
-        SaleDayHours(
-          startsAt: DateTime(
-            day.year,
-            day.month,
-            day.day,
-            hours.opens.hour,
-            hours.opens.minute,
-          ),
-          endsAt: DateTime(
-            day.year,
-            day.month,
-            day.day,
-            hours.closes.hour,
-            hours.closes.minute,
-          ),
-        ),
-      );
-    }
-  }
-
-  final cleanSource = sourceUrl.trim();
-  final description = cleanSource.isEmpty
-      ? rawText.trim()
-      : '${rawText.trim()}\n\nOriginal post: $cleanSource';
-  return ImportedSaleContent(
-    title: title.length > 80 ? title.substring(0, 80) : title,
-    address: address,
-    description: description,
-    saleType: saleType,
-    categories: categories,
-    startDate: startDate,
-    endDate: endDate,
-    schedule: schedule,
-  );
 }
 
 abstract class SaleDraftStore {
@@ -1916,6 +1577,7 @@ String? postingValidationMessage({
   required DateTime? endsAt,
   required DateTime now,
   List<SaleDayHours> schedule = const [],
+  bool addressLater = false,
 }) {
   if (step == 0 && photoCount == 0) {
     return 'Add at least one photo before continuing.';
@@ -1939,11 +1601,19 @@ String? postingValidationMessage({
 
   if (step == 2) {
     final trimmedAddress = address.trim();
-    if (trimmedAddress.length < 6) return 'Enter the sale address.';
+    if (trimmedAddress.length < 6) {
+      return addressLater
+          ? 'Enter the city or neighborhood.'
+          : 'Enter the sale address.';
+    }
     if (trimmedAddress.length > 200) {
       return 'Keep the address under 200 characters.';
     }
-    if (!hasLocation) return 'Set the exact map location.';
+    if (!hasLocation) {
+      return addressLater
+          ? 'Choose the area from the suggestions or place the pin.'
+          : 'Set the exact map location.';
+    }
   }
 
   if (step == 3) {
@@ -2169,7 +1839,7 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (dialogContext) => AlertDialog(
           title: const Text('Replace your current draft?'),
           content: const Text(
-            'Importing another listing will replace the unfinished draft currently saved in My Sales.',
+            'Importing a post will replace the unfinished draft saved in My sales.',
           ),
           actions: [
             TextButton(
@@ -2187,7 +1857,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final importedDraft = await Navigator.of(context).push<SaleDraft>(
-      MaterialPageRoute(builder: (_) => const ImportSaleScreen()),
+      MaterialPageRoute(builder: (_) => const PostLinkImportScreen()),
     );
     if (importedDraft == null || !mounted) return;
     await widget.draftStore.save(importedDraft);
@@ -2736,7 +2406,10 @@ class _HomeScreenState extends State<HomeScreen> {
             onEnd: endSale,
             onDelete: deleteSale,
             onCreateSale: startPosting,
-            onImportSale: startImporting,
+            // Only the BuyMour account, on a phone (see post_import.dart).
+            onImportSale: canImportPostLinks(AccountController.instance.user)
+                ? startImporting
+                : null,
             draft: saleDraft,
             onOpenDraft: startPosting,
             onDiscardDraft: discardDraft,
@@ -6384,7 +6057,7 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
             IconButton(
               key: const Key('import-sale-button'),
               onPressed: widget.onImportSale,
-              tooltip: 'Import a listing',
+              tooltip: 'Import a post',
               icon: const Icon(Icons.content_paste_go_outlined),
             ),
           const BetaInfoButton(),
@@ -6854,6 +6527,43 @@ class MyListingCard extends StatelessWidget {
   }
 }
 
+/// An "I'll add this later" box on the posting form.
+class LaterCheckbox extends StatelessWidget {
+  const LaterCheckbox({
+    super.key,
+    required this.value,
+    required this.title,
+    required this.subtitle,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final String title;
+  final String subtitle;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: value ? colors.secondaryContainer : colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: value ? colors.primary : colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: CheckboxListTile(
+        value: value,
+        onChanged: (checked) => onChanged(checked ?? false),
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: const EdgeInsets.fromLTRB(6, 2, 14, 2),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+        subtitle: Text(subtitle),
+      ),
+    );
+  }
+}
+
 class DailyScheduleView extends StatelessWidget {
   const DailyScheduleView({
     super.key,
@@ -7132,7 +6842,10 @@ class _SaleCardDetails extends StatelessWidget {
             ),
           ),
           Text(
-            formatSaleCardLocation(sale.displayAddress),
+            // Cards are one line, so lead with what matters.
+            sale.addressLater
+                ? 'Address coming soon · ${sale.address}'
+                : formatSaleCardLocation(sale.displayAddress),
             key: Key('sale-card-address-${sale.id}'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -7647,17 +7360,27 @@ List<Widget> saleDetailsSections(
     const SizedBox(height: 8),
     Text(sale.description, style: const TextStyle(fontSize: 16, height: 1.5)),
     const SizedBox(height: 32),
-    FilledButton.icon(
-      onPressed: () => openDirections(
-        context,
-        sale,
-        preferences: directionsPreferences ?? DirectionsPreferences.instance,
-        launcher: directionsLauncher,
+    if (sale.addressLater)
+      // The pin is only the area, so directions would lead to the wrong spot.
+      DetailRow(
+        key: const Key('address-coming-soon'),
+        icon: Icons.schedule_outlined,
+        text:
+            'The host will add the exact address soon. Save this sale to '
+            'find it again.',
+      )
+    else
+      FilledButton.icon(
+        onPressed: () => openDirections(
+          context,
+          sale,
+          preferences: directionsPreferences ?? DirectionsPreferences.instance,
+          launcher: directionsLauncher,
+        ),
+        icon: const Icon(Icons.directions),
+        label: const Text('Get directions'),
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
       ),
-      icon: const Icon(Icons.directions),
-      label: const Text('Get directions'),
-      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-    ),
     if (sale.source?.postUrl case final postUrl?) ...[
       const SizedBox(height: 10),
       OutlinedButton.icon(
@@ -8188,485 +7911,6 @@ class _SalePhotoViewerState extends State<SalePhotoViewer> {
   }
 }
 
-class ImportSaleScreen extends StatefulWidget {
-  const ImportSaleScreen({super.key});
-
-  @override
-  State<ImportSaleScreen> createState() => _ImportSaleScreenState();
-}
-
-class _ImportSaleScreenState extends State<ImportSaleScreen> {
-  final postTextController = TextEditingController();
-  final sourceUrlController = TextEditingController();
-  final imagePicker = ImagePicker();
-  final photos = <SaleDraftPhoto>[];
-  bool readingPhotos = false;
-  bool draggingPhotos = false;
-  String photoImportStatus = '';
-  bool importingWebImage = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (kIsWeb) {
-      listenForDroppedWebImages(
-        onImageUrl: importDroppedWebImage,
-        onFiles: importDroppedWebFiles,
-        onDragActive: setWebDragActive,
-      );
-    }
-  }
-
-  @override
-  void dispose() {
-    if (kIsWeb) stopListeningForDroppedWebImages();
-    postTextController.dispose();
-    sourceUrlController.dispose();
-    super.dispose();
-  }
-
-  String? detectedImageMime(Uint8List bytes) {
-    if (bytes.length >= 4 &&
-        bytes[0] == 0x89 &&
-        bytes[1] == 0x50 &&
-        bytes[2] == 0x4E &&
-        bytes[3] == 0x47) {
-      return 'image/png';
-    }
-    if (bytes.length >= 3 &&
-        bytes[0] == 0xFF &&
-        bytes[1] == 0xD8 &&
-        bytes[2] == 0xFF) {
-      return 'image/jpeg';
-    }
-    if (bytes.length >= 6 &&
-        String.fromCharCodes(bytes.take(6)).startsWith('GIF8')) {
-      return 'image/gif';
-    }
-    if (bytes.length >= 12 &&
-        String.fromCharCodes(bytes.take(4)) == 'RIFF' &&
-        String.fromCharCodes(bytes.skip(8).take(4)) == 'WEBP') {
-      return 'image/webp';
-    }
-    return null;
-  }
-
-  Future<int> addPhotoFiles(Iterable<XFile> files) async {
-    final candidates = files.toList(growable: false);
-    if (candidates.isEmpty) return 0;
-    final remaining = maxSalePhotos - photos.length;
-    if (remaining <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('You can only add 10 photos.')),
-      );
-      return 0;
-    }
-
-    if (mounted) {
-      setState(() {
-        readingPhotos = true;
-        photoImportStatus = 'Adding photos…';
-      });
-    }
-    final additions = <SaleDraftPhoto>[];
-    var skipped = 0;
-    for (final file in candidates.take(remaining)) {
-      try {
-        final bytes = await file.readAsBytes();
-        if (bytes.lengthInBytes > 10 * 1024 * 1024) {
-          skipped++;
-          continue;
-        }
-        final mimeType = detectedImageMime(bytes);
-        if (mimeType == null) {
-          skipped++;
-          continue;
-        }
-        additions.add(
-          SaleDraftPhoto(
-            name: file.name.trim().isEmpty
-                ? 'imported-photo-${photos.length + additions.length + 1}'
-                : file.name,
-            mimeType: mimeType,
-            bytes: bytes,
-          ),
-        );
-      } catch (error) {
-        skipped++;
-        debugPrint('Could not read imported photo: $error');
-      }
-    }
-    if (!mounted) return 0;
-    setState(() {
-      photos.addAll(additions);
-      readingPhotos = false;
-      photoImportStatus = additions.isEmpty
-          ? 'No photos were added.'
-          : '${additions.length} ${additions.length == 1 ? 'photo' : 'photos'} added.';
-    });
-    if (candidates.length > remaining || skipped > 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            additions.isEmpty
-                ? 'That was not a supported saved image. Try a JPG, PNG, WebP, or GIF file under 10 MB.'
-                : 'Some files were skipped. Use JPG, PNG, WebP, or GIF files under 10 MB.',
-          ),
-        ),
-      );
-    }
-    return additions.length;
-  }
-
-  Future<void> choosePhotos() async {
-    if (photos.length >= maxSalePhotos) return;
-    try {
-      final picked = await imagePicker.pickMultiImage(
-        maxWidth: 1600,
-        imageQuality: 82,
-      );
-      await addPhotoFiles(picked);
-    } catch (error) {
-      debugPrint('Could not import sale photos: $error');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not use those photos.')),
-      );
-    } finally {
-      if (mounted && readingPhotos) setState(() => readingPhotos = false);
-    }
-  }
-
-  void setWebDragActive(bool active) {
-    if (!mounted || draggingPhotos == active) return;
-    setState(() => draggingPhotos = active);
-  }
-
-  Future<void> importDroppedWebFiles(List<DroppedWebFile> files) async {
-    if (!mounted) return;
-    await addPhotoFiles(
-      files.map(
-        (file) => XFile.fromData(
-          file.bytes,
-          name: file.name,
-          mimeType: file.mimeType,
-        ),
-      ),
-    );
-  }
-
-  Future<void> importDroppedWebImage(String imageUrl) async {
-    if (!mounted || importingWebImage || photos.length >= maxSalePhotos) return;
-    setState(() {
-      importingWebImage = true;
-      draggingPhotos = false;
-      readingPhotos = true;
-      photoImportStatus = 'Downloading dragged image…';
-    });
-
-    try {
-      if (buymourImageProxyUrl.isEmpty) {
-        throw StateError('The image importer is not running.');
-      }
-      final proxy = Uri.parse(buymourImageProxyUrl);
-      final requestUri = proxy.replace(
-        queryParameters: {...proxy.queryParameters, 'url': imageUrl},
-      );
-      final response = await http
-          .get(requestUri)
-          .timeout(const Duration(seconds: 15));
-      if (response.statusCode != 200) {
-        throw StateError('The image website would not provide that photo.');
-      }
-      final sourceUri = Uri.tryParse(imageUrl);
-      final sourceName = sourceUri != null && sourceUri.pathSegments.isNotEmpty
-          ? sourceUri.pathSegments.last
-          : '';
-      final contentType = response.headers['content-type']?.split(';').first;
-      await addPhotoFiles([
-        XFile.fromData(
-          response.bodyBytes,
-          name: sourceName.trim().isEmpty ? 'dragged-web-image' : sourceName,
-          mimeType: contentType,
-        ),
-      ]);
-    } catch (error) {
-      debugPrint('Could not import dragged web image: $error');
-      if (!mounted) return;
-      setState(() {
-        readingPhotos = false;
-        photoImportStatus =
-            'That website blocked the image. Try another image or save this one first.';
-      });
-    } finally {
-      importingWebImage = false;
-    }
-  }
-
-  void reviewImport() {
-    final rawText = postTextController.text.trim();
-    if (rawText.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Paste the original listing text first.')),
-      );
-      return;
-    }
-    final imported = parseImportedSaleText(
-      rawText,
-      sourceUrl: sourceUrlController.text,
-    );
-    Navigator.pop(
-      context,
-      SaleDraft(
-        updatedAt: DateTime.now(),
-        // Begin review on the photo step so imported images are immediately
-        // visible and can be confirmed or reordered before continuing.
-        currentStep: 0,
-        title: imported.title,
-        address: imported.address,
-        description: imported.description,
-        saleType: imported.saleType,
-        selectedCategories: imported.categories,
-        customCategories: const [],
-        photos: List.unmodifiable(photos),
-        startDate: imported.startDate,
-        endDate: imported.endDate,
-        schedule: imported.schedule,
-        hasCustomizedDailyHours: false,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Import a listing',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
-        children: [
-          Text(
-            'Create a draft from a post',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Copy the post text, then add any photos you saved. You will review every detail before it is published.',
-            style: TextStyle(color: mutedTextColor(context), height: 1.35),
-          ),
-          const SizedBox(height: 22),
-          TextField(
-            key: const Key('import-post-text'),
-            controller: postTextController,
-            minLines: 8,
-            maxLines: 14,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-              labelText: 'Original post text',
-              hintText:
-                  'Paste the title, address, dates, hours, and description here.',
-              alignLabelWithHint: true,
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            key: const Key('import-source-url'),
-            controller: sourceUrlController,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: 'Original link (optional)',
-              hintText: 'https://…',
-              prefixIcon: Icon(Icons.link),
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 22),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Photos (${photos.length}/$maxSalePhotos)',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              TextButton.icon(
-                key: const Key('import-photos-button'),
-                onPressed: readingPhotos || photos.length >= maxSalePhotos
-                    ? null
-                    : choosePhotos,
-                icon: readingPhotos
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.add_photo_alternate_outlined),
-                label: const Text('Add photos'),
-              ),
-            ],
-          ),
-          Text(
-            photos.isEmpty
-                ? 'Saved Facebook photos or screenshots can be added here.'
-                : 'The first photo will be the featured image. You can change it in the normal form.',
-            style: TextStyle(color: mutedTextColor(context)),
-          ),
-          if (photoImportStatus.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                if (readingPhotos)
-                  const SizedBox.square(
-                    dimension: 15,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else
-                  Icon(
-                    photos.isEmpty ? Icons.error_outline : Icons.check_circle,
-                    size: 18,
-                    color: photos.isEmpty
-                        ? Theme.of(context).colorScheme.error
-                        : Theme.of(context).colorScheme.primary,
-                  ),
-                const SizedBox(width: 7),
-                Text(
-                  photoImportStatus,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-          ],
-          if (kIsWeb) ...[
-            const SizedBox(height: 12),
-            AnimatedContainer(
-              key: const Key('import-photo-drop-zone'),
-              duration: const Duration(milliseconds: 140),
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
-              decoration: BoxDecoration(
-                color: draggingPhotos
-                    ? Theme.of(context).colorScheme.primaryContainer
-                    : Theme.of(context).colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: draggingPhotos
-                      ? Theme.of(context).colorScheme.primary
-                      : Theme.of(context).colorScheme.outlineVariant,
-                  width: draggingPhotos ? 2 : 1,
-                ),
-              ),
-              child: Column(
-                children: [
-                  Icon(
-                    draggingPhotos
-                        ? Icons.file_download_done_outlined
-                        : Icons.cloud_upload_outlined,
-                    size: 34,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    draggingPhotos ? 'Drop photos here' : 'Drag photos here',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    'Saved files or images from another browser tab · up to 10 MB each',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: mutedTextColor(context),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (photos.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 88,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: photos.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 10),
-                itemBuilder: (context, index) => Stack(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.memory(
-                        photos[index].bytes,
-                        width: 88,
-                        height: 88,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                    Positioned(
-                      right: 2,
-                      top: 2,
-                      child: IconButton.filledTonal(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Remove photo',
-                        onPressed: () => setState(() => photos.removeAt(index)),
-                        icon: const Icon(Icons.close, size: 17),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 24),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.edit_note_outlined),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'BuyMour will make its best guess. Check the address, dates, hours, and sale type on the next screens.',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
-          child: FilledButton.icon(
-            key: const Key('review-import-button'),
-            onPressed: readingPhotos ? null : reviewImport,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-            ),
-            icon: const Icon(Icons.arrow_forward),
-            label: const Text('Review draft'),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class DetailRow extends StatelessWidget {
   const DetailRow({super.key, this.icon, this.leading, required this.text})
     : assert(icon != null || leading != null);
@@ -8751,6 +7995,10 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   DateTime? endDate;
   final dayHours = <DateTime, EditableSaleDayHours>{};
   bool hasCustomizedDailyHours = false;
+
+  /// "I'll add the exact address later" and "I'll add the hours later".
+  bool addressLater = false;
+  bool hoursLater = false;
   LatLng? selectedLocation;
   String locatedAddress = '';
   Timer? draftSaveTimer;
@@ -8824,9 +8072,38 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         addressController.text.trim().isNotEmpty &&
         selectedLocation == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) handleAddressChanged();
+        if (mounted) placePinFromRestoredAddress();
       });
     }
+  }
+
+  /// A draft (like an imported post) can arrive with an address or area but
+  /// no pin. Place the pin there, and fall back to suggestions if the
+  /// address can't be found.
+  Future<void> placePinFromRestoredAddress() async {
+    final typed = addressController.text.trim();
+    if (typed.length < 3) return;
+    setState(() => searchingAddresses = true);
+    final found = await widget
+        .findTypedAddress(typed)
+        .timeout(const Duration(seconds: 6), onTimeout: () => null);
+    if (!mounted) return;
+    final stillSame =
+        addressController.text.trim() == typed && selectedLocation == null;
+    if (found == null || !stillSame) {
+      setState(() => searchingAddresses = false);
+      if (stillSame) handleAddressChanged();
+      return;
+    }
+    setState(() {
+      selectedLocation = LatLng(found.latitude, found.longitude);
+      locatedAddress = typed;
+      pinWasAutomatic = true;
+      searchingAddresses = false;
+      addressLookupError = '';
+    });
+    scheduleDraftSave();
+    scheduleEarlyDuplicateCheck(immediate: true);
   }
 
   void restoreSale(Sale sale) {
@@ -8837,6 +8114,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     saleType = sale.type;
     selectedLocation = sale.hasLocation ? sale.location : null;
     locatedAddress = sale.hasLocation ? sale.address.trim() : '';
+    addressLater = sale.addressLater;
+    hoursLater = sale.hoursLater;
     restoreSchedule(sale.effectiveSchedule);
     for (final category in sale.categories) {
       if (categories.contains(category)) {
@@ -8861,6 +8140,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     customCategories.addAll(draft.customCategories.take(3));
     startDate = draft.startDate == null ? null : dateOnly(draft.startDate!);
     endDate = draft.endDate == null ? null : dateOnly(draft.endDate!);
+    addressLater = draft.addressLater;
+    hoursLater = draft.hoursLater;
     restoreSchedule(draft.schedule);
     hasCustomizedDailyHours = draft.hasCustomizedDailyHours;
     if (draft.hasLocation) {
@@ -8879,6 +8160,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
         opens: TimeOfDay.fromDateTime(day.startsAt),
         closes: TimeOfDay.fromDateTime(day.endsAt),
       );
+    }
+    if (hoursLater) {
+      // Stored as whole days; start from the usual hours if the box is
+      // unticked later.
+      dayHours.clear();
+      syncDailyHours();
+      hasCustomizedDailyHours = false;
+      return;
     }
     final firstHours = schedule.first;
     hasCustomizedDailyHours = schedule
@@ -8940,6 +8229,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       hasCustomizedDailyHours: hasCustomizedDailyHours,
       latitude: selectedLocation?.latitude,
       longitude: selectedLocation?.longitude,
+      addressLater: addressLater,
+      hoursLater: hoursLater,
     );
   }
 
@@ -8972,7 +8263,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       title: titleController.text.trim(),
       address: addressController.text.trim(),
       unit: unitController.text.trim(),
-      time: formatSaleScheduleSummary(schedule),
+      time: scheduleLabel(schedule),
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
       color: buymourGreen,
@@ -8985,8 +8276,14 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       latitude: selectedLocation?.latitude,
       longitude: selectedLocation?.longitude,
       schedule: schedule,
+      addressLater: addressLater,
+      hoursLater: hoursLater,
     );
   }
+
+  String scheduleLabel(List<SaleDayHours> schedule) => hoursLater
+      ? formatSaleDatesHoursLater(schedule)
+      : formatSaleScheduleSummary(schedule);
 
   void scheduleEarlyDuplicateCheck({bool immediate = false}) {
     if (!draftReady || isEditing) return;
@@ -9256,6 +8553,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       endDate = null;
       dayHours.clear();
       hasCustomizedDailyHours = false;
+      addressLater = false;
+      hoursLater = false;
       selectedLocation = null;
       selectedPhotos.clear();
       earlyDuplicateMatch = null;
@@ -9585,7 +8884,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   Future<LatLng?> mapPickerStart() async {
     if (selectedLocation != null) return selectedLocation!;
     final typed = addressController.text.trim();
-    if (isCompleteAddress(typed)) {
+    if (addressLater ? typed.length >= 3 : isCompleteAddress(typed)) {
       setState(() => searchingAddresses = true);
       final found = await widget
           .findTypedAddress(typed)
@@ -9613,7 +8912,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
     });
     scheduleDraftSave();
     scheduleEarlyDuplicateCheck(immediate: true);
-    await offerAddressAtPin(location);
+    // An area stays an area; the street address comes later.
+    if (!addressLater) await offerAddressAtPin(location);
   }
 
   /// Keeps the address and the pin in the same place. Fills in an empty
@@ -9679,6 +8979,7 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       endsAt: schedule.isEmpty ? null : schedule.last.endsAt,
       now: DateTime.now(),
       schedule: schedule,
+      addressLater: addressLater,
     );
   }
 
@@ -9686,9 +8987,22 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       DateTime(date.year, date.month, date.day, time.hour, time.minute);
 
   List<SaleDayHours> buildDailySchedule() {
-    if (startDate == null || endDate == null || dayHours.isEmpty) {
-      return const [];
+    if (startDate == null || endDate == null) return const [];
+    if (hoursLater) {
+      // Whole days, so the sale shows on its days and ends after the last.
+      return [
+        for (
+          var date = startDate!;
+          !date.isAfter(endDate!);
+          date = date.add(const Duration(days: 1))
+        )
+          SaleDayHours(
+            startsAt: date,
+            endsAt: DateTime(date.year, date.month, date.day, 23, 59),
+          ),
+      ];
     }
+    if (dayHours.isEmpty) return const [];
     final schedule = <SaleDayHours>[];
     for (
       var date = startDate!;
@@ -9882,8 +9196,9 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       id: widget.initialSale?.id,
       title: title,
       address: addressController.text.trim(),
-      unit: unitController.text.trim(),
-      time: formatSaleScheduleSummary(schedule),
+      // A unit only makes sense with the street address.
+      unit: addressLater ? '' : unitController.text.trim(),
+      time: scheduleLabel(schedule),
       description: descriptionController.text.trim(),
       categories: [...selectedCategories, ...customCategories],
       color: buymourGreen,
@@ -9900,6 +9215,8 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
       longitude: selectedLocation!.longitude,
       photoUrls: widget.initialSale?.photoUrls ?? const [],
       schedule: schedule,
+      addressLater: addressLater,
+      hoursLater: hoursLater,
     );
 
     if (!isEditing) {
@@ -10545,19 +9862,29 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
   }
 
   Widget buildLocationStep() {
-    final hasUsableAddress = isCompleteAddress(addressController.text.trim());
+    final typedAddress = addressController.text.trim();
+    final hasUsableAddress = addressLater
+        ? typedAddress.length >= 3
+        : isCompleteAddress(typedAddress);
     final hasPin = selectedLocation != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextFormField(
+          key: const Key('sale-address-field'),
           controller: addressController,
           textCapitalization: TextCapitalization.words,
-          keyboardType: TextInputType.streetAddress,
-          autofillHints: const [AutofillHints.fullStreetAddress],
+          keyboardType: addressLater
+              ? TextInputType.text
+              : TextInputType.streetAddress,
+          autofillHints: addressLater
+              ? const [AutofillHints.addressCity]
+              : const [AutofillHints.fullStreetAddress],
           decoration: InputDecoration(
-            labelText: 'Sale address',
-            hintText: 'Start typing an address',
+            labelText: addressLater ? 'City or neighborhood' : 'Sale address',
+            hintText: addressLater
+                ? 'Example: Stonebridge Ranch, McKinney'
+                : 'Start typing an address',
             prefixIcon: const Icon(Icons.location_on_outlined),
             suffixIcon: searchingAddresses
                 ? const Padding(
@@ -10639,22 +9966,24 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
           ),
         ],
         const SizedBox(height: 12),
-        TextFormField(
-          controller: unitController,
-          textCapitalization: TextCapitalization.words,
-          maxLength: 40,
-          // 40 characters is plenty; a counter here is just clutter.
-          buildCounter:
-              (_, {required currentLength, required isFocused, maxLength}) =>
-                  null,
-          decoration: const InputDecoration(
-            labelText: 'Apartment, suite, or unit (optional)',
-            hintText: 'Example: Apt 4B',
-            prefixIcon: Icon(Icons.meeting_room_outlined),
-            border: OutlineInputBorder(),
+        if (!addressLater) ...[
+          TextFormField(
+            controller: unitController,
+            textCapitalization: TextCapitalization.words,
+            maxLength: 40,
+            // 40 characters is plenty; a counter here is just clutter.
+            buildCounter:
+                (_, {required currentLength, required isFocused, maxLength}) =>
+                    null,
+            decoration: const InputDecoration(
+              labelText: 'Apartment, suite, or unit (optional)',
+              hintText: 'Example: Apt 4B',
+              prefixIcon: Icon(Icons.meeting_room_outlined),
+              border: OutlineInputBorder(),
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
+          const SizedBox(height: 10),
+        ],
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 180),
           child: hasPin
@@ -10710,7 +10039,11 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                   key: const ValueKey('pin-help'),
                   padding: const EdgeInsets.only(left: 4, top: 4),
                   child: Text(
-                    placesClient != null
+                    addressLater
+                        ? (placesClient != null
+                              ? 'Choose a suggestion to place the pin in that area.'
+                              : 'Tap the pin to place it in that area.')
+                        : placesClient != null
                         ? 'Choose a suggested address to place the pin automatically.'
                         : hasUsableAddress
                         ? 'Tap the pin to confirm the exact location.'
@@ -10719,8 +10052,43 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                   ),
                 ),
         ),
+        const SizedBox(height: 8),
+        LaterCheckbox(
+          key: const Key('address-later-checkbox'),
+          value: addressLater,
+          title: "I'll add the exact address later",
+          subtitle: addressLater
+              ? 'Shoppers see the area now. Edit the sale to add the address.'
+              : 'For sales that share the address closer to the day.',
+          onChanged: setAddressLater,
+        ),
       ],
     );
+  }
+
+  void setAddressLater(bool value) {
+    if (value == addressLater) return;
+    setState(() {
+      addressLater = value;
+      // A street address and an area are different things, so the pin
+      // has to be placed again for the new one.
+      selectedLocation = null;
+      locatedAddress = '';
+      addressSuggestions = const [];
+      addressLookupError = '';
+      if (value) unitController.clear();
+    });
+    scheduleDraftSave();
+  }
+
+  void setHoursLater(bool value) {
+    if (value == hoursLater) return;
+    setState(() {
+      hoursLater = value;
+      if (!value) syncDailyHours();
+    });
+    scheduleDraftSave();
+    scheduleEarlyDuplicateCheck();
   }
 
   Widget buildScheduleStep() {
@@ -10770,8 +10138,18 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             ),
           ],
         ),
-        if (dayHours.isNotEmpty) ...[
-          const SizedBox(height: 24),
+        const SizedBox(height: 12),
+        LaterCheckbox(
+          key: const Key('hours-later-checkbox'),
+          value: hoursLater,
+          title: "I'll add the hours later",
+          subtitle: hoursLater
+              ? 'Shoppers see "Hours coming soon." Edit the sale to add them.'
+              : 'For sales that share their hours closer to the day.',
+          onChanged: setHoursLater,
+        ),
+        if (!hoursLater && dayHours.isNotEmpty) ...[
+          const SizedBox(height: 12),
           Row(
             children: [
               const Expanded(
@@ -10846,11 +10224,15 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
                 color: Theme.of(context).colorScheme.primary,
               ),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  "The first day's hours are copied to every day. Changing "
-                  'another day only changes that day. After the final day, the '
-                  'listing is automatically hidden from shoppers.',
+                  hoursLater
+                      ? 'The sale shows on these days. After the final day, '
+                            'the listing is automatically hidden from shoppers.'
+                      : "The first day's hours are copied to every day. "
+                            'Changing another day only changes that day. After '
+                            'the final day, the listing is automatically hidden '
+                            'from shoppers.',
                 ),
               ),
             ],
@@ -10882,11 +10264,18 @@ class _PostSalePlaceholderState extends State<PostSalePlaceholder>
             ),
           ),
         const SizedBox(height: 18),
-        DailyScheduleView(schedule: buildDailySchedule()),
+        hoursLater
+            ? DailyScheduleView(
+                schedule: const [],
+                fallbackText: formatSaleDatesHoursLater(buildDailySchedule()),
+              )
+            : DailyScheduleView(schedule: buildDailySchedule()),
         const SizedBox(height: 12),
         DetailRow(
           icon: Icons.location_on_outlined,
-          text: addressController.text.trim(),
+          text: addressLater
+              ? '${addressController.text.trim()} · Exact address coming soon'
+              : addressController.text.trim(),
         ),
         const SizedBox(height: 18),
         Wrap(

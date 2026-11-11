@@ -4,15 +4,19 @@ import { getStorage } from 'firebase-admin/storage';
 import { logger } from 'firebase-functions';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import Anthropic from '@anthropic-ai/sdk';
 import { defineSecret } from 'firebase-functions/params';
 
 import { cities, fetchPermitFeatures, permitSales } from './city-permits.js';
 import { findOrphanPhotos, parsePhotoPath } from './photo-cleanup.js';
 import { buildReportEmail } from './report-email.js';
+import { RequestError, draftFromPost, readRequest } from './sale-from-post.js';
 
 initializeApp();
 
 const resendApiKey = defineSecret('RESEND_API_KEY');
+const anthropicApiKey = defineSecret('ANTHROPIC_API_KEY');
 
 const alertFrom = 'BuyMour Reports <reports@buymour.com>';
 const alertTo = 'beta@buymour.com';
@@ -157,6 +161,29 @@ export const importCityPermits = onSchedule(
         added: existing.filter((snapshot) => !snapshot.exists).length,
         ended,
       });
+    }
+  },
+);
+
+// Admin tool: the BuyMour account reads a sale post on its phone and sends the
+// text and a few photos here. Claude turns them into a draft to review.
+export const draftSaleFromPost = onCall(
+  { secrets: [anthropicApiKey], timeoutSeconds: 120, memory: '512MiB', maxInstances: 2 },
+  async (request) => {
+    try {
+      const input = readRequest(request.auth, request.data);
+      const client = new Anthropic({ apiKey: anthropicApiKey.value() });
+      const draft = await draftFromPost(client, input);
+      logger.info('Drafted a sale from a post', {
+        isSale: draft.isSale,
+        days: draft.days.length,
+        hasAddress: draft.address !== '',
+      });
+      return draft;
+    } catch (error) {
+      if (error instanceof RequestError) throw new HttpsError(error.code, error.message);
+      logger.error('Could not draft a sale from a post', { error: String(error) });
+      throw new HttpsError('unavailable', 'Could not reach Claude. Try again in a minute.');
     }
   },
 );
