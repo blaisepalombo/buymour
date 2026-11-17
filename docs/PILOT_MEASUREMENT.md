@@ -53,6 +53,12 @@ expected actions. The active `non_personalized_ads` user property was `1`.
 
 Since October 23, 2026 the web app (buymour-app.web.app) records the same four
 events through Firebase Analytics (measurement ID `G-SBJDTDCX69`), with ad
-storage, ad user data, and ad personalization consent turned off. Links from
-buymour.com carry `utm_source=buymour.com` and a `utm_campaign` per city page
-(`rexburg`, `idaho-falls`), so Analytics shows which page each visit came from.
+storage, ad user data, and ad personalization consent turned off. The old
+city pages (`/rexburg`, `/idaho-falls`) now redirect to buymour.com. For
+outreach, give every post, ad, or video its own link with `utm_source` and
+`utm_campaign` (for example `?utm_source=tiktok&utm_campaign=mckinney-weekly`)
+so Analytics shows which one each visit came from.
+
+Facebook fetches every shared link to build its preview. Those visits come
+from Meta data centers (Luleå, Dublin, Forest City, Prineville, Altoona) and
+last 2–3 seconds; leave them out when counting real visitors.

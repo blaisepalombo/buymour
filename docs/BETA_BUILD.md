@@ -37,12 +37,26 @@ invited testers, so verify that address before continuing. Then create the
 
 ```powershell
 npx --yes firebase-tools@15.32.1 appdistribution:group:create "BuyMour beta testers" buymour-beta-testers --project buymour
-flutter build apk --release
-npm run distribute:android:beta
 ```
 
 Tester email addresses are managed in the Firebase console and are not stored
 in Git.
+
+### Releasing an Android beta
+
+Run the beta script from `main` with no unsaved code changes:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tool\build_android_beta.ps1
+```
+
+It bumps the build number in `pubspec.yaml`, shows the tester notes from
+`tool/android_beta_notes.txt` (press Enter to keep them or type new ones,
+which are saved back to the file), asks for the Maps key if it isn't set and
+for the upload-key password, then builds, signs, and uploads the APK to the
+`buymour-beta-testers` group. If anything fails, the build number goes back.
+After **SUCCESS**, commit `pubspec.yaml` and the notes file so the next beta
+goes higher.
 
 ## Device smoke test
 
@@ -136,6 +150,30 @@ One-time setup at codemagic.io:
 To build: open the app in Codemagic, choose **Start new build**, pick `main`
 and the **iPhone TestFlight beta** workflow. Then assign the build to testers
 in App Store Connect as above.
+
+### After every iPhone build
+
+1. In App Store Connect > TestFlight, open the new build. If it shows
+   **Ready to Submit** with no groups, it isn't on anyone's phone yet.
+2. Fill in **What to Test**.
+3. Add it to **BuyMour Internal** (installable right away) and **BuyMour Beta
+   Testers** (external: Apple runs a quick Beta App Review first).
+4. If asked about encryption, answer **No** (the app only uses standard
+   HTTPS).
+
+### Troubleshooting: "Could not resolve package dependencies"
+
+Every FlutterFire package pins an exact Firebase Apple SDK version in its
+`Package.swift`, and Xcode fails if two packages pin different ones (for
+example `firebase_core` on 12.19.3 and `firebase_storage` on 12.19.0). When
+bumping one Firebase package, bump the others to releases from the same day,
+then check that they agree:
+
+```bash
+grep -h "firebaseSdkVersion" ~/.pub-cache/hosted/pub.dev/{firebase_*,cloud_*}-*/ios/*/Package.swift
+```
+
+On Windows the pub cache is `%LOCALAPPDATA%\Pub\Cache\hosted\pub.dev`.
 
 ## Web app (app.buymour.com)
 
