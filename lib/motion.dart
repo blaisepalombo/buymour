@@ -68,6 +68,11 @@ const buymourPageTransitionsTheme = PageTransitionsTheme(
   },
 );
 
+/// How see-through a newly shown tab starts. Starting at zero showed a blank
+/// page for the first frame (only the tab bar), which looked like a flicker
+/// when that frame was slow, as on the My sales tab.
+const fadeIndexedStackStartOpacity = .4;
+
 /// An [IndexedStack] that fades the newly shown child in. Every child keeps
 /// its state.
 class FadeIndexedStack extends StatefulWidget {
@@ -110,7 +115,10 @@ class _FadeIndexedStackState extends State<FadeIndexedStack>
   Widget build(BuildContext context) {
     final curved = CurvedAnimation(parent: _controller, curve: motionCurve);
     return FadeTransition(
-      opacity: curved,
+      opacity: Tween<double>(
+        begin: fadeIndexedStackStartOpacity,
+        end: 1,
+      ).animate(curved),
       child: ScaleTransition(
         scale: Tween<double>(begin: .985, end: 1).animate(curved),
         child: IndexedStack(index: widget.index, children: widget.children),

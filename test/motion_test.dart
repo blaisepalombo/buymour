@@ -174,6 +174,10 @@ void main() {
     expect(fade().opacity.value, 1);
 
     await tester.pumpWidget(stack(1));
+    // The first frame of the new tab is already partly visible, never a
+    // blank page (the My sales flicker).
+    expect(fade().opacity.value, fadeIndexedStackStartOpacity);
+    expect(fade().opacity.value, greaterThan(0));
     await tester.pump(const Duration(milliseconds: 40));
     expect(fade().opacity.value, lessThan(1));
 
