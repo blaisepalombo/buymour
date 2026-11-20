@@ -189,8 +189,22 @@ then deploy the function. Candidates and notes are on #128.
 
 ## Known items
 
-- Firebase Flutter packages are one major version behind; upgrade them
-  together (iPhone SDK pins, docs/BETA_BUILD.md). See #158.
-- App Check is set up but not enforced yet (#85).
+Status on Nov 19, 2026 (Flutter 3.44.2):
+
+- **App health:** `flutter analyze` reports no issues; all 237 app tests and
+  24 Cloud Functions tests pass.
+- **Flutter packages:** 72 have newer versions. The Firebase packages are one
+  major version behind (for example `firebase_core` 4 → 5, `cloud_firestore`
+  6 → 7, `firebase_auth` 6 → 7). Upgrade them together in one change: each
+  pins an exact iPhone Firebase SDK, and mixing versions breaks the iPhone
+  build (docs/BETA_BUILD.md). Run `flutter pub outdated` for the full list.
+- **Cloud Functions:** direct dependencies are current. `npm audit` shows 6
+  moderate warnings, all inside `firebase-admin`'s own dependencies
+  (`google-gax` → `rimraf` → `glob` → `minimatch`, and `gaxios`). They clear
+  when `firebase-admin` ships an update; BuyMour's own code doesn't use those
+  packages.
+- **Security:** App Check is set up but not enforced yet (#85).
+- **Post import:** the `IMPORT_ADMIN_EMAILS` secret must exist before the next
+  deploy of `draftSaleFromPost`.
 - Open ideas, not built: onboarding (#51), back to top (#52), route planning
   (#125), more cities (#128), public beta links (#92), short-form video (#150).
