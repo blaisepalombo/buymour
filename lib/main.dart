@@ -1695,6 +1695,9 @@ class _HomeScreenState extends State<HomeScreen> {
   bool draftLoaded = false;
   bool showWelcome = false;
   late Stream<QuerySnapshot<Map<String, dynamic>>> salesStream;
+
+  /// Whose own sales [salesStream] includes.
+  String? salesStreamOwnerId;
   bool hasReceivedServerSales = false;
 
   @override
@@ -1713,9 +1716,16 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  // My sales follows whoever is signed in, and what they've saved.
+  // My sales follows whoever is signed in, and what they've saved. A new
+  // account needs its own sales, so the feed starts over for it.
   void onAccountChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      if (FirebaseAuth.instance.currentUser?.uid != salesStreamOwnerId) {
+        hasReceivedServerSales = false;
+        salesStream = createSalesStream();
+      }
+    });
   }
 
   Future<void> loadSavedState() async {
@@ -2021,9 +2031,22 @@ class _HomeScreenState extends State<HomeScreen> {
     return shopperCityLabel ?? await nameShopperLocation(location) ?? '';
   }
 
+  /// Sales that haven't ended, plus the signed-in host's own (My sales shows
+  /// their ended ones too). Ended sales pile up every week, so loading them
+  /// all would make every open slower and costlier (#165).
   Stream<QuerySnapshot<Map<String, dynamic>>> createSalesStream() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    salesStreamOwnerId = uid;
     return FirebaseFirestore.instance
         .collection('sales')
+        .where(
+          salesQueryFilter(
+            ownerId: uid,
+            // A day of slack, so a sale that just ended still loads for
+            // anyone whose clock runs a little behind.
+            now: DateTime.now().subtract(const Duration(days: 1)),
+          ),
+        )
         .snapshots(includeMetadataChanges: true);
   }
 
@@ -7701,6 +7724,15 @@ class _SalePhotoGalleryState extends State<SalePhotoGallery> {
       ),
     );
   }
+}
+
+/// Which sales the feed loads: those ending after [now], or owned by
+/// [ownerId]. The app still hides ended and hidden sales from shoppers
+/// itself (Sale.isVisibleAt); this only keeps old ones from downloading.
+Filter salesQueryFilter({required String? ownerId, required DateTime now}) {
+  final notEnded = Filter('endsAt', isGreaterThan: Timestamp.fromDate(now));
+  if (ownerId == null) return notEnded;
+  return Filter.or(notEnded, Filter('ownerId', isEqualTo: ownerId));
 }
 
 /// Whether this snapshot is server data from the current sales feed. While

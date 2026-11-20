@@ -64,6 +64,11 @@ flutter run -d web-server --web-port 8765 --web-hostname localhost
 Then open http://localhost:8765. An Android emulator works too:
 `flutter run -d emulator-5554`.
 
+A local web run has no App Check token. Quick post always needs one, and once
+App Check is enforced on Firestore and Storage, so does loading sales; use demo
+mode (below) for local work, or register a debug token in **Firebase > App
+Check**.
+
 ### Demo mode (no live project needed)
 
 Runs against local emulators with sample sales, so nothing touches
