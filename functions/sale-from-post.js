@@ -1,8 +1,17 @@
 // Turns the text and photos of a sale post (read on the admin's phone) into a
 // clean BuyMour draft with Claude. Only the import accounts below may call it.
 
-// Accounts allowed to import posts. Server-side only; the app checks hashes.
-export const adminEmails = new Set(['buymour@gmail.com', 'emily14hale@gmail.com']);
+// The accounts allowed to import posts come from the IMPORT_ADMIN_EMAILS
+// secret (comma-separated), so no personal email is in the code. The app
+// checks hashes of the same emails (lib/post_import.dart).
+export function parseAdminEmails(value) {
+  return new Set(
+    String(value ?? '')
+      .split(',')
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
 
 export const saleTypes = [
   'Garage sale',
@@ -90,8 +99,8 @@ Rules:
 - If the post is not a sale, set isSale to false and leave the other fields empty.`;
 
 /** Checks the request and returns clean input, or throws a message to show. */
-export function readRequest(auth, data) {
-  const email = auth?.token?.email;
+export function readRequest(auth, data, adminEmails = new Set()) {
+  const email = auth?.token?.email?.toLowerCase();
   if (!auth || !email || auth.token.email_verified !== true || !adminEmails.has(email)) {
     throw new RequestError('permission-denied', 'Only the BuyMour admin account can import posts.');
   }

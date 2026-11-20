@@ -33,7 +33,7 @@ Plans and status live on the **BuyMour Beta Readiness** project board
   passwords, `.p8`/`.p12`/`.jks` files, or the owner's key notes. The owner
   types secrets into terminal prompts or Firebase Secret Manager themselves.
 - Server secrets live in Secret Manager: `RESEND_API_KEY`,
-  `ANTHROPIC_API_KEY`. Set with
+  `ANTHROPIC_API_KEY`, `IMPORT_ADMIN_EMAILS` (comma-separated import accounts). Set with
   `firebase functions:secrets:set NAME --project buymour`.
 - Don't post, email, or message anyone on the owner's behalf without an
   explicit yes for that message. Don't scrape sites that block scripts.
