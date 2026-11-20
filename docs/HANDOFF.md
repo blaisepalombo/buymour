@@ -14,7 +14,7 @@ no secrets: keys, passwords and signing files are handed over separately
 | Domain | buymour.com, registered and DNS on Cloudflare | Transfer out to the buyer's registrar |
 | Backend | Firebase / Google Cloud project `buymour`: Firestore, Storage, Auth, Functions, Hosting, App Check, Analytics | Add the buyer as Owner |
 | Map and address search | Three Google Maps keys in project `buymour` (web, Android, iPhone) | Move with the project |
-| Server secrets | Secret Manager: `RESEND_API_KEY`, `ANTHROPIC_API_KEY` | Buyer sets their own |
+| Server secrets | Secret Manager: `RESEND_API_KEY`, `ANTHROPIC_API_KEY`, `IMPORT_ADMIN_EMAILS` | Buyer sets their own |
 | iPhone app | App Store Connect, bundle ID `com.buymour.app`, Apple ID `6821060329`, TestFlight only | See [iPhone app](#iphone-app) |
 | Android app | Package `com.buymour.app`, Firebase App Distribution (no Google Play listing) | Moves with the Firebase project, plus the upload key |
 | iPhone builds | GitHub Actions `testflight.yml` and Codemagic (`codemagic.yaml`) | Buyer adds their own Apple signing |
@@ -112,8 +112,8 @@ SHA-1 to the Android key's restrictions. Details: docs/BETA_SECURITY.md.
 Set each with `firebase functions:secrets:set NAME --project buymour`, then
 redeploy that function. The current owner then revokes their old keys.
 
-The post import only answers listed admin accounts: emails in
-`functions/sale-from-post.js` and SHA-256 fingerprints in
+The post import only answers listed admin accounts: the `IMPORT_ADMIN_EMAILS`
+secret (comma-separated) and SHA-256 fingerprints in
 `lib/post_import.dart`. The buyer replaces both with their own.
 
 ## iPhone app
