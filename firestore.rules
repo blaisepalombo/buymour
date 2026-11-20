@@ -285,6 +285,11 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
     }
 
+    // Quick post counts per account, kept by the draftSaleFromPost function.
+    match /quickPostUsage/{userId} {
+      allow read, write: if false;
+    }
+
     match /sales/{saleId} {
       allow read: if true;
 

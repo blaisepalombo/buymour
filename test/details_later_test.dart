@@ -1,6 +1,6 @@
 // "I'll add the address / hours later" on sales and drafts.
 import 'package:buymour2/main.dart';
-import 'package:buymour2/post_import.dart';
+import 'package:buymour2/quick_post.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -152,7 +152,7 @@ void main() {
   });
 
   test('the importer fills an area and whole days', () {
-    final result = PostImportResult.fromJson({
+    final result = QuickPostResult.fromJson({
       'isSale': true,
       'title': 'Estate sale',
       'address': '',

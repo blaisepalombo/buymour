@@ -19,23 +19,21 @@ It's a Flutter app (Android, iPhone, and web at
   nightly, so the map has real sales before anyone posts.
 
 **Hosts**
-- Post a sale in five steps: photos, details and tags, address, dates and
+- **Quick post:** describe the sale in a sentence (or paste a post you wrote)
+  and add a few photos; Claude fills in the form to review before posting.
+  Up to 10 a day per account.
+- Or post a sale in five steps: photos, details and tags, address, dates and
   hours, review.
 - The address or hours can be added later ("I'll add this later"); shoppers
   see "coming soon" until the host edits the sale.
 - Edit, end, or delete your own sales. Shoppers can report a sale.
-
-**Admin**
-- On a phone, the BuyMour import accounts can open a Facebook (or other) post
-  in a built-in browser and tap **Import this post**: Claude turns it into a
-  draft to review before posting.
 
 ## Project layout
 
 | Path | What's there |
 | --- | --- |
 | `lib/main.dart` | Most of the app: data models, Sales, Map, sale page, posting form |
-| `lib/post_import.dart` | Admin post import (built-in browser, Claude draft) |
+| `lib/quick_post.dart` | Quick post: the host's words and photos become a draft (Claude) |
 | `lib/saved_sales.dart` | Saved sales and the Save button |
 | `lib/accounts.dart` | Sign-in (Google, Apple, email) and profiles |
 | `functions/` | Cloud Functions (below) |
@@ -51,7 +49,7 @@ It's a Flutter app (Android, iPhone, and web at
 | `importCityPermits` | Nightly (4 AM Central) import of city garage sale permits |
 | `deleteOrphanPhotos` | Daily cleanup of sale photos no sale uses |
 | `emailOnSaleReport` | Emails the team when a shopper reports a sale (uses `RESEND_API_KEY`) |
-| `draftSaleFromPost` | Admin post import: Claude Sonnet turns a post into a draft (uses `ANTHROPIC_API_KEY`; only the emails in `IMPORT_ADMIN_EMAILS` may call it) |
+| `draftSaleFromPost` | Quick post: Claude Sonnet turns a host's description into a draft (uses `ANTHROPIC_API_KEY`; verified accounts only, 10 a day each) |
 
 Secrets live in Firebase Secret Manager and are never in the repository.
 Set one with `firebase functions:secrets:set NAME --project buymour`.
@@ -111,8 +109,7 @@ new project instead:
 4. Deploy the rules and functions:
    `firebase deploy --only firestore:rules,storage,functions --project NEW_ID`.
 5. Set the server secrets (`RESEND_API_KEY`, `ANTHROPIC_API_KEY`) with
-   `firebase functions:secrets:set NAME --project NEW_ID`, and replace the
-   admin accounts in `functions/sale-from-post.js` and `lib/post_import.dart`.
+   `firebase functions:secrets:set NAME --project NEW_ID`.
 6. Create the three Maps keys (above) and the web reCAPTCHA key for App Check
    (`BUYMOUR_RECAPTCHA_SITE_KEY`, see `tool/deploy_web_app.ps1`).
 

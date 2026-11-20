@@ -41,7 +41,6 @@ Widget buildMyListings({
   Future<void> Function(Sale)? onEnd,
   Future<void> Function(Sale)? onDelete,
   VoidCallback? onCreateSale,
-  VoidCallback? onImportSale,
 }) {
   return MaterialApp(
     home: MyListingsScreen(
@@ -54,7 +53,6 @@ Widget buildMyListings({
       onEnd: onEnd ?? (_) async {},
       onDelete: onDelete ?? (_) async {},
       onCreateSale: onCreateSale ?? () {},
-      onImportSale: onImportSale,
     ),
   );
 }
@@ -144,21 +142,6 @@ void main() {
     await tester.tap(find.byTooltip('Post a sale'));
 
     expect(startedPosting, isTrue);
-  });
-
-  testWidgets('My Sales import action starts the private import flow', (
-    tester,
-  ) async {
-    var startedImport = false;
-    await tester.pumpWidget(
-      buildMyListings(
-        sale: buildSale(),
-        onImportSale: () => startedImport = true,
-      ),
-    );
-
-    await tester.tap(find.byKey(const Key('import-sale-button')));
-    expect(startedImport, isTrue);
   });
 
   testWidgets('ending a sale requires confirmation', (tester) async {
