@@ -135,10 +135,10 @@ set `JAVA_HOME` to `C:\Program Files\Android\Android Studio\jbr` first.
 - **Web app:** `.\tool\deploy_web_app.ps1` builds and deploys app.buymour.com.
 - **Landing site (buymour.com):** plain HTML in `landing/`, deployed with
   `npx --yes firebase-tools@15.32.1 deploy --only hosting:buymour --project buymour`.
-- **Android beta:** `.\tool\build_android_beta.ps1` bumps the build number,
-  shows the tester notes from `tool/android_beta_notes.txt` (press Enter or
-  type new ones), builds, signs, and uploads to Firebase App Distribution.
-  Commit `pubspec.yaml` and the notes afterward.
+- **Android beta:** Codemagic's **Android beta** workflow from `main` builds,
+  signs, and sends it to Firebase App Distribution with the notes in
+  `tool/android_beta_notes.txt`. The backup is `.\tool\build_android_beta.ps1`
+  on a computer with the Android SDK (details in docs/BETA_BUILD.md).
 - **iPhone beta:** Codemagic's **iPhone TestFlight beta** workflow from `main`,
   then add the build to the TestFlight groups.
 - **App Store:** BuyMour has only shipped to TestFlight so far. To release,
