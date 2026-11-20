@@ -205,5 +205,8 @@ Status on Nov 19, 2026 (Flutter 3.44.2):
   when `firebase-admin` ships an update; BuyMour's own code doesn't use those
   packages.
 - **Security:** App Check is set up but not enforced yet (#85).
+- **iPhone SDK:** from April 2027 Apple requires builds made with the iOS 27
+  SDK (Xcode 27). Codemagic uses `xcode: latest`, so builds pick it up once
+  Xcode 27 ships; check the first build after that.
 - Open ideas, not built: onboarding (#51), back to top (#52), route planning
   (#125), more cities (#128), public beta links (#92), short-form video (#150).
