@@ -13,7 +13,7 @@ Items marked **(owner: fill in)** need a detail only the current owner knows.
 | Code | GitHub `blaisepalombo/buymour` (private) | Repo transfer, or a fresh repo (#157) |
 | Landing page | buymour.com, Firebase Hosting site `buymour` (`landing/`) | Moves with the Firebase project |
 | Web app | app.buymour.com, Firebase Hosting site `buymour-app` | Moves with the Firebase project |
-| Domain | buymour.com, DNS on Cloudflare; registrar **(owner: fill in)** | Registrar transfer, or Cloudflare account transfer |
+| Domain | buymour.com, registered and DNS on Cloudflare | Transfer out to the buyer's registrar |
 | Backend | Firebase / Google Cloud project `buymour`: Firestore, Storage, Auth, Functions, Hosting, App Check, Analytics | Add the buyer as Owner |
 | Map and address search | Three Google Maps keys in project `buymour` (web, Android, iPhone) | Move with the project |
 | Server secrets | Secret Manager: `RESEND_API_KEY`, `ANTHROPIC_API_KEY` | Buyer sets their own |
@@ -80,13 +80,18 @@ not load while billing is off.
 
 ## Domain (buymour.com)
 
-- Registrar: **(owner: fill in)**. DNS is on Cloudflare.
+- Registered with Cloudflare Registrar; DNS is on Cloudflare too.
 - DNS records to keep: Firebase Hosting for buymour.com and app.buymour.com,
-  the Search Console TXT record, and Resend's sending records.
-- Transfer the registration to the buyer (unlock, send the auth code). Some
-  registrars block transfers for 60 days after registration or a change of
-  owner, so check that early.
-- Make sure WHOIS privacy is on for the new owner.
+  the Search Console TXT record, and Resend's sending records. Export them
+  first (DNS > Records > Export) so the buyer can recreate them.
+- **Moving it:** Cloudflare Registrar may not move a domain straight to
+  another Cloudflare account; check Cloudflare's current docs. The usual path
+  is a transfer out: unlock the domain, get the auth code, and the buyer
+  starts the transfer at their registrar. Transfers out are blocked for 60
+  days after a domain is registered or transferred in, so check the date
+  early.
+- Cloudflare redacts WHOIS by default; the buyer should keep privacy on at
+  their registrar.
 
 ## Maps keys
 
