@@ -43,6 +43,7 @@ test('reads clock times', () => {
 test('tidies street and city names', () => {
   assert.equal(streetCase('1418 MARSHALLDALE DRIVE'), '1418 Marshalldale Drive');
   assert.equal(streetCase('601 W LELAND AVE'), '601 W Leland Ave');
+  assert.equal(streetCase('9420 N MCKINLEY AVE'), '9420 N McKinley Ave');
   assert.equal(cityCase('MCKINNEY, TX 75070'), 'McKinney, TX 75070');
 });
 
@@ -136,4 +137,35 @@ test('an Arlington permit becomes a sale', () => {
   assert.deepEqual(sale.data.source.items, ['Furniture', 'Tools', 'Household']);
   assert.deepEqual(sale.data.categories, ['Furniture', 'Tools', 'Household']);
   assert.equal(sale.data.schedule.length, 2);
+});
+
+test('an Oklahoma City permit becomes a three-day sale', () => {
+  const okcFeature = (overrides = {}) => ({
+    attributes: {
+      ObjectID: 36,
+      Address: '1801 NW 42ND ST, Oklahoma City, OK  73118',
+      Permit_Date: '2026-11-06',
+      Baby_Kid_Items: 'Yes',
+      Clothing: 'Yes',
+      Furniture: 'No',
+      Lawn_Tools: 'Yes',
+      Household_Items: 'Yes',
+      ...overrides,
+    },
+    geometry: { x: -97.54, y: 35.52 },
+  });
+  const sales = permitSales(
+    'okc',
+    [okcFeature(), okcFeature({ Permit_Date: 'soon' }), okcFeature({ Address: '' })],
+    now,
+  );
+  assert.equal(sales.length, 1);
+  const [{ id, data }] = sales;
+  assert.equal(id, 'permit-okc-2026-11-06-1801-NW-42ND-ST');
+  assert.equal(data.address, '1801 NW 42nd St, Oklahoma City, OK 73118');
+  assert.equal(data.schedule.length, 3);
+  assert.equal(data.timeLabel, 'Nov 6–8 · Hours not listed');
+  assert.deepEqual(data.source.items, ['Kids', 'Clothing', 'Tools', 'Household']);
+  assert.deepEqual(data.categories, ['Baby/kids', 'Clothing', 'Tools', 'Household']);
+  assert.match(data.description, /three days/);
 });

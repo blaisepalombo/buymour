@@ -14,7 +14,8 @@ It's a Flutter app (Android, iPhone, and web at
   drawings), a small map that opens a pop-up map, and **Get directions** and a
   bookmark **Save** pinned at the bottom.
 - Saved sales collect in **My sales > Saved**.
-- Sales from city garage sale permits (McKinney and Arlington, TX) are imported
+- Sales from city garage sale permits (McKinney and Arlington, TX, and
+  Oklahoma City, OK) are imported
   nightly, so the map has real sales before anyone posts.
 
 **Hosts**
