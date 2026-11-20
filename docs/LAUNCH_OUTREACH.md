@@ -22,18 +22,14 @@ wait until the spring season. Swap in the city for other areas.
 ## Before you start
 
 - **Use a BuyMour account for posting on other people's behalf.** Sign in to
-  BuyMour with the BuyMour account (buymour@gmail.com, which also has Import
-  a post), whose public name is **BuyMour**. Sales you post for organizers show
+  BuyMour with the BuyMour account (buymour@gmail.com), whose public name is **BuyMour**. Sales you post for organizers show
   "Posted by BuyMour", not your personal account, and you can edit or end them
   if plans change.
 - **Only post a sale after the organizer says yes.** Use their wording and
   photos; don't add anything they didn't share.
-- **Use Import a post (phones, import accounts only).** In My sales, tap
-  **Import a post**, paste the post's share link, log into Facebook once in the
-  built-in browser if asked, and tap **Import this post**. Claude writes the
-  draft (title, description, tags, address or area, days and hours) and ticks
-  "add later" when the post says the address or times are TBD. Check every
-  step, keep only photos you have permission to use, and post.
+- **Use Quick post.** Tap the round + in My sales, choose **Quick post**, and
+  paste or type the organizer's own wording (with their permission), plus any
+  photos they sent. Claude fills in the form; check every step before posting.
 - **Where to look for sales:**
   - Rexburg and Idaho Falls Facebook yard-sale, buy/sell, and community groups
   - KSL Classifieds (garage and estate sales, East Idaho)

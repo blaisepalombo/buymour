@@ -1,16 +1,19 @@
-// Turns the text and photos of a sale post (read on the admin's phone) into a
-// clean BuyMour draft with Claude. Only the import accounts below may call it.
+// Quick post: turns a host's own words about their sale (a sentence, or a
+// post they wrote elsewhere) and a few photos into a BuyMour draft with
+// Claude. Any verified account may call it, a few times a day.
 
-// The accounts allowed to import posts come from the IMPORT_ADMIN_EMAILS
-// secret (comma-separated), so no personal email is in the code. The app
-// checks hashes of the same emails (lib/post_import.dart).
-export function parseAdminEmails(value) {
-  return new Set(
-    String(value ?? '')
-      .split(',')
-      .map((email) => email.trim().toLowerCase())
-      .filter(Boolean),
-  );
+// How many Quick posts one account may make each day.
+export const dailyQuickPostLimit = 10;
+
+/**
+ * Counts one Quick post against an account's daily limit.
+ *
+ * @param usage the stored { day, count }, or null
+ * @returns the usage to store, or null when today's limit is used up
+ */
+export function nextQuickPostUsage(usage, today, limit = dailyQuickPostLimit) {
+  const count = usage?.day === today ? usage.count ?? 0 : 0;
+  return count >= limit ? null : { day: today, count: count + 1 };
 }
 
 export const saleTypes = [
@@ -36,7 +39,7 @@ export const saleTags = [
   'Household',
 ];
 
-export const maxPostTextLength = 20000;
+export const maxPostTextLength = 4000;
 export const maxPostImages = 4;
 const maxImageBase64Length = 2_000_000; // about 1.5 MB per photo
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -84,34 +87,32 @@ export const draftSchema = {
   additionalProperties: false,
 };
 
-export const systemPrompt = `You turn a garage sale post that someone saw on social media into a clean listing for BuyMour, a garage sale map app.
+export const systemPrompt = `You turn a host's description of their own garage sale into a clean listing for BuyMour, a garage sale map app.
 
-The input is the visible text of a web page (it may include menus, comments, and other posts around the sale) and sometimes photos from the post, such as a flyer.
+The input is what the host typed: a quick sentence, notes, or a post they wrote for somewhere else. Sometimes there are photos of the items or a flyer.
 
 Rules:
-- Use only facts from the post or its photos. Never invent an address, a date, a time, or an item.
-- Ignore comments, ads, and other posts on the page. Use the main sale post.
-- Write the title and description in your own words; do not copy the post's wording. The description is 2 to 4 short sentences about what is for sale and anything a shopper needs to know (cash only, early birds, parking). Plain text, no emoji, no hashtags, no phone numbers, and no names of private people.
+- Use only facts from the text or the photos. Never invent an address, a date, a time, or an item.
+- Write a short, friendly title and a description of 2 to 4 short sentences about what is for sale and anything a shopper needs to know (cash only, early birds, parking). Plain text, no emoji, no hashtags, no phone numbers.
 - Pick the closest sale type and up to 4 tags from the allowed lists, based on the items mentioned or shown.
-- Resolve dates like "this Saturday" against today's date. When a post has no year, use the next upcoming date. Use 24-hour times.
-- Many posts share the address or hours later ("address TBA", "times TBD"). If the hours are not given for a day, keep the day with empty start and end. If there is no street address, leave address empty and put the neighborhood or city in area. Never guess a street address.
-- If something is unclear or absent (address, hours, dates), add a short note to missing.
-- If the post is not a sale, set isSale to false and leave the other fields empty.`;
+- Resolve dates like "this Saturday" against today's date. When there is no year, use the next upcoming date. Use 24-hour times.
+- If the hours are not given for a day, keep the day with empty start and end. If there is no street address, leave address empty and put the neighborhood or city in area. Never guess a street address.
+- If something is unclear or absent (address, hours, dates), add a short note to missing, written to the host.
+- If the text is not about a sale, set isSale to false and leave the other fields empty.`;
 
 /** Checks the request and returns clean input, or throws a message to show. */
-export function readRequest(auth, data, adminEmails = new Set()) {
-  const email = auth?.token?.email?.toLowerCase();
-  if (!auth || !email || auth.token.email_verified !== true || !adminEmails.has(email)) {
-    throw new RequestError('permission-denied', 'Only the BuyMour admin account can import posts.');
+export function readRequest(auth, data) {
+  // The same accounts that may post a sale (firestore.rules).
+  if (!auth || auth.token?.email_verified !== true) {
+    throw new RequestError('permission-denied', 'Sign in with a verified account to use Quick post.');
   }
   const text = typeof data?.text === 'string' ? data.text.trim() : '';
-  if (text.length < 20) {
-    throw new RequestError('invalid-argument', 'There was not enough text on that page to read a sale.');
+  if (text.length < 10) {
+    throw new RequestError('invalid-argument', 'Add a few words about your sale: what, when, and where.');
   }
   const today = typeof data?.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.today)
     ? data.today
     : new Date().toISOString().slice(0, 10);
-  const sourceUrl = typeof data?.sourceUrl === 'string' ? data.sourceUrl.slice(0, 500) : '';
   const images = (Array.isArray(data?.images) ? data.images : [])
     .filter((image) =>
       image &&
@@ -120,7 +121,7 @@ export function readRequest(auth, data, adminEmails = new Set()) {
       image.data.length > 0 &&
       image.data.length <= maxImageBase64Length)
     .slice(0, maxPostImages);
-  return { text: text.slice(0, maxPostTextLength), today, sourceUrl, images };
+  return { text: text.slice(0, maxPostTextLength), today, images };
 }
 
 export class RequestError extends Error {
@@ -130,8 +131,8 @@ export class RequestError extends Error {
   }
 }
 
-/** The user message: photos first, then the page text. */
-export function buildContent({ text, today, sourceUrl, images }) {
+/** The user message: photos first, then the host's text. */
+export function buildContent({ text, today, images }) {
   return [
     ...images.map((image) => ({
       type: 'image',
@@ -139,7 +140,7 @@ export function buildContent({ text, today, sourceUrl, images }) {
     })),
     {
       type: 'text',
-      text: `Today is ${today}.${sourceUrl ? ` The post's link: ${sourceUrl}` : ''}\n\n<page_text>\n${text}\n</page_text>`,
+      text: `Today is ${today}.\n\n<host_text>\n${text}\n</host_text>`,
     },
   ];
 }

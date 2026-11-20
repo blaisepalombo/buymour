@@ -1,34 +1,43 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildContent, cleanDraft, draftFromPost, parseAdminEmails, readRequest } from './sale-from-post.js';
+import {
+  buildContent,
+  cleanDraft,
+  draftFromPost,
+  nextQuickPostUsage,
+  readRequest,
+} from './sale-from-post.js';
 
-const admins = parseAdminEmails(' BuyMour@gmail.com, ,');
-const read = (auth, data) => readRequest(auth, data, admins);
-const admin = { token: { email: 'buymour@gmail.com', email_verified: true } };
+const read = readRequest;
+const admin = { uid: 'host-1', token: { email: 'host@example.com', email_verified: true } };
 const postText = 'Huge garage sale Saturday 8-2 at 123 Main St, McKinney TX. Tools, baby clothes, couch.';
 
-test('only the verified admin account can import', () => {
-  assert.throws(() => read(null, { text: postText }), /admin/);
+test('any verified account can use Quick post', () => {
+  assert.throws(() => read(null, { text: postText }), /verified account/);
   assert.throws(
-    () => read({ token: { email: 'someone@gmail.com', email_verified: true } }, { text: postText }),
-    /admin/,
-  );
-  assert.throws(
-    () => read({ token: { email: 'buymour@gmail.com', email_verified: false } }, { text: postText }),
-    /admin/,
+    () => read({ uid: 'guest', token: { email_verified: false } }, { text: postText }),
+    /verified account/,
   );
   assert.equal(read(admin, { text: postText }).text, postText);
 });
 
-test('admin emails come from a comma-separated list, and none means no one', () => {
-  assert.deepEqual([...admins], ['buymour@gmail.com']);
-  assert.equal(parseAdminEmails(undefined).size, 0);
-  assert.throws(() => readRequest(admin, { text: postText }), /admin/);
+test('each account gets a few Quick posts a day', () => {
+  assert.deepEqual(nextQuickPostUsage(null, '2026-11-20', 2), { day: '2026-11-20', count: 1 });
+  assert.deepEqual(
+    nextQuickPostUsage({ day: '2026-11-20', count: 1 }, '2026-11-20', 2),
+    { day: '2026-11-20', count: 2 },
+  );
+  assert.equal(nextQuickPostUsage({ day: '2026-11-20', count: 2 }, '2026-11-20', 2), null);
+  // A new day starts over.
+  assert.deepEqual(
+    nextQuickPostUsage({ day: '2026-11-19', count: 2 }, '2026-11-20', 2),
+    { day: '2026-11-20', count: 1 },
+  );
 });
 
-test('rejects pages with almost no text and drops bad images', () => {
-  assert.throws(() => read(admin, { text: 'Log in' }), /not enough text/);
+test('needs a few words and drops bad images', () => {
+  assert.throws(() => read(admin, { text: 'Sale' }), /a few words/);
   const input = read(admin, {
     text: postText,
     today: '2026-11-10',
@@ -43,16 +52,15 @@ test('rejects pages with almost no text and drops bad images', () => {
   assert.equal(input.today, '2026-11-10');
 });
 
-test('sends photos before the page text', () => {
+test('sends photos before the host text', () => {
   const content = buildContent({
     text: postText,
     today: '2026-11-10',
-    sourceUrl: 'https://facebook.com/share/p/1',
     images: [{ mimeType: 'image/jpeg', data: 'abc' }],
   });
   assert.equal(content[0].type, 'image');
   assert.match(content[1].text, /Today is 2026-11-10/);
-  assert.match(content[1].text, /<page_text>/);
+  assert.match(content[1].text, /<host_text>/);
 });
 
 test('cleanDraft keeps only values the app understands', () => {

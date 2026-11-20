@@ -14,7 +14,7 @@ no secrets: keys, passwords and signing files are handed over separately
 | Domain | buymour.com, registered and DNS on Cloudflare | Transfer out to the buyer's registrar |
 | Backend | Firebase / Google Cloud project `buymour`: Firestore, Storage, Auth, Functions, Hosting, App Check, Analytics | Add the buyer as Owner |
 | Map and address search | Three Google Maps keys in project `buymour` (web, Android, iPhone) | Move with the project |
-| Server secrets | Secret Manager: `RESEND_API_KEY`, `ANTHROPIC_API_KEY`, `IMPORT_ADMIN_EMAILS` | Buyer sets their own |
+| Server secrets | Secret Manager: `RESEND_API_KEY`, `ANTHROPIC_API_KEY` | Buyer sets their own |
 | iPhone app | App Store Connect, bundle ID `com.buymour.app`, Apple ID `6821060329`, TestFlight only | See [iPhone app](#iphone-app) |
 | Android app | Package `com.buymour.app`, Firebase App Distribution (no Google Play listing) | Moves with the Firebase project, plus the upload key |
 | iPhone builds | GitHub Actions `testflight.yml` and Codemagic (`codemagic.yaml`) | Buyer adds their own Apple signing |
@@ -107,14 +107,15 @@ SHA-1 to the Android key's restrictions. Details: docs/BETA_SECURITY.md.
 | Secret | Used by | Buyer does |
 | --- | --- | --- |
 | `RESEND_API_KEY` | `emailOnSaleReport` (emails when a sale is reported) | Creates a Resend account, verifies buymour.com, sets the key |
-| `ANTHROPIC_API_KEY` | `draftSaleFromPost` (admin post import) | Creates a Claude API key with a monthly spend limit, sets it |
+| `ANTHROPIC_API_KEY` | `draftSaleFromPost` (Quick post for hosts) | Creates a Claude API key with a monthly spend limit, sets it |
 
 Set each with `firebase functions:secrets:set NAME --project buymour`, then
 redeploy that function. The current owner then revokes their old keys.
 
-The post import only answers listed admin accounts: the `IMPORT_ADMIN_EMAILS`
-secret (comma-separated) and SHA-256 fingerprints in
-`lib/post_import.dart`. The buyer replaces both with their own.
+Quick post answers any verified account, 10 times a day each (counted in
+`quickPostUsage`; change `dailyQuickPostLimit` in
+`functions/sale-from-post.js`). Each call costs about a cent or less of
+Claude usage.
 
 ## iPhone app
 
@@ -178,7 +179,7 @@ one-time secret link, at closing:
 
 Near $0/month at current traffic, inside Firebase and Maps free usage. The
 paid risks are Maps and Places requests at volume; the daily quotas cap them.
-Claude API (post import) and Resend are pay-per-use or free tier.
+Claude API (Quick post) and Resend are pay-per-use or free tier.
 
 ## Adding a city
 
@@ -204,7 +205,5 @@ Status on Nov 19, 2026 (Flutter 3.44.2):
   when `firebase-admin` ships an update; BuyMour's own code doesn't use those
   packages.
 - **Security:** App Check is set up but not enforced yet (#85).
-- **Post import:** the `IMPORT_ADMIN_EMAILS` secret must exist before the next
-  deploy of `draftSaleFromPost`.
 - Open ideas, not built: onboarding (#51), back to top (#52), route planning
   (#125), more cities (#128), public beta links (#92), short-form video (#150).

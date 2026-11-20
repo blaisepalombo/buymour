@@ -23,8 +23,7 @@ Plans and status live on the **BuyMour Beta Readiness** project board
   (a mockup or a local preview), and let the owner check locally before a PR.
 - **Keep the owner anonymous.** Public surfaces say BuyMour, never a personal
   name or email (issue #81). Outreach uses BuyMour accounts only. Don't put
-  personal emails in app code (it ships to the public): the post import checks
-  SHA-256 fingerprints in `lib/post_import.dart`.
+  personal emails in app code (it ships to the public).
 - **Plain, short writing** in UI text, PRs, and issue comments.
 
 ## Secrets and safety
@@ -33,7 +32,7 @@ Plans and status live on the **BuyMour Beta Readiness** project board
   passwords, `.p8`/`.p12`/`.jks` files, or the owner's key notes. The owner
   types secrets into terminal prompts or Firebase Secret Manager themselves.
 - Server secrets live in Secret Manager: `RESEND_API_KEY`,
-  `ANTHROPIC_API_KEY`, `IMPORT_ADMIN_EMAILS` (comma-separated import accounts). Set with
+  `ANTHROPIC_API_KEY`. Set with
   `firebase functions:secrets:set NAME --project buymour`.
 - Don't post, email, or message anyone on the owner's behalf without an
   explicit yes for that message. Don't scrape sites that block scripts.
@@ -71,7 +70,7 @@ stops the script). Verify a web deploy by comparing the md5 of the live
   and `find.byType(GoogleMap)` can match two maps.
 - Google Maps on web is an HTML element: Flutter buttons drawn over it need
   `PointerInterceptor`.
-- The Claude post import function (`functions/sale-from-post.js`) uses
+- The Quick post function (`functions/sale-from-post.js`) uses
   `claude-sonnet-5-5` with structured JSON output. Change the model only if
   the owner asks.
 

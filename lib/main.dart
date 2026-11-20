@@ -28,7 +28,7 @@ import 'floating_tab_bar.dart';
 import 'garage_intro.dart';
 import 'motion.dart';
 import 'place_names.dart';
-import 'post_import.dart';
+import 'quick_post.dart';
 import 'reports.dart';
 import 'saved_sales.dart';
 
@@ -1857,7 +1857,52 @@ class _HomeScreenState extends State<HomeScreen> {
     saveShellState();
   }
 
-  Future<void> startImporting() async {
+  /// The round + button: resumes a draft, or asks how to post a new sale.
+  Future<void> choosePostingWay() async {
+    if (saleDraft?.hasContent ?? false) return startPosting();
+    final quick = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: Text(
+                  'Post a sale',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                ),
+              ),
+              ListTile(
+                key: const Key('post-way-quick'),
+                leading: const Icon(Icons.auto_awesome),
+                title: const Text('Quick post'),
+                subtitle: const Text(
+                  'Describe it in a sentence; we fill in the form.',
+                ),
+                onTap: () => Navigator.pop(sheetContext, true),
+              ),
+              ListTile(
+                key: const Key('post-way-form'),
+                leading: const Icon(Icons.edit_note_outlined),
+                title: const Text('Fill in the form'),
+                subtitle: const Text('Step by step.'),
+                onTap: () => Navigator.pop(sheetContext, false),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || quick == null) return;
+    return quick ? startQuickPost() : startPosting();
+  }
+
+  Future<void> startQuickPost() async {
     if (!await ensurePostingAccount(context) || !mounted) return;
     if (saleDraft?.hasContent ?? false) {
       final replace = await showDialog<bool>(
@@ -1865,7 +1910,7 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (dialogContext) => AlertDialog(
           title: const Text('Replace your current draft?'),
           content: const Text(
-            'Importing a post will replace the unfinished draft saved in My sales.',
+            'A Quick post will replace the unfinished draft saved in My sales.',
           ),
           actions: [
             TextButton(
@@ -1882,18 +1927,18 @@ class _HomeScreenState extends State<HomeScreen> {
       if (replace != true || !mounted) return;
     }
 
-    final importedDraft = await Navigator.of(context).push<SaleDraft>(
-      MaterialPageRoute(builder: (_) => const PostLinkImportScreen()),
+    final quickDraft = await Navigator.of(context).push<SaleDraft>(
+      MaterialPageRoute(builder: (_) => const QuickPostScreen()),
     );
-    if (importedDraft == null || !mounted) return;
-    await widget.draftStore.save(importedDraft);
+    if (quickDraft == null || !mounted) return;
+    await widget.draftStore.save(quickDraft);
     if (!mounted) return;
     setState(() {
       // The posting form lives inside an IndexedStack, so it may already have
-      // state from before the import. Recreate it once so every imported field,
+      // state from before. Recreate it once so every Quick post field,
       // including in-memory photo bytes, is restored from this draft.
       postSaleKey = GlobalKey<_PostSalePlaceholderState>();
-      saleDraft = importedDraft;
+      saleDraft = quickDraft;
       selectedIndex = 2;
       isPosting = true;
     });
@@ -2436,11 +2481,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onEdit: editSale,
             onEnd: endSale,
             onDelete: deleteSale,
-            onCreateSale: startPosting,
-            // Only the BuyMour account, on a phone (see post_import.dart).
-            onImportSale: canImportPostLinks(AccountController.instance.user)
-                ? startImporting
-                : null,
+            onCreateSale: choosePostingWay,
             draft: saleDraft,
             onOpenDraft: startPosting,
             onDiscardDraft: discardDraft,
@@ -5886,7 +5927,6 @@ class MyListingsScreen extends StatefulWidget {
     required this.onEnd,
     required this.onDelete,
     required this.onCreateSale,
-    this.onImportSale,
     this.draft,
     this.onOpenDraft,
     this.onDiscardDraft,
@@ -5920,7 +5960,6 @@ class MyListingsScreen extends StatefulWidget {
   final Future<void> Function(Sale) onEnd;
   final Future<void> Function(Sale) onDelete;
   final VoidCallback onCreateSale;
-  final VoidCallback? onImportSale;
   final SaleDraft? draft;
   final VoidCallback? onOpenDraft;
   final Future<void> Function()? onDiscardDraft;
@@ -6100,16 +6139,7 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
     return Scaffold(
       appBar: buymourPageAppBar(
         title: 'My sales',
-        actions: [
-          if (widget.onImportSale != null)
-            IconButton(
-              key: const Key('import-sale-button'),
-              onPressed: widget.onImportSale,
-              tooltip: 'Import a post',
-              icon: const Icon(Icons.content_paste_go_outlined),
-            ),
-          const BetaInfoButton(),
-        ],
+        actions: [const BetaInfoButton()],
       ),
       body: Column(
         children: [

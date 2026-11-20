@@ -42,7 +42,6 @@ dependencies:
   google_places_sdk_plus: ^1.0.0
   geolocator: ^14.0.2
   firebase_storage: 13.6.1
-  http: ^1.6.0
   image_picker: ^1.2.3
   url_launcher: ^6.3.2
   hive_ce_flutter: ^2.4.0
@@ -51,9 +50,7 @@ dependencies:
   firebase_app_check: 0.4.9
   google_sign_in: ^7.2.0
   geocoding: ^5.0.1
-  webview_flutter: ^4.14.1
   cloud_functions: ^6.5.1
-  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
