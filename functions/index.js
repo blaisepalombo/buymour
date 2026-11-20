@@ -173,6 +173,8 @@ export const importCityPermits = onSchedule(
 export const draftSaleFromPost = onCall(
   {
     secrets: [anthropicApiKey],
+    // Each call costs Claude usage, so only the real BuyMour apps may call it.
+    enforceAppCheck: true,
     timeoutSeconds: 120,
     memory: '512MiB',
     maxInstances: 2,
