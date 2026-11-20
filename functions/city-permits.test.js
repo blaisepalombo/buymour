@@ -43,6 +43,7 @@ test('reads clock times', () => {
 test('tidies street and city names', () => {
   assert.equal(streetCase('1418 MARSHALLDALE DRIVE'), '1418 Marshalldale Drive');
   assert.equal(streetCase('601 W LELAND AVE'), '601 W Leland Ave');
+  assert.equal(streetCase('9420 N MCKINLEY AVE'), '9420 N McKinley Ave');
   assert.equal(cityCase('MCKINNEY, TX 75070'), 'McKinney, TX 75070');
 });
 
@@ -136,4 +137,94 @@ test('an Arlington permit becomes a sale', () => {
   assert.deepEqual(sale.data.source.items, ['Furniture', 'Tools', 'Household']);
   assert.deepEqual(sale.data.categories, ['Furniture', 'Tools', 'Household']);
   assert.equal(sale.data.schedule.length, 2);
+});
+
+test('an Oklahoma City permit becomes a three-day sale', () => {
+  const okcFeature = (overrides = {}) => ({
+    attributes: {
+      ObjectID: 36,
+      Address: '1801 NW 42ND ST, Oklahoma City, OK  73118',
+      Permit_Date: '2026-11-06',
+      Baby_Kid_Items: 'Yes',
+      Clothing: 'Yes',
+      Furniture: 'No',
+      Lawn_Tools: 'Yes',
+      Household_Items: 'Yes',
+      ...overrides,
+    },
+    geometry: { x: -97.54, y: 35.52 },
+  });
+  const sales = permitSales(
+    'okc',
+    [okcFeature(), okcFeature({ Permit_Date: 'soon' }), okcFeature({ Address: '' })],
+    now,
+  );
+  assert.equal(sales.length, 1);
+  const [{ id, data }] = sales;
+  assert.equal(id, 'permit-okc-2026-11-06-1801-NW-42ND-ST');
+  assert.equal(data.address, '1801 NW 42nd St, Oklahoma City, OK 73118');
+  assert.equal(data.schedule.length, 3);
+  assert.equal(data.timeLabel, 'Nov 6–8 · Hours not listed');
+  assert.deepEqual(data.source.items, ['Kids', 'Clothing', 'Tools', 'Household']);
+  assert.deepEqual(data.categories, ['Baby/kids', 'Clothing', 'Tools', 'Household']);
+  assert.match(data.description, /three days/);
+});
+
+test('a Cleburne permit becomes a sale', () => {
+  const [sale] = permitSales(
+    'cleburne',
+    [
+      {
+        attributes: {
+          CaseObjectID: 92035,
+          Address: '1508 CHAUCER DR, CLEBURNE, TX, 76033',
+          StartDate: '2026-11-06',
+          EndDate: '2026-11-07',
+          Status: 'Upcoming',
+        },
+        geometry: { x: -97.4, y: 32.3 },
+      },
+    ],
+    now,
+  );
+  assert.equal(sale.id, 'permit-cleburne-92035');
+  assert.equal(sale.data.address, '1508 Chaucer Dr, Cleburne, TX 76033');
+  assert.equal(sale.data.timeLabel, 'Nov 6–7 · Hours not listed');
+  assert.deepEqual(sale.data.categories, ['Household']);
+});
+
+test('a Pearland permit becomes a sale, whatever its status says', () => {
+  const sales = permitSales(
+    'pearland',
+    [
+      {
+        attributes: {
+          CASE_NUMBER: 'GRG2026-1302',
+          F_ADDRESS: '2010 TIDE ROCK LN',
+          STATUS_CODE: 'CLOSED',
+          Status: 'Inactive',
+          // 5 AM Nov 6 to 5 PM Nov 7, Texas time.
+          START: Date.parse('2026-11-06T11:00:00Z'),
+          END_: Date.parse('2026-11-07T23:00:00Z'),
+        },
+        geometry: { x: -95.43, y: 29.58 },
+      },
+      {
+        attributes: {
+          CASE_NUMBER: 'GRG2026-1',
+          F_ADDRESS: '1 MAIN ST',
+          STATUS_CODE: 'VOID',
+          START: Date.parse('2026-11-06T11:00:00Z'),
+        },
+        geometry: { x: -95.43, y: 29.58 },
+      },
+    ],
+    now,
+  );
+  assert.deepEqual(
+    sales.map(({ id }) => id),
+    ['permit-pearland-GRG2026-1302'],
+  );
+  assert.equal(sales[0].data.address, '2010 Tide Rock Ln, Pearland, TX');
+  assert.equal(sales[0].data.schedule.length, 2);
 });

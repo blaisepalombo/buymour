@@ -30,7 +30,31 @@ export const cities = {
     where: (now) => `EndDate >= DATE '${isoDate(new Date(now - 2 * dayMs))}'`,
     toPermit: arlingtonPermit,
   },
+  // Oklahoma City's open data: current and upcoming permits only.
+  okc: {
+    name: 'City of Oklahoma City',
+    url: 'https://utility.arcgis.com/usrsvcs/servers/a2b13b6db7804ea98482ca085e2783db/rest/services/OpenData/Licensing_Permits/FeatureServer/0/query',
+    where: () => '1=1',
+    toPermit: okcPermit,
+  },
+  // Active and upcoming permits only.
+  cleburne: {
+    name: 'City of Cleburne',
+    url: 'https://maps.cleburne.net/arcgis/rest/services/Datastore_GISReporting/CityworksGarageSalePermitActive/MapServer/0/query',
+    where: () => '1=1',
+    toPermit: cleburnePermit,
+  },
+  pearland: {
+    name: 'City of Pearland',
+    url: 'https://services5.arcgis.com/iJ6DPCVBtManqbJU/arcgis/rest/services/Garage_Sales/FeatureServer/0/query',
+    where: () => '1=1',
+    toPermit: pearlandPermit,
+  },
 };
+
+// An Oklahoma City permit covers three days in a row from its date; the host
+// picks which of them to hold the sale.
+const okcPermitDays = 3;
 
 /** Fetches a city's permits as ArcGIS features, with lat/lng geometry. */
 export async function fetchPermitFeatures(city, now = new Date()) {
@@ -169,6 +193,92 @@ function arlingtonPermit(feature) {
   };
 }
 
+// Oklahoma City publishes no permit number, so the date and street stand in
+// for one. Each item is a "Yes"/"No" field.
+function okcPermit(feature) {
+  const a = feature.attributes;
+  if (!a.Address || !feature.geometry) return null;
+  const firstDay = /^\d{4}-\d{2}-\d{2}$/.test(a.Permit_Date ?? '') ? a.Permit_Date : null;
+  if (!firstDay) return null;
+  const [street, ...rest] = cleanText(a.Address).split(',');
+  const cityLine = rest.join(',').trim() || 'Oklahoma City, OK';
+  const lastDay = isoDate(new Date(Date.parse(`${firstDay}T00:00:00Z`) + (okcPermitDays - 1) * dayMs));
+  const items = new Set();
+  const add = (field, item) => /^yes$/i.test(a[field] ?? '') && items.add(item);
+  add('Baby_Kid_Items', 'Kids');
+  add('Clothing', 'Clothing');
+  add('Furniture', 'Furniture');
+  add('Kitchen_Items', 'Kitchen');
+  add('Appliances', 'Appliances');
+  add('Electronics', 'Electronics');
+  add('Entertainment', 'Movies');
+  add('Hobbies', 'Crafts');
+  add('Lawn_Tools', 'Tools');
+  add('Sporting_Goods', 'Sports');
+  add('Fitness_Equipment', 'Fitness');
+  add('Household_Items', 'Household');
+  return {
+    number: `${firstDay} ${street.trim()}`,
+    street,
+    cityLine,
+    lat: feature.geometry.y,
+    lng: feature.geometry.x,
+    firstDay,
+    lastDay,
+    hours: null,
+    saleType: null,
+    description: 'The permit covers three days; the host picks which ones.',
+    items: [...items],
+  };
+}
+
+// Cleburne lists the address, the sale days, and nothing else.
+function cleburnePermit(feature) {
+  const a = feature.attributes;
+  const isDay = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text ?? '');
+  if (a.CaseObjectID == null || !a.Address || !feature.geometry) return null;
+  if (!isDay(a.StartDate)) return null;
+  // "1407 EL CERRITO LN, CLEBURNE, TX, 76033"
+  const [street, city, ...stateZip] = cleanText(a.Address).split(',').map((part) => part.trim());
+  return {
+    number: String(a.CaseObjectID),
+    street,
+    cityLine: city ? `${city}, ${stateZip.join(' ')}` : 'Cleburne, TX',
+    lat: feature.geometry.y,
+    lng: feature.geometry.x,
+    firstDay: a.StartDate,
+    lastDay: isDay(a.EndDate) ? a.EndDate : a.StartDate,
+    hours: null,
+    saleType: null,
+    description: '',
+    items: [],
+  };
+}
+
+// Pearland lists the address (without the city) and the sale's start and
+// end as moments; only their days are used. Its Status field only says
+// whether the sale is on today, so future sales read "Inactive".
+function pearlandPermit(feature) {
+  const a = feature.attributes;
+  if (!a.CASE_NUMBER || !a.F_ADDRESS || !feature.geometry) return null;
+  if (/void|cancel|denied|withdr/i.test(a.STATUS_CODE ?? '')) return null;
+  if (a.START == null) return null;
+  const firstDay = localDate(a.START);
+  return {
+    number: a.CASE_NUMBER,
+    street: a.F_ADDRESS,
+    cityLine: 'Pearland, TX',
+    lat: feature.geometry.y,
+    lng: feature.geometry.x,
+    firstDay,
+    lastDay: a.END_ == null ? firstDay : localDate(a.END_),
+    hours: null,
+    saleType: null,
+    description: '',
+    items: [],
+  };
+}
+
 // BuyMour item categories for each permit item.
 const itemCategories = {
   Kids: 'Baby/kids',
@@ -263,20 +373,21 @@ export function parseClockTime(text) {
   return ((hour % 12) + (/p/i.test(match[3]) ? 12 : 0)) * 60 + minute;
 }
 
-// "1418 MARSHALLDALE DRIVE" → "1418 Marshalldale Drive", keeping N/S/E/W.
+// "1418 MARSHALLDALE DRIVE" → "1418 Marshalldale Drive", keeping N/S/E/W,
+// and "N MCKINLEY AVE" → "N McKinley Ave".
 export function streetCase(text) {
   return cleanText(text)
     .toLowerCase()
     .replace(/\b([a-z])([a-z]*)/g, (word, first, rest) =>
       /^(n|s|e|w|ne|nw|se|sw)$/.test(word) ? word.toUpperCase() : first.toUpperCase() + rest,
-    );
+    )
+    .replace(/\bMc([a-z])/g, (_, letter) => `Mc${letter.toUpperCase()}`);
 }
 
 // "MCKINNEY, TX 75072" → "McKinney, TX 75072".
 export function cityCase(text) {
   const [city, ...rest] = cleanText(text).split(',');
-  const name = streetCase(city).replace(/\bMc([a-z])/g, (_, letter) => `Mc${letter.toUpperCase()}`);
-  return [name, ...rest.map((part) => part.trim().toUpperCase())].join(', ');
+  return [streetCase(city), ...rest.map((part) => part.trim().toUpperCase())].join(', ');
 }
 
 function cleanText(text) {
