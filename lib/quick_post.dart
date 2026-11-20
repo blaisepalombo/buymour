@@ -381,15 +381,33 @@ class _QuickPostScreenState extends State<QuickPostScreen> {
                           semanticLabel: 'Photo ${index + 1}',
                         ),
                       ),
+                      // A small badge in the corner, inside a full-size
+                      // 48px tap target.
                       Positioned(
                         top: 0,
                         right: 0,
-                        child: IconButton.filledTonal(
+                        child: IconButton(
                           tooltip: 'Remove photo ${index + 1}',
                           onPressed: working
                               ? null
                               : () => setState(() => photos.removeAt(index)),
-                          icon: const Icon(Icons.close, size: 18),
+                          padding: const EdgeInsets.all(4),
+                          alignment: Alignment.topRight,
+                          icon: Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: colors.inverseSurface.withValues(
+                                alpha: .85,
+                              ),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.close,
+                              size: 16,
+                              color: colors.onInverseSurface,
+                            ),
+                          ),
                         ),
                       ),
                     ],
