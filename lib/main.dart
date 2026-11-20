@@ -169,9 +169,29 @@ class BuymourApp extends StatelessWidget {
         darkTheme: buymourTheme(Brightness.dark),
         themeMode: DisplayPreferences.instance.themeMode,
         // The garage door opens while Sales loads underneath (#98).
-        builder: (context, child) => GarageIntro(child: child!),
+        builder: (context, child) =>
+            DismissKeyboardOnTap(child: GarageIntro(child: child!)),
         home: HomeScreen(draftStore: draftStore),
       ),
+    );
+  }
+}
+
+/// Tapping anywhere outside a text box puts the keyboard away, on every
+/// screen. iPhones don't do this on their own, and the keyboard can cover
+/// the button a screen needs next. Taps on buttons and fields still go to
+/// them; only taps on empty space reach this.
+class DismissKeyboardOnTap extends StatelessWidget {
+  const DismissKeyboardOnTap({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      child: child,
     );
   }
 }
