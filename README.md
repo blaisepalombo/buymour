@@ -50,7 +50,7 @@ It's a Flutter app (Android, iPhone, and web at
 | `importCityPermits` | Nightly (4 AM Central) import of city garage sale permits |
 | `deleteOrphanPhotos` | Daily cleanup of sale photos no sale uses |
 | `emailOnSaleReport` | Emails the team when a shopper reports a sale (uses `RESEND_API_KEY`) |
-| `draftSaleFromPost` | Admin post import: Claude Sonnet turns a post into a draft (uses `ANTHROPIC_API_KEY`; only the import accounts may call it) |
+| `draftSaleFromPost` | Admin post import: Claude Sonnet turns a post into a draft (uses `ANTHROPIC_API_KEY`; only the emails in `IMPORT_ADMIN_EMAILS` may call it) |
 
 Secrets live in Firebase Secret Manager and are never in the repository.
 Set one with `firebase functions:secrets:set NAME --project buymour`.

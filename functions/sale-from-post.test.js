@@ -1,27 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildContent, cleanDraft, draftFromPost, readRequest } from './sale-from-post.js';
+import { buildContent, cleanDraft, draftFromPost, parseAdminEmails, readRequest } from './sale-from-post.js';
 
+const admins = parseAdminEmails(' BuyMour@gmail.com, ,');
+const read = (auth, data) => readRequest(auth, data, admins);
 const admin = { token: { email: 'buymour@gmail.com', email_verified: true } };
 const postText = 'Huge garage sale Saturday 8-2 at 123 Main St, McKinney TX. Tools, baby clothes, couch.';
 
 test('only the verified admin account can import', () => {
-  assert.throws(() => readRequest(null, { text: postText }), /admin/);
+  assert.throws(() => read(null, { text: postText }), /admin/);
   assert.throws(
-    () => readRequest({ token: { email: 'someone@gmail.com', email_verified: true } }, { text: postText }),
+    () => read({ token: { email: 'someone@gmail.com', email_verified: true } }, { text: postText }),
     /admin/,
   );
   assert.throws(
-    () => readRequest({ token: { email: 'buymour@gmail.com', email_verified: false } }, { text: postText }),
+    () => read({ token: { email: 'buymour@gmail.com', email_verified: false } }, { text: postText }),
     /admin/,
   );
-  assert.equal(readRequest(admin, { text: postText }).text, postText);
+  assert.equal(read(admin, { text: postText }).text, postText);
+});
+
+test('admin emails come from a comma-separated list, and none means no one', () => {
+  assert.deepEqual([...admins], ['buymour@gmail.com']);
+  assert.equal(parseAdminEmails(undefined).size, 0);
+  assert.throws(() => readRequest(admin, { text: postText }), /admin/);
 });
 
 test('rejects pages with almost no text and drops bad images', () => {
-  assert.throws(() => readRequest(admin, { text: 'Log in' }), /not enough text/);
-  const input = readRequest(admin, {
+  assert.throws(() => read(admin, { text: 'Log in' }), /not enough text/);
+  const input = read(admin, {
     text: postText,
     today: '2026-11-10',
     images: [
@@ -116,7 +124,7 @@ test('draftFromPost parses the structured reply and handles refusals', async () 
       },
     },
   });
-  const input = readRequest(admin, { text: postText, today: '2026-11-10' });
+  const input = read(admin, { text: postText, today: '2026-11-10' });
   const draft = await draftFromPost(
     reply('end_turn', JSON.stringify({ isSale: true, title: 'Sale', description: 'Stuff', saleType: 'Yard sale', tags: [], address: '', days: [], missing: [] })),
     input,

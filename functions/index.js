@@ -11,12 +11,14 @@ import { defineSecret } from 'firebase-functions/params';
 import { cities, fetchPermitFeatures, permitSales } from './city-permits.js';
 import { findOrphanPhotos, parsePhotoPath } from './photo-cleanup.js';
 import { buildReportEmail } from './report-email.js';
-import { RequestError, draftFromPost, readRequest } from './sale-from-post.js';
+import { RequestError, draftFromPost, parseAdminEmails, readRequest } from './sale-from-post.js';
 
 initializeApp();
 
 const resendApiKey = defineSecret('RESEND_API_KEY');
 const anthropicApiKey = defineSecret('ANTHROPIC_API_KEY');
+// Comma-separated emails of the accounts allowed to import posts.
+const importAdminEmails = defineSecret('IMPORT_ADMIN_EMAILS');
 
 const alertFrom = 'BuyMour Reports <reports@buymour.com>';
 const alertTo = 'beta@buymour.com';
@@ -168,10 +170,16 @@ export const importCityPermits = onSchedule(
 // Admin tool: the BuyMour account reads a sale post on its phone and sends the
 // text and a few photos here. Claude turns them into a draft to review.
 export const draftSaleFromPost = onCall(
-  { secrets: [anthropicApiKey], timeoutSeconds: 120, memory: '512MiB', maxInstances: 2 },
+  {
+    secrets: [anthropicApiKey, importAdminEmails],
+    timeoutSeconds: 120,
+    memory: '512MiB',
+    maxInstances: 2,
+  },
   async (request) => {
     try {
-      const input = readRequest(request.auth, request.data);
+      const admins = parseAdminEmails(importAdminEmails.value());
+      const input = readRequest(request.auth, request.data, admins);
       const client = new Anthropic({ apiKey: anthropicApiKey.value() });
       const draft = await draftFromPost(client, input);
       logger.info('Drafted a sale from a post', {
