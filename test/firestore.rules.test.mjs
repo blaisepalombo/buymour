@@ -608,3 +608,10 @@ test('shoppers, even guests, can save sales privately', async () => {
 
   await assertSucceeds(deleteDoc(doc(shopper, 'users', 'shopper-1', 'savedSales', 'sale-1')));
 });
+
+test('Quick post counts are server-only', async () => {
+  const host = ownerFirestore('owner-1', { email_verified: true });
+  await assertFails(getDoc(doc(host, 'quickPostUsage', 'owner-1')));
+  await assertFails(setDoc(doc(host, 'quickPostUsage', 'owner-1'), { day: '2026-11-20', count: 0 }));
+  await assertFails(deleteDoc(doc(host, 'quickPostUsage', 'owner-1')));
+});

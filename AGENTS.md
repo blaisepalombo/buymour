@@ -74,12 +74,13 @@ stops the script). Verify a web deploy by comparing the md5 of the live
   `claude-sonnet-5-5` with structured JSON output. Change the model only if
   the owner asks.
 
-## Where things stand (Nov 17, 2026)
+## Where things stand (Nov 19, 2026)
 
-- Latest beta: 1.0.0 (11) on Android; iPhone build 23 (needs adding to the
-  TestFlight groups). Phone checks are on issue #76.
-- The DFW soft launch (#84) proved supply, not reach. Next is short-form
-  video and native posts (#150).
-- Before Dec 22: upgrade Firebase billing (#141, owner adds the card).
-- Next code items on the board: back-to-top on Sales (#52), route through
-  saved sales (#125), more permit cities (#128), onboarding (#51).
+- The owner is preparing to sell BuyMour. Items needed before listing carry
+  the `before-sale` label on the board; docs/HANDOFF.md covers the transfer.
+- Web (app.buymour.com) has Quick post and five permit cities (McKinney,
+  Arlington, Cleburne, Pearland, Oklahoma City). Phones are on 1.0.0 (11) /
+  iOS build 23 and need a new build for Quick post (#76).
+- Before Dec 22: the owner adds a card to Firebase billing (#141).
+- Kept for later: back to top (#52), route planning (#125), onboarding (#51),
+  public beta links (#92), short-form video (#150).
