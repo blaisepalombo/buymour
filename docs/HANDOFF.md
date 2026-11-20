@@ -17,7 +17,7 @@ no secrets: keys, passwords and signing files are handed over separately
 | Server secrets | Secret Manager: `RESEND_API_KEY`, `ANTHROPIC_API_KEY` | Buyer sets their own |
 | iPhone app | App Store Connect, bundle ID `com.buymour.app`, Apple ID `6821060329`, TestFlight only | See [iPhone app](#iphone-app) |
 | Android app | Package `com.buymour.app`, Firebase App Distribution (no Google Play listing) | Moves with the Firebase project, plus the upload key |
-| iPhone builds | GitHub Actions `testflight.yml` and Codemagic (`codemagic.yaml`) | Buyer adds their own Apple signing |
+| Phone builds | Codemagic (`codemagic.yaml`): iPhone and Android betas; GitHub Actions `testflight.yml` for iPhone too | Buyer adds their own Apple signing, upload keystore, and Firebase service account |
 | Email | Resend (sends report emails and beta@buymour.com) | Buyer's own Resend account |
 | Brand accounts | BuyMour Gmail, Search Console, Facebook Page, Meta business portfolio and ad account | Hand over logins, or add the buyer as admin |
 

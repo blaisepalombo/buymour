@@ -42,9 +42,32 @@ npx --yes firebase-tools@15.32.1 appdistribution:group:create "BuyMour beta test
 Tester email addresses are managed in the Firebase console and are not stored
 in Git.
 
-### Releasing an Android beta
+### Releasing an Android beta (Codemagic, in the cloud)
 
-Run the beta script from `main` with no unsaved code changes:
+The usual way: edit `tool/android_beta_notes.txt` for the release and merge it
+to `main`, then in Codemagic choose **Start new build**, branch `main`, and
+the **Android beta** workflow. It checks and tests the app, builds a signed
+APK, and sends it to the `buymour-beta-testers` group with those notes. No
+Android SDK is needed on your computer, and there's no version bump to commit:
+the build number is `pubspec.yaml`'s plus the workflow's run count.
+
+One-time setup at codemagic.io (the app is already connected):
+
+1. **Team settings > Code signing identities > Android keystores:** upload
+   `buymour-upload.jks`, enter its password, key alias `buymour-upload`, and
+   key password, and name it exactly `buymour_upload`.
+2. **Google Cloud > IAM & Admin > Service accounts** (project `buymour`):
+   create a service account, give it the **Firebase App Distribution Admin**
+   role, and download a JSON key.
+3. **App settings > Environment variables:** create the group
+   `buymour_android` with `BUYMOUR_ANDROID_MAPS_API_KEY` (the Android Maps
+   key) and `FIREBASE_SERVICE_ACCOUNT` (the whole JSON file's contents), both
+   marked **Secret**. Then delete the downloaded JSON file.
+
+### Releasing an Android beta (on your computer)
+
+The backup, which needs the Android SDK. Run the beta script from `main` with
+no unsaved code changes:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tool\build_android_beta.ps1

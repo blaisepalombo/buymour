@@ -1,12 +1,19 @@
-# Codemagic: the free backup for iPhone TestFlight builds when GitHub's Mac
-# minutes run out. It mirrors .github/workflows/testflight.yml. Start it by
-# hand from the Codemagic dashboard (see docs/BETA_BUILD.md).
+# Codemagic: cloud builds for both phones, started by hand from the
+# Codemagic dashboard (see docs/BETA_BUILD.md).
+#   - iPhone TestFlight beta: the free backup when GitHub's Mac minutes run
+#     out. It mirrors .github/workflows/testflight.yml.
+#   - Android beta: builds, signs and sends the APK to Firebase App
+#     Distribution, like tool/build_android_beta.ps1, without needing the
+#     Android SDK on anyone's computer.
 #
 # Codemagic console setup this file expects:
 #   - Team integration "BuyMour App Store Connect" (App Store Connect API key)
 #   - Code signing identities: the Apple Distribution certificate and the
 #     "BuyMour App Store" provisioning profile for com.buymour.app
 #   - Environment group "buymour_ios" with BUYMOUR_IOS_MAPS_API_KEY (secret)
+#   - Android keystore "buymour_upload" (the upload key, alias buymour-upload)
+#   - Environment group "buymour_android" with BUYMOUR_ANDROID_MAPS_API_KEY
+#     and FIREBASE_SERVICE_ACCOUNT (both secret)
 workflows:
   ios-testflight:
     name: iPhone TestFlight beta
@@ -55,3 +62,55 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: false
+
+  android-beta:
+    name: Android beta
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      flutter: 3.44.2
+      java: 17
+      android_signing:
+        - buymour_upload
+      groups:
+        - buymour_android
+      vars:
+        # Not secret: both ship inside the app.
+        FIREBASE_ANDROID_APP_ID: "1:888228261697:android:c313500010383748223bc0"
+        BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY: "6LeoGQMuAAAAAFdrgOZBTZ8HjLfFKl9eNxdkqb5J"
+    scripts:
+      - name: Install app packages
+        script: flutter pub get
+      - name: Check app code
+        script: flutter analyze lib test
+      - name: Run automated tests
+        script: flutter test
+      - name: Build signed APK
+        script: |
+          set -euo pipefail
+          # Android only installs over a lower build number. pubspec.yaml's
+          # number plus this workflow's run count always goes up, with no
+          # version bump to commit. "1.0.0+11" -> 1.0.0 and 11.
+          PUBSPEC_VERSION="$(grep '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')"
+          VERSION="${PUBSPEC_VERSION%+*}"
+          BUILD="$(( ${PUBSPEC_VERSION#*+} + BUILD_NUMBER ))"
+          export BUYMOUR_ANDROID_KEYSTORE="$CM_KEYSTORE_PATH"
+          export BUYMOUR_ANDROID_KEYSTORE_PASSWORD="$CM_KEYSTORE_PASSWORD"
+          export BUYMOUR_ANDROID_KEY_ALIAS="$CM_KEY_ALIAS"
+          export BUYMOUR_ANDROID_KEY_PASSWORD="$CM_KEY_PASSWORD"
+          flutter build apk --release \
+            --build-number="$BUILD" \
+            --dart-define="BUYMOUR_PLACES_API_KEY=$BUYMOUR_ANDROID_MAPS_API_KEY" \
+            --dart-define="BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY=$BUYMOUR_ANDROID_RECAPTCHA_SITE_KEY"
+          # What testers see in App Distribution.
+          printf 'BuyMour beta %s (%s): %s\n' "$VERSION" "$BUILD" "$(cat tool/android_beta_notes.txt)" > release_notes.txt
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk
+    publishing:
+      firebase:
+        firebase_service_account: $FIREBASE_SERVICE_ACCOUNT
+        android:
+          app_id: $FIREBASE_ANDROID_APP_ID
+          groups:
+            - buymour-beta-testers
+          artifact_type: apk
