@@ -65,6 +65,56 @@ flutter run -d web-server --web-port 8765 --web-hostname localhost
 Then open http://localhost:8765. An Android emulator works too:
 `flutter run -d emulator-5554`.
 
+### Demo mode (no live project needed)
+
+Runs against local emulators with sample sales, so nothing touches
+production:
+
+```powershell
+npx firebase-tools emulators:start --only firestore,auth --project buymour
+node tool/seed-demo-sales.mjs     # in a second terminal
+flutter run -d web-server --web-port 8765 --dart-define=BUYMOUR_USE_EMULATORS=true
+```
+
+The sample photos are served from production Storage, so they only load while
+the live project is up.
+
+## Maps keys
+
+Each platform has its own restricted Google Maps key, which is also its
+address-search (Places API (New)) key:
+
+| Platform | Where the key goes | Committed? |
+| --- | --- | --- |
+| Web | `web/index.html` (the Maps script tag) | Yes; it's public and restricted to the BuyMour sites |
+| Android | `BUYMOUR_ANDROID_MAPS_API_KEY` environment variable at build time | No |
+| iPhone | `BUYMOUR_IOS_MAPS_API_KEY` in `ios/Flutter/Secrets.xcconfig` (copy `Secrets.xcconfig.example`) | No, Git ignores it |
+
+Restrictions and APIs per key: [`docs/BETA_SECURITY.md`](docs/BETA_SECURITY.md).
+
+## Set it up on your own Firebase project
+
+The repo points at the Firebase project `buymour`. Taking over that project
+needs no code change ([`docs/HANDOFF.md`](docs/HANDOFF.md)). To run BuyMour on a
+new project instead:
+
+1. Create the project, upgrade it to the Blaze plan, and turn on Firestore,
+   Storage, Authentication (Google, Apple, email) and App Check.
+2. `dart pub global activate flutterfire_cli`, then `flutterfire configure`.
+   It rewrites `lib/firebase_options.dart`,
+   `android/app/google-services.json` and the `flutter` block of
+   `firebase.json`.
+3. Replace `buymour` with the new project ID in `tool/deploy_web_app.ps1` and
+   `tool/seed-demo-sales.mjs`, and the Hosting site names (`buymour`,
+   `buymour-app`) in `firebase.json`.
+4. Deploy the rules and functions:
+   `firebase deploy --only firestore:rules,storage,functions --project NEW_ID`.
+5. Set the server secrets (`RESEND_API_KEY`, `ANTHROPIC_API_KEY`) with
+   `firebase functions:secrets:set NAME --project NEW_ID`, and replace the
+   admin accounts in `functions/sale-from-post.js` and `lib/post_import.dart`.
+6. Create the three Maps keys (above) and the web reCAPTCHA key for App Check
+   (`BUYMOUR_RECAPTCHA_SITE_KEY`, see `tool/deploy_web_app.ps1`).
+
 ## Tests
 
 ```powershell
@@ -79,18 +129,28 @@ set `JAVA_HOME` to `C:\Program Files\Android\Android Studio\jbr` first.
 
 ## Releasing
 
-- **Web:** `.\tool\deploy_web_app.ps1` builds and deploys app.buymour.com.
+- **Web app:** `.\tool\deploy_web_app.ps1` builds and deploys app.buymour.com.
+- **Landing site (buymour.com):** plain HTML in `landing/`, deployed with
+  `npx --yes firebase-tools@15.32.1 deploy --only hosting:buymour --project buymour`.
 - **Android beta:** `.\tool\build_android_beta.ps1` bumps the build number,
   shows the tester notes from `tool/android_beta_notes.txt` (press Enter or
   type new ones), builds, signs, and uploads to Firebase App Distribution.
   Commit `pubspec.yaml` and the notes afterward.
 - **iPhone beta:** Codemagic's **iPhone TestFlight beta** workflow from `main`,
   then add the build to the TestFlight groups.
+- **App Store:** BuyMour has only shipped to TestFlight so far. To release,
+  pick a TestFlight build in App Store Connect, fill in the store listing and
+  privacy details, and submit it for review.
+- **Google Play:** not set up yet. Create a Play developer account and app
+  `com.buymour.app`, then upload the signed bundle from
+  `flutter build appbundle --release` (signing setup in
+  [`docs/BETA_BUILD.md`](docs/BETA_BUILD.md)).
 - **Functions and rules:** `firebase deploy --only functions:NAME` or
   `--only firestore:rules`, with `--project buymour`. Deploy rules before an
   app version that writes new fields.
 
-Details: [`docs/BETA_BUILD.md`](docs/BETA_BUILD.md) (builds and signing),
+Details: [`docs/HANDOFF.md`](docs/HANDOFF.md) (taking over BuyMour),
+[`docs/BETA_BUILD.md`](docs/BETA_BUILD.md) (builds and signing),
 [`docs/BETA_SECURITY.md`](docs/BETA_SECURITY.md) (keys and moderation),
 [`docs/LAUNCH_OUTREACH.md`](docs/LAUNCH_OUTREACH.md) (launch notes), and
 [`docs/PILOT_MEASUREMENT.md`](docs/PILOT_MEASUREMENT.md) (analytics).
