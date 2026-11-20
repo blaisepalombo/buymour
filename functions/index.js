@@ -110,7 +110,7 @@ export const deleteOrphanPhotos = onSchedule(
 );
 
 // Once a day, copies the garage sale permits that the cities in
-// city-permits.js (McKinney, Arlington, Oklahoma City)
+// city-permits.js (McKinney, Arlington, Cleburne, Pearland, Oklahoma City)
 // publish into sales, and ends imported sales whose permit has disappeared.
 // Merging keeps anything set by hand, like `hidden` or `source.postUrl`.
 export const importCityPermits = onSchedule(

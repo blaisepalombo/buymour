@@ -37,6 +37,19 @@ export const cities = {
     where: () => '1=1',
     toPermit: okcPermit,
   },
+  // Active and upcoming permits only.
+  cleburne: {
+    name: 'City of Cleburne',
+    url: 'https://maps.cleburne.net/arcgis/rest/services/Datastore_GISReporting/CityworksGarageSalePermitActive/MapServer/0/query',
+    where: () => '1=1',
+    toPermit: cleburnePermit,
+  },
+  pearland: {
+    name: 'City of Pearland',
+    url: 'https://services5.arcgis.com/iJ6DPCVBtManqbJU/arcgis/rest/services/Garage_Sales/FeatureServer/0/query',
+    where: () => '1=1',
+    toPermit: pearlandPermit,
+  },
 };
 
 // An Oklahoma City permit covers three days in a row from its date; the host
@@ -216,6 +229,53 @@ function okcPermit(feature) {
     saleType: null,
     description: 'The permit covers three days; the host picks which ones.',
     items: [...items],
+  };
+}
+
+// Cleburne lists the address, the sale days, and nothing else.
+function cleburnePermit(feature) {
+  const a = feature.attributes;
+  const isDay = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text ?? '');
+  if (a.CaseObjectID == null || !a.Address || !feature.geometry) return null;
+  if (!isDay(a.StartDate)) return null;
+  // "1407 EL CERRITO LN, CLEBURNE, TX, 76033"
+  const [street, city, ...stateZip] = cleanText(a.Address).split(',').map((part) => part.trim());
+  return {
+    number: String(a.CaseObjectID),
+    street,
+    cityLine: city ? `${city}, ${stateZip.join(' ')}` : 'Cleburne, TX',
+    lat: feature.geometry.y,
+    lng: feature.geometry.x,
+    firstDay: a.StartDate,
+    lastDay: isDay(a.EndDate) ? a.EndDate : a.StartDate,
+    hours: null,
+    saleType: null,
+    description: '',
+    items: [],
+  };
+}
+
+// Pearland lists the address (without the city) and the sale's start and
+// end as moments; only their days are used. Its Status field only says
+// whether the sale is on today, so future sales read "Inactive".
+function pearlandPermit(feature) {
+  const a = feature.attributes;
+  if (!a.CASE_NUMBER || !a.F_ADDRESS || !feature.geometry) return null;
+  if (/void|cancel|denied|withdr/i.test(a.STATUS_CODE ?? '')) return null;
+  if (a.START == null) return null;
+  const firstDay = localDate(a.START);
+  return {
+    number: a.CASE_NUMBER,
+    street: a.F_ADDRESS,
+    cityLine: 'Pearland, TX',
+    lat: feature.geometry.y,
+    lng: feature.geometry.x,
+    firstDay,
+    lastDay: a.END_ == null ? firstDay : localDate(a.END_),
+    hours: null,
+    saleType: null,
+    description: '',
+    items: [],
   };
 }
 
