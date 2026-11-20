@@ -86,8 +86,9 @@ not load while billing is off.
   another Cloudflare account; check Cloudflare's current docs. The usual path
   is a transfer out: unlock the domain, get the auth code, and the buyer
   starts the transfer at their registrar. Transfers out are blocked for 60
-  days after a domain is registered or transferred in, so check the date
-  early.
+  days after a domain is registered or transferred in: buymour.com was
+  registered Oct 7, 2026, so that lock ends around Dec 6, 2026. Cloudflare's
+  **Move to another account** hands it to a buyer's Cloudflare account instead.
 - Cloudflare redacts WHOIS by default; the buyer should keep privacy on at
   their registrar.
 
@@ -122,12 +123,10 @@ Claude usage.
 - The app is in App Store Connect under the current owner's **individual**
   developer account, with TestFlight builds only. Build 23
   is the newest; TestFlight builds expire after 90 days.
-- **Check before promising a transfer:** Apple's App Transfer has
-  requirements, and some may need an app that has had a version on the App
-  Store. BuyMour has never been released there. Check Apple's current rules
-  (App Store Connect Help > Transfer an app). If a transfer isn't possible, the
-  buyer creates a new app record under their account, which needs a new
-  bundle ID. Then update `ios/Runner.xcodeproj`, `firebase_options.dart`
+- **The app can't be transferred through Apple as-is:** App Transfer needs a
+  version released on the App Store, and BuyMour has only been on TestFlight
+  (checked Nov 20, 2026). The buyer creates a new app record under their own
+  developer account, which needs a new bundle ID. Then update `ios/Runner.xcodeproj`, `firebase_options.dart`
   (via `flutterfire configure`) and the iPhone Maps key restriction.
 - Sign in with Apple is configured under the current owner's Apple team. On a
   new team the buyer sets it up again: Apple developer portal (Sign in with
