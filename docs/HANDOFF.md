@@ -4,8 +4,6 @@ Everything a new owner takes over, and how to move each piece. This file holds
 no secrets: keys, passwords and signing files are handed over separately
 (see [Handing over secrets](#handing-over-secrets)).
 
-Items marked **(owner: fill in)** need a detail only the current owner knows.
-
 ## What BuyMour is made of
 
 | Piece | Where it lives | Moves by |
@@ -121,7 +119,7 @@ The post import only answers listed admin accounts: emails in
 ## iPhone app
 
 - The app is in App Store Connect under the current owner's **individual**
-  developer account **(owner: confirm)**, with TestFlight builds only. Build 23
+  developer account, with TestFlight builds only. Build 23
   is the newest; TestFlight builds expire after 90 days.
 - **Check before promising a transfer:** Apple's App Transfer has
   requirements, and some may need an app that has had a version on the App
