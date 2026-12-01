@@ -1332,7 +1332,7 @@ void main() {
     expect(laterSession.provider, DirectionsProvider.appleMaps);
 
     final otherProfile = DirectionsPreferences();
-    await otherProfile.initialize(store, 'blaise');
+    await otherProfile.initialize(store, 'other-user');
     expect(otherProfile.provider, isNull);
   });
 

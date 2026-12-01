@@ -39,7 +39,18 @@ no secrets: keys, passwords and signing files are handed over separately
 - **Transfer:** GitHub > Settings > General > Transfer ownership, to the
   buyer's account. Issues, the project board and Actions history go with it.
 - **Or a fresh repo:** hand over a copy with one squashed commit, so the
-  history carries no personal info (#157).
+  history carries no personal info (#157). Steps:
+  1. `git archive main` into an empty folder, then `git init` and one commit
+     authored as BuyMour.
+  2. Point the repo name in `AGENTS.md`, `docs/BETA_BUILD.md` and this file at
+     the new repo.
+  3. Re-scan: `git grep -i -E "<owner name>|<owner handle>|@gmail.com"` should
+     only find `buymour@gmail.com`.
+  4. Push to the new repo under the `buymour` account and give the buyer read
+     access.
+- Left for the buyer to change: the Apple team ID in
+  `ios/Runner.xcodeproj` (their own team) and the governing-law line in
+  `landing/terms.html` (currently Idaho).
 - GitHub Actions secrets (the TestFlight workflow) don't transfer in a way the
   buyer can read. The buyer adds their own (list in docs/BETA_BUILD.md).
 
@@ -189,10 +200,10 @@ then deploy the function. Candidates and notes are on #128.
 
 ## Known items
 
-Status on Nov 19, 2026 (Flutter 3.44.2):
+Status on Dec 1, 2026 (Flutter 3.44.2):
 
-- **App health:** `flutter analyze` reports no issues; all 237 app tests and
-  24 Cloud Functions tests pass.
+- **App health:** `flutter analyze` reports no issues; all 238 app tests and
+  27 Cloud Functions tests pass, plus 34 security-rule tests.
 - **Flutter packages:** 72 have newer versions. The Firebase packages are one
   major version behind (for example `firebase_core` 4 → 5, `cloud_firestore`
   6 → 7, `firebase_auth` 6 → 7). Upgrade them together in one change: each
