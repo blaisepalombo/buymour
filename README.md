@@ -98,9 +98,8 @@ Restrictions and APIs per key: [`docs/BETA_SECURITY.md`](docs/BETA_SECURITY.md).
 
 ## Set it up on your own Firebase project
 
-The repo points at the Firebase project `buymour`. Taking over that project
-needs no code change ([`docs/HANDOFF.md`](docs/HANDOFF.md)). To run BuyMour on a
-new project instead:
+The repo points at the Firebase project `buymour`. To run BuyMour on a new
+project instead:
 
 1. Create the project, upgrade it to the Blaze plan, and turn on Firestore,
    Storage, Authentication (Google, Apple, email) and App Check.
@@ -152,8 +151,7 @@ set `JAVA_HOME` to `C:\Program Files\Android\Android Studio\jbr` first.
   `--only firestore:rules`, with `--project buymour`. Deploy rules before an
   app version that writes new fields.
 
-Details: [`docs/HANDOFF.md`](docs/HANDOFF.md) (taking over BuyMour),
-[`docs/BETA_BUILD.md`](docs/BETA_BUILD.md) (builds and signing),
+Details: [`docs/BETA_BUILD.md`](docs/BETA_BUILD.md) (builds and signing),
 [`docs/BETA_SECURITY.md`](docs/BETA_SECURITY.md) (keys and moderation),
 [`docs/LAUNCH_OUTREACH.md`](docs/LAUNCH_OUTREACH.md) (launch notes), and
 [`docs/PILOT_MEASUREMENT.md`](docs/PILOT_MEASUREMENT.md) (analytics).

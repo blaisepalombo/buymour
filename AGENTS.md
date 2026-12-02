@@ -76,8 +76,6 @@ stops the script). Verify a web deploy by comparing the md5 of the live
 
 ## Where things stand (Nov 19, 2026)
 
-- The owner is preparing to sell BuyMour. Items needed before listing carry
-  the `before-sale` label on the board; docs/HANDOFF.md covers the transfer.
 - Web (app.buymour.com) has Quick post and five permit cities (McKinney,
   Arlington, Cleburne, Pearland, Oklahoma City). Phones are on 1.0.0 (11) /
   iOS build 23 and need a new build for Quick post (#76).
